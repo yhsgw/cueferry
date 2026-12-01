@@ -22,6 +22,8 @@ pub struct DaemonHandler<S: TokenStore> {
     supervisor: Option<Arc<crate::supervisor::Supervisor>>,
     version_cache: crate::soloist_info::VersionCache,
     remote: Option<RemoteRoute>,
+    /// The scopes this build asks for. `system.status` reports the ones the stored login lacks.
+    required_scopes: Vec<String>,
 }
 
 /// What is needed to route operations to other devices (the Web API).
@@ -54,10 +56,15 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             soloist_bin: None,
             supervisor: None,
             remote: None,
+            required_scopes: Vec::new(),
             version_cache: crate::soloist_info::VersionCache::new(std::time::Duration::from_secs(
                 60,
             )),
         }
+    }
+    pub fn with_required_scopes(mut self, scopes: Vec<String>) -> Self {
+        self.required_scopes = scopes;
+        self
     }
     pub fn with_api(mut self, api: Arc<ApiClient<S>>) -> Self {
         self.api = Some(api);
@@ -171,6 +178,16 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
                 )),
             ),
         };
+        // Permissions added by an upgrade are missing from a login made before it.
+        let missing_scopes: Vec<&str> = match self.tokens.granted_scope().await {
+            Ok(Some(granted)) => self
+                .required_scopes
+                .iter()
+                .map(String::as_str)
+                .filter(|r| !granted.split_whitespace().any(|g| g == *r))
+                .collect(),
+            _ => Vec::new(),
+        };
         let (generation, backend) = match &self.hub {
             Some(h) => {
                 let (g, _, st) = h.snapshot();
@@ -213,6 +230,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             "generation": generation,
             "logged_in": logged_in,
             "auth_problem": auth_problem,
+            "missing_scopes": missing_scopes,
             "backend": backend,
             "soloist": soloist,
             "supervisor": self.supervisor.as_ref().map(|s| s.state().name()),

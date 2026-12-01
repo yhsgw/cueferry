@@ -194,6 +194,14 @@ fn spawn_open_playlist(socket: &Path, token: u64, id: String, name: String, tx: 
     });
 }
 
+/// The title of an opened list: the name, with "(shown/total)" added when only the first page is shown.
+fn browse_title(name: &str, shown: usize, total: Option<u64>) -> String {
+    match total {
+        Some(t) if t > shown as u64 => format!("{name} ({shown}/{t})"),
+        _ => name.to_string(),
+    }
+}
+
 /// Fetch an album's tracks or an artist's albums (a read).
 fn spawn_open_browse(
     socket: &Path,
@@ -212,8 +220,16 @@ fn spawn_open_browse(
         let r = Client::new(socket)
             .read(method, json!({"id": id, "limit": 50}))
             .await
-            .map(|v| items_of(&v))
+            .map(|v| (items_of(&v), v["total"].as_u64()))
             .map_err(|e| e.to_string());
+        // A list longer than one page shows how many of how many (the first 50 only).
+        let (r, name) = match r {
+            Ok((items, total)) => {
+                let name = browse_title(&name, items.len(), total);
+                (Ok(items), name)
+            }
+            Err(e) => (Err(e), name),
+        };
         let _ = tx.send(Msg::BrowseItems(token, kind, name, r)).await;
     });
 }
@@ -505,6 +521,13 @@ pub async fn run(socket: &Path) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_browse_title_shows_how_much_of_a_long_list_is_visible() {
+        assert_eq!(super::browse_title("Box", 50, Some(120)), "Box (50/120)");
+        assert_eq!(super::browse_title("EP", 5, Some(5)), "EP");
+        assert_eq!(super::browse_title("EP", 5, None), "EP");
+    }
+
     use super::*;
     use headspot_i18n::Lang;
     use std::cell::RefCell;

@@ -112,6 +112,13 @@ impl<S: TokenStore + Send + Sync + 'static> TokenManager<S> {
         }
     }
 
+    /// The permissions (scopes) of the stored login, space-separated. `None` when not logged in.
+    pub async fn granted_scope(&self) -> Result<Option<String>, TokenError> {
+        let mut st = self.state.clone().lock_owned().await;
+        self.ensure_loaded(&mut st)?;
+        Ok(st.tokens.as_ref().map(|t| t.scope.clone()))
+    }
+
     /// Call this when the API returned 401. `stale` is the token that was in use when the 401 came.
     /// If another call has already refreshed, return the current token without a network call.
     pub async fn refresh_after_unauthorized(

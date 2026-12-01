@@ -1297,7 +1297,6 @@ async fn play_by_name_with_no_match_exits_76_and_plays_nothing() {
     task.abort();
 }
 
-
 /// Run `watch` while a driver keeps publishing states built by `make(n)`, until `watch` stops by itself.
 async fn watch_with_driver(env: &Env, args: &[&str], make: impl Fn(u64) -> Value) -> Out {
     let socket = env.socket.clone();
@@ -1359,7 +1358,14 @@ async fn library_artists_after_accepts_an_artist_uri_for_paging() {
     let (_b, socket, log, task) = recorder_with(json!({"total": 0, "items": []})).await;
     let o = headspot(
         &socket,
-        &["library", "artists", "--after", "spotify:artist:X1", "--format", "%u"],
+        &[
+            "library",
+            "artists",
+            "--after",
+            "spotify:artist:X1",
+            "--format",
+            "%u",
+        ],
     )
     .await;
     assert_eq!(o.code, 0, "{}", o.stderr);
@@ -1374,7 +1380,12 @@ async fn play_by_name_refuses_a_result_without_a_uri() {
     let (_b, socket, log, task) = recorder_with(json!({"items": [{"name": "x"}]})).await;
     let o = headspot(&socket, &["play", "--name", "x"]).await;
     assert_ne!(o.code, 0, "{}", o.stdout);
-    assert!(log.lock().unwrap().iter().all(|(m, _)| m != "playback.play"));
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .all(|(m, _)| m != "playback.play")
+    );
     task.abort();
 }
 
@@ -1391,7 +1402,10 @@ async fn doctor_reports_missing_permissions() {
     assert!(t.stdout.contains("headspot login"), "{}", t.stdout);
     let ok = start_with_scopes(&server, &["s"]).await;
     let v: Value = serde_json::from_str(
-        headspot(&ok.socket, &["--json", "doctor"]).await.stdout.trim(),
+        headspot(&ok.socket, &["--json", "doctor"])
+            .await
+            .stdout
+            .trim(),
     )
     .unwrap();
     assert_eq!(v["missing_scopes"], json!([]));

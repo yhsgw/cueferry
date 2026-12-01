@@ -267,7 +267,7 @@ enum LibraryCmd {
     Artists {
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
         limit: u32,
-        /// 前回の最後のアーティストの ID。
+        /// 前回の最後のアーティストの ID(`spotify:artist:...` でもよい)。
         #[arg(long)]
         after: Option<String>,
     },
@@ -621,8 +621,15 @@ fn doctor_report(json: bool, out: Out<'_>, v: Value) -> i32 {
     let backend = v["backend"]["connected"].as_bool().unwrap_or(false);
     let level = v["soloist"]["level"].as_str().unwrap_or("");
     let supervisor = v["supervisor"].as_str();
-    let problem =
-        logged_in != Some(true) || !backend || level == "expired" || supervisor == Some("expired");
+    let missing: Vec<&str> = v["missing_scopes"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let problem = logged_in != Some(true)
+        || !backend
+        || level == "expired"
+        || supervisor == Some("expired")
+        || !missing.is_empty();
     if json {
         let _ = writeln!(out, "{v}");
         return i32::from(problem);
@@ -663,6 +670,17 @@ fn doctor_report(json: bool, out: Out<'_>, v: Value) -> i32 {
                     .unwrap_or(tr("原因不明", "unknown cause"))
             ),
         ),
+    }
+    if !missing.is_empty() {
+        line(
+            out,
+            false,
+            tr!(
+                "権限: 足りないものがあります({})。`headspot login` をやり直してください",
+                "Permissions: some are missing ({}). Run `headspot login` again",
+                missing.join(", ")
+            ),
+        );
     }
     if backend {
         let device = v["backend"]["device_name"].as_str().unwrap_or("-");
@@ -949,7 +967,11 @@ async fn library_cmd(
             .map(|v| print_page_items(json, fmt, out, v, offset)),
         LibraryCmd::Artists { limit, after } => {
             let params = match after {
-                Some(a) => json!({"limit": limit, "after": a}),
+                // The cursor is the last artist's ID; a URI (for example from `--format %u`) is accepted too.
+                Some(a) => json!({
+                    "limit": limit,
+                    "after": a.strip_prefix("spotify:artist:").unwrap_or(&a)
+                }),
                 None => json!({"limit": limit}),
             };
             client.read("library.artists", params).await.map(|v| {
@@ -1196,7 +1218,20 @@ async fn play_by_name(
             ),
         }));
     };
-    let uri = item["uri"].as_str().unwrap_or_default().to_string();
+    let Some(uri) = item["uri"]
+        .as_str()
+        .filter(|u| !u.is_empty())
+        .map(str::to_string)
+    else {
+        return Err(ClientError::Server(headspot_proto::ErrorBody {
+            code: ErrorCode::Internal,
+            message: tr(
+                "検索結果に URI がありません",
+                "The search result has no URI",
+            )
+            .to_string(),
+        }));
+    };
     client
         .mutate("playback.play", json!({"uri": uri}))
         .await
@@ -1358,34 +1393,32 @@ async fn observe(
         }
         Observe::Watch(count) => {
             let mut printed = 0u32;
-            let mut last_line = String::new();
+            let mut last_key: Option<String> = None;
             loop {
                 let state = sub.state().clone();
                 let now = unix_now_ms();
                 let view = tui::app::View::from_state(&state);
-                let line = if json {
-                    state_with_elapsed(&state, now).to_string()
+                let elapsed = view.position_at(now);
+                // `line` is what is printed; `key` decides whether it differs from the last one. The plain text form leaves
+                // the elapsed time out of the key (it changes every second); the other forms compare what they print.
+                let (line, key) = if json {
+                    (
+                        state_with_elapsed(&state, now).to_string(),
+                        state.to_string(),
+                    )
                 } else if let Some(f) = fmt {
-                    expand_state(f, &view, view.position_at(now))
+                    let l = expand_state(f, &view, elapsed);
+                    (l.clone(), l)
                 } else {
-                    format!(
-                        "{}  {}",
-                        track_line(&view),
-                        detail_line(&view, view.position_at(now))
+                    (
+                        format!("{}  {}", track_line(&view), detail_line(&view, elapsed)),
+                        format!("{}{}", track_line(&view), detail_line(&view, 0)),
                     )
                 };
-                // In text mode, the elapsed time changes on every line; compare without it.
-                let key = if json {
-                    state.to_string()
-                } else if let Some(f) = fmt {
-                    expand_state(f, &view, 0)
-                } else {
-                    format!("{}{}", track_line(&view), detail_line(&view, 0))
-                };
-                if key != last_line {
+                if last_key.as_deref() != Some(key.as_str()) {
                     let _ = writeln!(out, "{line}");
                     let _ = out.flush();
-                    last_line = key;
+                    last_key = Some(key);
                     printed += 1;
                     if count.is_some_and(|c| printed >= c) {
                         return 0;

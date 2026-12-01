@@ -223,6 +223,7 @@ async fn run() -> Result<(), String> {
         headspotd::remote::POLL_INTERVAL,
     );
     let mut handler = DaemonHandler::new(tokens)
+        .with_required_scopes(SCOPES.iter().map(|s| s.to_string()).collect())
         .with_api(api)
         .with_remote(headspotd::daemon::RemoteRoute {
             soloist_hub,
