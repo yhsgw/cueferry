@@ -1082,7 +1082,6 @@ async fn watch_without_headspotd_exits_70() {
     assert_eq!(o.code, 70);
 }
 
-
 async fn mount_get(server: &MockServer, p: &str, body: Value) {
     Mock::given(method("GET"))
         .and(path(p))
@@ -1174,7 +1173,11 @@ async fn library_albums_and_artists_and_recent() {
     let r = headspot(&env.socket, &["library", "artists"]).await;
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert!(r.stdout.contains("1. X"), "{}", r.stdout);
-    assert!(r.stdout.contains("CUR9"), "the next cursor is shown: {}", r.stdout);
+    assert!(
+        r.stdout.contains("CUR9"),
+        "the next cursor is shown: {}",
+        r.stdout
+    );
     let rj = headspot(&env.socket, &["--json", "library", "artists"]).await;
     let v: Value = serde_json::from_str(rj.stdout.trim()).unwrap();
     assert_eq!(v["after"], "CUR9");

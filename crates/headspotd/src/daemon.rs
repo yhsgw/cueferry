@@ -309,6 +309,18 @@ fn playlist_id(p: &Value) -> Result<String, HandlerError> {
         .to_string())
 }
 
+/// An ID, or a URI of the given kind (`spotify:<kind>:<id>`), as an ID.
+fn id_param(p: &Value, kind: &str) -> Result<String, HandlerError> {
+    let raw = p["id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| bad(tr("id が必要です", "id is required")))?;
+    Ok(raw
+        .strip_prefix(&format!("spotify:{kind}:"))
+        .unwrap_or(raw)
+        .to_string())
+}
+
 fn uris_param(p: &Value) -> Result<Vec<String>, HandlerError> {
     let a = p["uris"]
         .as_array()
@@ -781,6 +793,55 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                     .await
                     .map_err(map_api_error)?;
                 Ok(json!(page))
+            }
+            "artist.albums" => {
+                let page = self
+                    .api()?
+                    .artist_albums(
+                        &id_param(p, "artist")?,
+                        u32_param(p, "limit", 20)?,
+                        u32_param(p, "offset", 0)?,
+                    )
+                    .await
+                    .map_err(map_api_error)?;
+                Ok(json!(page))
+            }
+            "album.tracks" => {
+                let page = self
+                    .api()?
+                    .album_tracks(
+                        &id_param(p, "album")?,
+                        u32_param(p, "limit", 20)?,
+                        u32_param(p, "offset", 0)?,
+                    )
+                    .await
+                    .map_err(map_api_error)?;
+                Ok(json!(page))
+            }
+            "library.albums" => {
+                let page = self
+                    .api()?
+                    .saved_albums(u32_param(p, "limit", 20)?, u32_param(p, "offset", 0)?)
+                    .await
+                    .map_err(map_api_error)?;
+                Ok(json!(page))
+            }
+            "library.artists" => {
+                let after = p["after"].as_str();
+                let page = self
+                    .api()?
+                    .followed_artists(u32_param(p, "limit", 20)?, after)
+                    .await
+                    .map_err(map_api_error)?;
+                Ok(json!(page))
+            }
+            "history.recent" => {
+                let items = self
+                    .api()?
+                    .recently_played(u32_param(p, "limit", 20)?)
+                    .await
+                    .map_err(map_api_error)?;
+                Ok(json!({"items": items}))
             }
             "library.save" => {
                 self.api()?

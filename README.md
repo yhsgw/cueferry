@@ -53,7 +53,9 @@ headspot queue show                     # the upcoming tracks (this PC or anothe
 headspot watch [--count N]              # stream state changes; with --json, one JSON object per line
 headspot playlist list | show <id> | add <id> <uri>... | move <id> <from> <to>
 headspot playlist remove <id> <uri>... --yes | delete <id> --yes | create <name> --public|--private
-headspot library list | save <uri>... | remove <uri>... --yes
+headspot library list | albums | artists [--after <id>] | save <uri>... | remove <uri>... --yes
+headspot artist albums <id|uri> | album tracks <id|uri>   # browse; play with `headspot play <uri>`
+headspot recent [--limit N]             # recently played tracks
 headspot completions bash|zsh|fish      # shell completion scripts
 ```
 - `--json` prints results and errors as JSON on standard output.
@@ -71,6 +73,8 @@ headspot completions bash|zsh|fish      # shell completion scripts
   - Results: `Enter` plays (albums, artists, and playlists play as a context), `a` adds to the queue (tracks only), `o` opens a playlist.
 - Favorites and adding to playlists (TUI): `f` adds or removes the **playing track** in Liked Songs (it toggles on each press; Now Playing shows `♥` before the title if it is a favorite, `♡` if not). `F` does the same for the **selected track** in a list (search results, playlist contents, queue). `c` adds the playing track and `C` adds the selected track to a playlist (choose from the list and press `Enter`; `Esc` cancels). Only playlists you own or collaborate on can be chosen. Only tracks are supported (not episodes or albums). From the CLI, use `headspot library save|remove` and `headspot playlist add`.
 - A play URI can be a track, episode, album, artist, playlist, or show (`headspot play spotify:album:...`).
+
+**Added permissions**: `library artists` and `recent` need the scopes `user-follow-read` and `user-read-recently-played`. After upgrading, run `headspot login` again (approve in the browser); until then those two commands report a missing permission (exit code 73).
 
 ## Display language
 

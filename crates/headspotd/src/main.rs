@@ -28,6 +28,9 @@ const SCOPES: &[&str] = &[
     "playlist-modify-public",
     "playlist-modify-private",
     "user-library-read",
+    // Browsing: followed artists and the play history. Applying them needs a new login (approval in the browser).
+    "user-follow-read",
+    "user-read-recently-played",
     "user-library-modify",
 ];
 

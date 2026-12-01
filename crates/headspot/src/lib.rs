@@ -96,6 +96,21 @@ enum Cmd {
         #[arg(value_enum)]
         mode: RepeatMode,
     },
+    /// 最近再生した曲(新しい順)。
+    Recent {
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
+        limit: u32,
+    },
+    /// アーティスト。
+    Artist {
+        #[command(subcommand)]
+        cmd: ArtistCmd,
+    },
+    /// アルバム。
+    Album {
+        #[command(subcommand)]
+        cmd: AlbumCmd,
+    },
     /// 再生キュー。
     Queue {
         #[command(subcommand)]
@@ -106,7 +121,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: PlaylistCmd,
     },
-    /// ライブラリ(保存した曲)。
+    /// ライブラリ(保存した曲、アルバム、フォロー中のアーティスト)。
     Library {
         #[command(subcommand)]
         cmd: LibraryCmd,
@@ -115,6 +130,32 @@ enum Cmd {
     Device {
         #[command(subcommand)]
         cmd: DeviceCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ArtistCmd {
+    /// アーティストのアルバムとシングルの一覧。
+    Albums {
+        /// ID か `spotify:artist:...`。
+        artist: String,
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
+        limit: u32,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+}
+
+#[derive(Subcommand)]
+enum AlbumCmd {
+    /// アルバムの曲の一覧。
+    Tracks {
+        /// ID か `spotify:album:...`。
+        album: String,
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
+        limit: u32,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
     },
 }
 
@@ -204,6 +245,21 @@ enum LibraryCmd {
         limit: u32,
         #[arg(long, default_value_t = 0)]
         offset: u32,
+    },
+    /// 保存したアルバムの一覧。
+    Albums {
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
+        limit: u32,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+    /// フォロー中のアーティストの一覧(続きは `--after` に、表示された ID を渡す)。
+    Artists {
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
+        limit: u32,
+        /// 前回の最後のアーティストの ID。
+        #[arg(long)]
+        after: Option<String>,
     },
     /// 曲を保存する(1回40件まで)。
     Save {
@@ -368,6 +424,38 @@ pub async fn run(
             )
             .await
             .map(|v| print_search(json, out, v, offset)),
+        Cmd::Recent { limit } => client
+            .read("history.recent", json!({"limit": limit}))
+            .await
+            .map(|v| print_search(json, out, v, 0)),
+        Cmd::Artist {
+            cmd:
+                ArtistCmd::Albums {
+                    artist,
+                    limit,
+                    offset,
+                },
+        } => client
+            .read(
+                "artist.albums",
+                json!({"id": artist, "limit": limit, "offset": offset}),
+            )
+            .await
+            .map(|v| print_page_items(json, out, v, offset)),
+        Cmd::Album {
+            cmd:
+                AlbumCmd::Tracks {
+                    album,
+                    limit,
+                    offset,
+                },
+        } => client
+            .read(
+                "album.tracks",
+                json!({"id": album, "limit": limit, "offset": offset}),
+            )
+            .await
+            .map(|v| print_page_items(json, out, v, offset)),
         Cmd::Queue {
             cmd: QueueCmd::Add { uri },
         } => client
@@ -836,6 +924,27 @@ async fn library_cmd(
             .read("library.list", json!({"limit": limit, "offset": offset}))
             .await
             .map(|v| print_page_items(json, out, v, offset)),
+        LibraryCmd::Albums { limit, offset } => client
+            .read("library.albums", json!({"limit": limit, "offset": offset}))
+            .await
+            .map(|v| print_page_items(json, out, v, offset)),
+        LibraryCmd::Artists { limit, after } => {
+            let params = match after {
+                Some(a) => json!({"limit": limit, "after": a}),
+                None => json!({"limit": limit}),
+            };
+            client.read("library.artists", params).await.map(|v| {
+                let next = v["after"].as_str().map(str::to_string);
+                print_page_items(json, out, v, 0);
+                if let (false, Some(a)) = (json, next) {
+                    let _ = writeln!(
+                        out,
+                        "{}",
+                        tr!("続き: --after {a}", "Next page: --after {a}")
+                    );
+                }
+            })
+        }
         LibraryCmd::Save { uris } => client
             .mutate("library.save", json!({"uris": uris}))
             .await
