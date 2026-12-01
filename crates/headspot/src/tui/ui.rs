@@ -131,7 +131,7 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
 }
 
 /// One line. The key name is reversed and the description is shown normally. Items that do not fit are dropped.
-fn help_line(items: &[(&str, &str)], width: u16) -> Line<'static> {
+fn help_line(items: &[(String, &str)], width: u16) -> Line<'static> {
     let mut spans: Vec<Span> = Vec::new();
     let mut used = 0usize;
     for (key, label) in items {
@@ -158,7 +158,10 @@ fn draw_help(f: &mut Frame, app: &App, area: Rect) {
         .constraints([Constraint::Length(1); 2])
         .split(area);
     for (line, rect) in help_rows(app).iter().zip(rows.iter()) {
-        f.render_widget(Paragraph::new(help_line(line, rect.width)), *rect);
+        // Show the keys the user rebound.
+        let line: Vec<(String, &str)> =
+            line.iter().map(|(k, d)| (app.keymap.show(k), *d)).collect();
+        f.render_widget(Paragraph::new(help_line(&line, rect.width)), *rect);
     }
 }
 

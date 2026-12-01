@@ -287,6 +287,8 @@ pub struct App {
     /// The latest result or error to display.
     pub message: Option<String>,
     pub now_ms: u64,
+    /// The user's key settings (`keys.conf`). By default every key is as it is.
+    pub keymap: super::keys::KeyMap,
 }
 
 impl Default for App {
@@ -316,6 +318,7 @@ impl App {
             liked_asked: None,
             message: None,
             now_ms: 0,
+            keymap: super::keys::KeyMap::default(),
         }
     }
 
@@ -681,7 +684,13 @@ impl App {
         }
     }
 
-    fn handle_normal_key(&mut self, key: KeyEvent) -> Option<Cmd> {
+    fn handle_normal_key(&mut self, mut key: KeyEvent) -> Option<Cmd> {
+        // Apply the user's key settings: a rebound key acts as the default key of its action.
+        if let KeyCode::Char(c) = key.code
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            key.code = KeyCode::Char(self.keymap.translate(c)?);
+        }
         match key.code {
             KeyCode::Char('q') => Some(Cmd::Quit),
             KeyCode::Char('L') => Some(Cmd::CycleLang),
@@ -1739,6 +1748,20 @@ mod tests {
         a.on_browse_items(token, Browse::Artist, "n", Err("boom".into()));
         assert!(a.message.as_deref().unwrap().contains("boom"));
         assert_eq!(a.results, tracks);
+    }
+
+    #[test]
+    fn rebound_keys_act_in_normal_mode_only() {
+        let mut a = App::new();
+        a.keymap = super::super::keys::KeyMap::parse("next = j\nsearch = ;").unwrap();
+        assert_eq!(a.handle_key(key('j')), Some(Cmd::Next));
+        assert_eq!(a.handle_key(key('n')), None, "the old key is free now");
+        // Typing is not remapped: the search key `;` opens the input, and then `n` and `j` are text.
+        a.handle_key(key(';'));
+        assert_eq!(a.mode, Mode::Input);
+        a.handle_key(key('n'));
+        a.handle_key(key('j'));
+        assert_eq!(a.input, "nj");
     }
 
     #[test]

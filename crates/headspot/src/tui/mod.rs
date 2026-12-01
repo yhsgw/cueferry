@@ -3,6 +3,7 @@
 //! The subscription runs in its own task (so it is not interrupted in the middle of a read).
 
 pub mod app;
+pub mod keys;
 pub mod ui;
 
 use app::{App, Cmd, Device, Item, Kind, Link, Playlist};
@@ -422,6 +423,18 @@ impl Drop for TerminalGuard {
     }
 }
 
+/// Read `keys.conf` next to the language setting. `None` if the file does not exist.
+fn load_keymap() -> Result<Option<keys::KeyMap>, String> {
+    let Some(path) = headspot_i18n::config_path().map(|p| p.with_file_name("keys.conf")) else {
+        return Ok(None);
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => keys::KeyMap::parse(&text).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Run the TUI. The return value is the exit code.
 pub async fn run(socket: &Path) -> i32 {
     let mut terminal = ratatui::init();
@@ -433,6 +446,16 @@ pub async fn run(socket: &Path) -> i32 {
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut app = App::new();
+    match load_keymap() {
+        Ok(Some(m)) => app.keymap = m,
+        Ok(None) => {}
+        Err(e) => {
+            app.message = Some(tr!(
+                "keys.conf を使えません(初期のキーを使います): {e}",
+                "Cannot use keys.conf (using the default keys): {e}"
+            ))
+        }
+    }
 
     let code = loop {
         app.now_ms = now_ms();

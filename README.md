@@ -78,6 +78,15 @@ headspot completions bash|zsh|fish      # shell completion scripts
 
 **Added permissions**: `library artists` and `recent` need the scopes `user-follow-read` and `user-read-recently-played`. After upgrading, run `headspot login` again (approve in the browser); until then those two commands report a missing permission (exit code 73).
 
+## Changing the TUI keys
+Put `action = key` lines in `~/.config/headspot/keys.conf` (`$XDG_CONFIG_HOME/headspot/keys.conf`); `#` starts a comment, and a key is one character or `space`. A rebound action no longer answers to its old key; the key hints at the bottom show the new keys. Typing mode, `Enter`, the arrows, `Tab`, `1`-`4`, and `j`/`k` (move) are fixed, so a key you bind to an action hides its fixed use (for example `next = j` stops `j` from moving down). A mistake (an unknown action, a key used twice) is shown in the TUI, and the default keys are used.
+```
+next = j
+prev = k
+play_pause = space
+```
+Actions (default key): `play_pause` (space), `next` (n), `prev` (p), `quit` (q), `search` (/), `queue_add` (a), `open` (o), `favorite` (f), `favorite_selected` (F), `playlist_add` (c), `playlist_add_selected` (C), `shuffle` (s), `repeat` (r), `volume_up` (+), `volume_down` (-), `seek_back` (h), `seek_forward` (l), `kind_next` (]), `kind_prev` ([), `language` (L).
+
 ## Display language
 
 The output of `headspot`, its errors, `--help`, the TUI, and the error messages from `headspotd` support Japanese and English. The language is the first one that is determined, in this order: the `HEADSPOT_LANG` environment variable, the saved setting (`~/.config/headspot/lang`), then `LC_ALL`, `LC_MESSAGES`, and `LANG`. A value starting with `ja` means Japanese; anything else, or nothing, means English (for example `HEADSPOT_LANG=en headspot --help`). In the TUI, `L` switches the language immediately and saves the setting for next time (if `HEADSPOT_LANG` is set, it takes precedence). The error messages that `headspotd` returns are produced in the language of the `headspot` that sent the request, regardless of `headspotd`'s own environment. Exceptions: the reasons a login flow fails (the browser-approval listener) and `headspotd`'s own logs use `headspotd`'s language. The approval-complete page shown in the browser is bilingual.
