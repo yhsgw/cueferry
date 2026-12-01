@@ -72,7 +72,7 @@ headspot completions bash|zsh|fish      # shell completion scripts
   - Search: `/` starts typing. **Search runs automatically 0.4 seconds after you stop typing** (`Enter` confirms; `↑`/`↓` select results while typing).
   - Kinds: `[` `]` (`Tab` while typing) switch between tracks, albums, artists, and playlists, searching again with the same terms.
   - Library: `Enter` opens a playlist, `P` plays it. **Someone else's playlist (one you follow) cannot be read, because of a Spotify restriction**, so it is marked `[play only]` and `Enter` plays it without opening it (`headspot playlist list` says "content unavailable").
-  - Results: `Enter` plays (albums, artists, and playlists play as a context), `a` adds to the queue (tracks only), `o` opens a playlist.
+  - Results: `Enter` plays (albums, artists, and playlists play as a context), `a` adds to the queue (tracks only), `o` opens a playlist, an album (its tracks), or an artist (its albums); open an album from the artist's list with `o` again.
 - Favorites and adding to playlists (TUI): `f` adds or removes the **playing track** in Liked Songs (it toggles on each press; Now Playing shows `♥` before the title if it is a favorite, `♡` if not). `F` does the same for the **selected track** in a list (search results, playlist contents, queue). `c` adds the playing track and `C` adds the selected track to a playlist (choose from the list and press `Enter`; `Esc` cancels). Only playlists you own or collaborate on can be chosen. Only tracks are supported (not episodes or albums). From the CLI, use `headspot library save|remove` and `headspot playlist add`.
 - A play URI can be a track, episode, album, artist, playlist, or show (`headspot play spotify:album:...`).
 

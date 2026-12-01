@@ -100,7 +100,7 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
             ("[ ]", tr("種別", "Kind")),
             ("Enter", tr("再生", "Play")),
             ("a", tr("キュー追加", "Queue")),
-            ("o", tr("プレイリストを開く", "Open playlist")),
+            ("o", tr("開く(プレイリスト/アルバム/アーティスト)", "Open")),
         ]),
         Tab::Library => second.extend([
             ("Enter", tr("開く/再生", "Open/Play")),

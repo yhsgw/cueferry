@@ -23,6 +23,7 @@ enum Msg {
     Search(u64, Result<Vec<Item>, String>),
     Playlists(Result<Vec<Playlist>, String>),
     PlaylistItems(u64, String, Result<Vec<Item>, String>),
+    BrowseItems(u64, app::Browse, String, Result<Vec<Item>, String>),
     Devices(Result<Vec<Device>, String>),
     /// The answer to whether a track is a favorite (the track URI, whether it is a favorite).
     Liked(String, bool),
@@ -192,6 +193,30 @@ fn spawn_open_playlist(socket: &Path, token: u64, id: String, name: String, tx: 
     });
 }
 
+/// Fetch an album's tracks or an artist's albums (a read).
+fn spawn_open_browse(
+    socket: &Path,
+    token: u64,
+    kind: app::Browse,
+    id: String,
+    name: String,
+    tx: mpsc::Sender<Msg>,
+) {
+    let socket = socket.to_path_buf();
+    tokio::spawn(async move {
+        let method = match kind {
+            app::Browse::Album => "album.tracks",
+            app::Browse::Artist => "artist.albums",
+        };
+        let r = Client::new(socket)
+            .read(method, json!({"id": id, "limit": 50}))
+            .await
+            .map(|v| items_of(&v))
+            .map_err(|e| e.to_string());
+        let _ = tx.send(Msg::BrowseItems(token, kind, name, r)).await;
+    });
+}
+
 /// The message shown after switching language (written in the new language). Even if saving the setting fails, the switch itself holds.
 /// If `HEADSPOT_LANG` is set, it takes priority on the next start, so that is mentioned too.
 fn switch_language_with(
@@ -252,6 +277,12 @@ fn dispatch(
         Cmd::OpenPlaylist { token, id, name } => {
             spawn_open_playlist(socket, token, id, name, tx.clone())
         }
+        Cmd::OpenBrowse {
+            token,
+            kind,
+            id,
+            name,
+        } => spawn_open_browse(socket, token, kind, id, name, tx.clone()),
         cmd => {
             // When the queue is full, ask the user to press again (do not silently drop it).
             if cmd_tx.try_send(cmd).is_err() {
@@ -327,7 +358,8 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             | Cmd::LoadPlaylists
             | Cmd::LoadDevices
             | Cmd::UseDevice(_)
-            | Cmd::OpenPlaylist { .. } => {
+            | Cmd::OpenPlaylist { .. }
+            | Cmd::OpenBrowse { .. } => {
                 continue;
             }
             Cmd::Play(Some(uri)) => ("playback.play", json!({"uri": uri}), ""),
@@ -430,6 +462,7 @@ pub async fn run(socket: &Path) -> i32 {
                 Msg::Devices(Ok(l)) => app.on_devices(l),
                 Msg::Devices(Err(e)) => app.on_devices_error(e),
                 Msg::PlaylistItems(token, name, r) => app.on_playlist_items(token, &name, r),
+                Msg::BrowseItems(token, kind, name, r) => app.on_browse_items(token, kind, &name, r),
                 Msg::Liked(uri, saved) => app.on_liked(&uri, saved),
                 Msg::Search(id, Ok(items)) => app.on_search_result(id, items),
                 Msg::Search(id, Err(e)) => app.on_search_error(id, e),

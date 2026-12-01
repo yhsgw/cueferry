@@ -76,6 +76,15 @@ pub enum Link {
     Disconnected,
 }
 
+/// What `o` opens besides a playlist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Browse {
+    /// The tracks of an album.
+    Album,
+    /// The albums of an artist.
+    Artist,
+}
+
 /// A request to `headspotd` that comes from a key press.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
@@ -117,6 +126,13 @@ pub enum Cmd {
     OpenPlaylist {
         /// A number that prevents mixing up results (shared with search). Only the latest is used.
         token: u64,
+        id: String,
+        name: String,
+    },
+    /// Open an album's tracks or an artist's albums (the answer replaces the results, like a playlist).
+    OpenBrowse {
+        token: u64,
+        kind: Browse,
         id: String,
         name: String,
     },
@@ -357,13 +373,33 @@ impl App {
     /// Put the opened playlist's contents into the results list (the Search tab). Playing and queueing tracks then work as they are.
     /// A result whose `token` is not the latest (another search or action came later) is discarded.
     pub fn on_playlist_items(&mut self, token: u64, name: &str, r: Result<Vec<Item>, String>) {
+        let message = tr!("プレイリスト: {name}", "Playlist: {name}");
+        self.on_opened(token, message, r);
+    }
+
+    /// The answer to opening an album or an artist (the same handling as a playlist).
+    pub fn on_browse_items(
+        &mut self,
+        token: u64,
+        kind: Browse,
+        name: &str,
+        r: Result<Vec<Item>, String>,
+    ) {
+        let message = match kind {
+            Browse::Album => tr!("アルバム: {name}", "Album: {name}"),
+            Browse::Artist => tr!("アーティスト: {name}", "Artist: {name}"),
+        };
+        self.on_opened(token, message, r);
+    }
+
+    fn on_opened(&mut self, token: u64, message: String, r: Result<Vec<Item>, String>) {
         if token != self.last_search_id {
             return;
         }
         match r {
             Ok(items) => {
                 self.results = items;
-                self.message = Some(tr!("プレイリスト: {name}", "Playlist: {name}"));
+                self.message = Some(message);
                 // Move to the Search tab only if it was opened from the Library tab. Do not force it if the user moved to another tab.
                 match self.tab {
                     Tab::Library => {
@@ -708,15 +744,28 @@ impl App {
             // Open the contents of a playlist in the search results.
             KeyCode::Char('o') if self.tab == Tab::Search => {
                 let it = self.selected_item()?;
-                let id = it.uri.strip_prefix("spotify:playlist:")?.to_string();
                 let name = it.name.clone();
+                let uri = it.uri.clone();
+                let browse = |prefix: &str| uri.strip_prefix(prefix).map(str::to_string);
+                let open = if let Some(id) = browse("spotify:playlist:") {
+                    (None, id)
+                } else if let Some(id) = browse("spotify:album:") {
+                    (Some(Browse::Album), id)
+                } else {
+                    (Some(Browse::Artist), browse("spotify:artist:")?)
+                };
                 self.last_search_id += 1;
                 // The results are replaced, so do not treat a search again with the same term as a duplicate.
                 self.sent = None;
-                Some(Cmd::OpenPlaylist {
-                    token: self.last_search_id,
-                    id,
-                    name,
+                let token = self.last_search_id;
+                Some(match open {
+                    (None, id) => Cmd::OpenPlaylist { token, id, name },
+                    (Some(kind), id) => Cmd::OpenBrowse {
+                        token,
+                        kind,
+                        id,
+                        name,
+                    },
                 })
             }
             KeyCode::Tab => {
@@ -1666,8 +1715,8 @@ mod tests {
         let mut a = App::new();
         a.last_search_id = 1;
         a.on_search_result(1, items());
-        let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('j')).and(a.handle_key(key('o')))
-        else {
+        a.handle_key(key('j')); // the album
+        let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('o')) else {
             panic!("an album should open");
         };
         // A stale answer (an older token) is ignored.
