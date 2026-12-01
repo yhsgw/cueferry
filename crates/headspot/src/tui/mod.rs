@@ -216,6 +216,9 @@ fn spawn_open_browse(
         let method = match kind {
             app::Browse::Album => "album.tracks",
             app::Browse::Artist => "artist.albums",
+            app::Browse::SavedAlbums => "library.albums",
+            app::Browse::FollowedArtists => "library.artists",
+            app::Browse::Recent => "history.recent",
         };
         let r = Client::new(socket)
             .read(method, json!({"id": id, "limit": 50}))

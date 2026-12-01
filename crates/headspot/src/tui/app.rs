@@ -83,6 +83,12 @@ pub enum Browse {
     Album,
     /// The albums of an artist.
     Artist,
+    /// The saved albums (no ID).
+    SavedAlbums,
+    /// The followed artists (no ID).
+    FollowedArtists,
+    /// The recently played tracks (no ID).
+    Recent,
 }
 
 /// A request to `headspotd` that comes from a key press.
@@ -391,6 +397,11 @@ impl App {
         let message = match kind {
             Browse::Album => tr!("アルバム: {name}", "Album: {name}"),
             Browse::Artist => tr!("アーティスト: {name}", "Artist: {name}"),
+            Browse::SavedAlbums => tr("保存したアルバム", "Saved albums").to_string(),
+            Browse::FollowedArtists => {
+                tr("フォロー中のアーティスト", "Followed artists").to_string()
+            }
+            Browse::Recent => tr("最近再生した曲", "Recently played").to_string(),
         };
         self.on_opened(token, message, r);
     }
@@ -801,6 +812,21 @@ impl App {
                 None
             }
             // In the library, play the playlist (one whose contents cannot be read can still be played).
+            KeyCode::Char(c @ ('A' | 'R' | 'H')) if self.tab == Tab::Library => {
+                let kind = match c {
+                    'A' => Browse::SavedAlbums,
+                    'R' => Browse::FollowedArtists,
+                    _ => Browse::Recent,
+                };
+                self.last_search_id += 1;
+                self.sent = None;
+                Some(Cmd::OpenBrowse {
+                    token: self.last_search_id,
+                    kind,
+                    id: String::new(),
+                    name: String::new(),
+                })
+            }
             KeyCode::Char('P') if self.tab == Tab::Library => {
                 let p = self.playlists.get(self.selected)?;
                 Some(Cmd::Play(Some(format!("spotify:playlist:{}", p.id))))
