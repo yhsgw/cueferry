@@ -5,6 +5,10 @@ use clap::Command;
 
 const TEXTS: &[(&str, &str)] = &[
     ("", "Personal Spotify CLI (talks to headspotd)"),
+    (
+        "#format",
+        "Output format for lists and `now`, for example `%t - %a`. `now`/`watch`: %t title, %a artists, %b album, %u URI, %U URL, %s status, %d device, %v volume, %e elapsed, %l length. Lists: %i number, %n name, %a detail, %u URI, %U URL. `%%` is a percent sign. Ignored with `--json`.",
+    ),
     ("#json", "Print results and errors as JSON on stdout."),
     ("tui", "Start the terminal UI."),
     (
@@ -34,6 +38,11 @@ const TEXTS: &[(&str, &str)] = &[
         "play",
         "Start playback (with a URI, from that track, album, playlist, etc.).",
     ),
+    (
+        "play#name",
+        "Search for this name and play the first match.",
+    ),
+    ("play#kind", "What to search for with `--name`."),
     (
         "play#uri",
         "`spotify:track|episode|album|artist|playlist|show:...`. Resumes if omitted.",

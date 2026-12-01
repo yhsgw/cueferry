@@ -27,6 +27,9 @@ struct Cli {
     /// 結果とエラーを JSON で標準出力に出す。
     #[arg(long, global = true)]
     json: bool,
+    /// 一覧と `now` の出力の書式(例: `%t - %a`)。`now` は %t 曲名 %a アーティスト %b アルバム %u URI %U URL %s 状態 %d 再生先 %v 音量 %e 経過 %l 長さ。一覧は %i 番号 %n 名前 %a 詳細 %u URI %U URL。`%%` は %。`--json` のときは無視する。
+    #[arg(long, global = true, value_name = "FORMAT")]
+    format: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -71,7 +74,14 @@ enum Cmd {
     /// 再生を始める(URI を指定すると、その曲やアルバム、プレイリストなどから)。
     Play {
         /// `spotify:track|episode|album|artist|playlist|show:...`。省略すると、再開する。
+        #[arg(conflicts_with = "name")]
         uri: Option<String>,
+        /// 名前で検索して、最初の一致を再生する。
+        #[arg(long)]
+        name: Option<String>,
+        /// `--name` の種別。
+        #[arg(long, value_enum, default_value_t = Kind::Track, requires = "name")]
+        kind: Kind,
     },
     /// 一時停止する。
     Pause,
@@ -371,14 +381,16 @@ pub async fn run(
         return 0;
     }
     let json = cli.json;
+    let fmt = cli.format.clone();
+    let fmt = fmt.as_deref();
     match &cli.cmd {
-        Cmd::Now => return observe(socket, json, Observe::Now, out, err).await,
+        Cmd::Now => return observe(socket, json, fmt, Observe::Now, out, err).await,
         Cmd::Watch { count } => {
-            return observe(socket, json, Observe::Watch(*count), out, err).await;
+            return observe(socket, json, fmt, Observe::Watch(*count), out, err).await;
         }
         Cmd::Queue {
             cmd: QueueCmd::Show,
-        } => return observe(socket, json, Observe::Queue, out, err).await,
+        } => return observe(socket, json, fmt, Observe::Queue, out, err).await,
         _ => {}
     }
     let mut client = Client::new(socket.to_path_buf());
@@ -423,11 +435,11 @@ pub async fn run(
                 json!({"q": query, "kind": kind.as_str(), "limit": limit, "offset": offset}),
             )
             .await
-            .map(|v| print_search(json, out, v, offset)),
+            .map(|v| print_search(json, fmt, out, v, offset)),
         Cmd::Recent { limit } => client
             .read("history.recent", json!({"limit": limit}))
             .await
-            .map(|v| print_search(json, out, v, 0)),
+            .map(|v| print_search(json, fmt, out, v, 0)),
         Cmd::Artist {
             cmd:
                 ArtistCmd::Albums {
@@ -441,7 +453,7 @@ pub async fn run(
                 json!({"id": artist, "limit": limit, "offset": offset}),
             )
             .await
-            .map(|v| print_page_items(json, out, v, offset)),
+            .map(|v| print_page_items(json, fmt, out, v, offset)),
         Cmd::Album {
             cmd:
                 AlbumCmd::Tracks {
@@ -455,7 +467,7 @@ pub async fn run(
                 json!({"id": album, "limit": limit, "offset": offset}),
             )
             .await
-            .map(|v| print_page_items(json, out, v, offset)),
+            .map(|v| print_page_items(json, fmt, out, v, offset)),
         Cmd::Queue {
             cmd: QueueCmd::Add { uri },
         } => client
@@ -469,7 +481,12 @@ pub async fn run(
                     &tr!("キューに追加しました: {uri}", "Added to the queue: {uri}"),
                 )
             }),
-        Cmd::Play { uri } => {
+        Cmd::Play {
+            name: Some(name),
+            kind,
+            ..
+        } => play_by_name(&mut client, &name, kind, json, out).await,
+        Cmd::Play { uri, .. } => {
             let params = uri.map_or_else(|| json!({}), |u| json!({"uri": u}));
             client.mutate("playback.play", params).await.map(|_| {
                 render(
@@ -566,8 +583,8 @@ pub async fn run(
             )
             .await
         }
-        Cmd::Playlist { cmd } => playlist_cmd(&mut client, cmd, json, out, err).await,
-        Cmd::Library { cmd } => library_cmd(&mut client, cmd, json, out, err).await,
+        Cmd::Playlist { cmd } => playlist_cmd(&mut client, cmd, json, fmt, out, err).await,
+        Cmd::Library { cmd } => library_cmd(&mut client, cmd, json, fmt, out, err).await,
         Cmd::Device {
             cmd: DeviceCmd::Use { name },
         } => {
@@ -785,6 +802,7 @@ async fn playlist_cmd(
     client: &mut Client,
     cmd: PlaylistCmd,
     json: bool,
+    fmt: Option<&str>,
     out: Out<'_>,
     err: Out<'_>,
 ) -> Result<(), ClientError> {
@@ -803,7 +821,7 @@ async fn playlist_cmd(
                 json!({"id": playlist, "limit": limit, "offset": offset}),
             )
             .await
-            .map(|v| print_entries(json, out, v)),
+            .map(|v| print_entries(json, fmt, out, v)),
         PlaylistCmd::Add {
             playlist,
             uris,
@@ -916,6 +934,7 @@ async fn library_cmd(
     client: &mut Client,
     cmd: LibraryCmd,
     json: bool,
+    fmt: Option<&str>,
     out: Out<'_>,
     err: Out<'_>,
 ) -> Result<(), ClientError> {
@@ -923,11 +942,11 @@ async fn library_cmd(
         LibraryCmd::List { limit, offset } => client
             .read("library.list", json!({"limit": limit, "offset": offset}))
             .await
-            .map(|v| print_page_items(json, out, v, offset)),
+            .map(|v| print_page_items(json, fmt, out, v, offset)),
         LibraryCmd::Albums { limit, offset } => client
             .read("library.albums", json!({"limit": limit, "offset": offset}))
             .await
-            .map(|v| print_page_items(json, out, v, offset)),
+            .map(|v| print_page_items(json, fmt, out, v, offset)),
         LibraryCmd::Artists { limit, after } => {
             let params = match after {
                 Some(a) => json!({"limit": limit, "after": a}),
@@ -935,8 +954,8 @@ async fn library_cmd(
             };
             client.read("library.artists", params).await.map(|v| {
                 let next = v["after"].as_str().map(str::to_string);
-                print_page_items(json, out, v, 0);
-                if let (false, Some(a)) = (json, next) {
+                print_page_items(json, fmt, out, v, 0);
+                if let (false, None, Some(a)) = (json, fmt, next) {
                     let _ = writeln!(
                         out,
                         "{}",
@@ -1033,23 +1052,25 @@ fn print_playlists(json: bool, out: Out<'_>, v: Value, offset: u32) {
 }
 
 /// A playlist's contents. The number is the original position in the whole playlist (1-based).
-fn print_entries(json: bool, out: Out<'_>, v: Value) {
+fn print_entries(json: bool, fmt: Option<&str>, out: Out<'_>, v: Value) {
     if json {
         let _ = writeln!(out, "{v}");
         return;
     }
     for e in v["items"].as_array().cloned().unwrap_or_default() {
         // The number is the original position in the whole playlist (it does not drift even when items were skipped).
-        print_item_line(out, e["position"].as_u64().unwrap_or(0) + 1, &e);
+        print_item_line(out, fmt, e["position"].as_u64().unwrap_or(0) + 1, &e);
     }
-    let _ = writeln!(
-        out,
-        "{}",
-        tr!("全 {} 件", "{} in total", v["total"].as_u64().unwrap_or(0))
-    );
+    if fmt.is_none() {
+        let _ = writeln!(
+            out,
+            "{}",
+            tr!("全 {} 件", "{} in total", v["total"].as_u64().unwrap_or(0))
+        );
+    }
 }
 
-fn print_page_items(json: bool, out: Out<'_>, v: Value, offset: u32) {
+fn print_page_items(json: bool, fmt: Option<&str>, out: Out<'_>, v: Value, offset: u32) {
     if json {
         let _ = writeln!(out, "{v}");
         return;
@@ -1061,17 +1082,137 @@ fn print_page_items(json: bool, out: Out<'_>, v: Value, offset: u32) {
         .iter()
         .enumerate()
     {
-        print_item_line(out, u64::from(offset) + i as u64 + 1, it);
+        print_item_line(out, fmt, u64::from(offset) + i as u64 + 1, it);
     }
-    let _ = writeln!(
-        out,
-        "{}",
-        tr!(
-            "全 {} 件(開始位置 {offset})",
-            "{} in total (offset {offset})",
-            v["total"].as_u64().unwrap_or(0)
+    if fmt.is_none() {
+        let _ = writeln!(
+            out,
+            "{}",
+            tr!(
+                "全 {} 件(開始位置 {offset})",
+                "{} in total (offset {offset})",
+                v["total"].as_u64().unwrap_or(0)
+            )
+        );
+    }
+}
+
+/// Expand `%x` placeholders. `lookup` returns the value of a placeholder; `%%` is a percent sign, and an unknown `%x` stays as it is.
+fn expand(template: &str, lookup: impl Fn(char) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut chars = template.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            None => out.push('%'),
+            Some('%') => out.push('%'),
+            Some(k) => match lookup(k) {
+                Some(v) => out.push_str(&v),
+                None => {
+                    out.push('%');
+                    out.push(k);
+                }
+            },
+        }
+    }
+    out
+}
+
+/// `spotify:track:ID` as `https://open.spotify.com/track/ID` (an empty string for anything else).
+fn web_url(uri: &str) -> String {
+    let mut it = uri.split(':');
+    match (it.next(), it.next(), it.next(), it.next()) {
+        (
+            Some("spotify"),
+            Some(kind @ ("track" | "episode" | "album" | "artist" | "playlist" | "show")),
+            Some(id),
+            None,
+        ) if !id.is_empty() => {
+            format!("https://open.spotify.com/{kind}/{id}")
+        }
+        _ => String::new(),
+    }
+}
+
+/// `--format` for `now` and `watch`.
+fn expand_state(template: &str, view: &tui::app::View, elapsed_ms: u64) -> String {
+    let uri = view.track.as_ref().map_or("", |t| t.uri.as_str());
+    expand(template, |k| {
+        let t = view.track.as_ref();
+        Some(match k {
+            't' => t.map_or(String::new(), |t| t.name.clone()),
+            'a' => t.map_or(String::new(), artists_text),
+            'b' => t.and_then(|t| t.album.clone()).unwrap_or_default(),
+            'u' => uri.to_string(),
+            'U' => web_url(uri),
+            's' => view.status.clone(),
+            'd' => view.device_name.clone(),
+            'v' => view.volume.to_string(),
+            'e' => mmss(elapsed_ms),
+            'l' => mmss(t.map_or(0, |t| t.duration_ms)),
+            _ => return None,
+        })
+    })
+}
+
+/// `--format` for lists.
+fn expand_item(template: &str, n: u64, it: &Value) -> String {
+    let uri = it["uri"].as_str().unwrap_or("");
+    expand(template, |k| {
+        Some(match k {
+            'i' => n.to_string(),
+            'n' => it["name"].as_str().unwrap_or("").to_string(),
+            'a' => it["detail"].as_str().unwrap_or("").to_string(),
+            'u' => uri.to_string(),
+            'U' => web_url(uri),
+            _ => return None,
+        })
+    })
+}
+
+/// Search for `name` and play the first match.
+async fn play_by_name(
+    client: &mut Client,
+    name: &str,
+    kind: Kind,
+    json: bool,
+    out: Out<'_>,
+) -> Result<(), ClientError> {
+    let found = client
+        .read(
+            "search",
+            json!({"q": name, "kind": kind.as_str(), "limit": 1, "offset": 0}),
         )
-    );
+        .await?;
+    let Some(item) = found["items"].as_array().and_then(|a| a.first()).cloned() else {
+        return Err(ClientError::Server(headspot_proto::ErrorBody {
+            code: ErrorCode::NotFound,
+            message: tr!(
+                "「{name}」に一致するものがありません。",
+                "Nothing matches \"{name}\"."
+            ),
+        }));
+    };
+    let uri = item["uri"].as_str().unwrap_or_default().to_string();
+    client
+        .mutate("playback.play", json!({"uri": uri}))
+        .await
+        .map(|_| {
+            let title = item["name"].as_str().unwrap_or("?");
+            let text = match item["detail"].as_str() {
+                Some(d) => tr!("再生します: {title} — {d}", "Playing: {title} — {d}"),
+                None => tr!("再生します: {title}", "Playing: {title}"),
+            };
+            render(
+                json,
+                out,
+                json!({"ok": true, "uri": uri, "name": title}),
+                &text,
+            );
+        })
 }
 
 enum Observe {
@@ -1154,7 +1295,14 @@ fn detail_line(view: &tui::app::View, elapsed_ms: u64) -> String {
 }
 
 /// `now`, `queue show`, and `watch`: read the state through a subscription (they never change anything).
-async fn observe(socket: &Path, json: bool, what: Observe, out: Out<'_>, err: Out<'_>) -> i32 {
+async fn observe(
+    socket: &Path,
+    json: bool,
+    fmt: Option<&str>,
+    what: Observe,
+    out: Out<'_>,
+    err: Out<'_>,
+) -> i32 {
     use headspot_proto::client::Subscriber;
     let mut sub = match Subscriber::connect(socket).await {
         Ok(s) => s,
@@ -1166,6 +1314,9 @@ async fn observe(socket: &Path, json: bool, what: Observe, out: Out<'_>, err: Ou
             let now = unix_now_ms();
             if json {
                 let _ = writeln!(out, "{}", state_with_elapsed(&state, now));
+            } else if let Some(f) = fmt {
+                let view = tui::app::View::from_state(&state);
+                let _ = writeln!(out, "{}", expand_state(f, &view, view.position_at(now)));
             } else {
                 let view = tui::app::View::from_state(&state);
                 let _ = writeln!(out, "{}", track_line(&view));
@@ -1188,7 +1339,9 @@ async fn observe(socket: &Path, json: bool, what: Observe, out: Out<'_>, err: Ou
                     .collect();
                 let _ = writeln!(out, "{}", json!({"items": items}));
             } else if view.queue.is_empty() {
-                let _ = writeln!(out, "{}", tr("キューは空です。", "The queue is empty."));
+                if fmt.is_none() {
+                    let _ = writeln!(out, "{}", tr("キューは空です。", "The queue is empty."));
+                }
             } else {
                 for (i, t) in view.queue.iter().enumerate() {
                     let artists = artists_text(t);
@@ -1198,7 +1351,7 @@ async fn observe(socket: &Path, json: bool, what: Observe, out: Out<'_>, err: Ou
                         Some(artists)
                     };
                     let item = json!({"name": t.name, "uri": t.uri, "detail": detail});
-                    print_item_line(out, i as u64 + 1, &item);
+                    print_item_line(out, fmt, i as u64 + 1, &item);
                 }
             }
             0
@@ -1212,6 +1365,8 @@ async fn observe(socket: &Path, json: bool, what: Observe, out: Out<'_>, err: Ou
                 let view = tui::app::View::from_state(&state);
                 let line = if json {
                     state_with_elapsed(&state, now).to_string()
+                } else if let Some(f) = fmt {
+                    expand_state(f, &view, view.position_at(now))
                 } else {
                     format!(
                         "{}  {}",
@@ -1222,6 +1377,8 @@ async fn observe(socket: &Path, json: bool, what: Observe, out: Out<'_>, err: Ou
                 // In text mode, the elapsed time changes on every line; compare without it.
                 let key = if json {
                     state.to_string()
+                } else if let Some(f) = fmt {
+                    expand_state(f, &view, 0)
                 } else {
                     format!("{}{}", track_line(&view), detail_line(&view, 0))
                 };
@@ -1273,7 +1430,11 @@ fn render(json: bool, out: Out<'_>, v: Value, text: &str) {
 }
 
 /// Print one line, "number. name - detail  URI" (shared by search, the library, and playlist contents).
-fn print_item_line(out: Out<'_>, n: u64, it: &Value) {
+fn print_item_line(out: Out<'_>, fmt: Option<&str>, n: u64, it: &Value) {
+    if let Some(f) = fmt {
+        let _ = writeln!(out, "{}", expand_item(f, n, it));
+        return;
+    }
     let name = it["name"].as_str().unwrap_or("?");
     let uri = it["uri"].as_str().unwrap_or("?");
     match it["detail"].as_str() {
@@ -1286,17 +1447,17 @@ fn print_item_line(out: Out<'_>, n: u64, it: &Value) {
     }
 }
 
-fn print_search(json: bool, out: Out<'_>, v: Value, offset: u32) {
+fn print_search(json: bool, fmt: Option<&str>, out: Out<'_>, v: Value, offset: u32) {
     if json {
         let _ = writeln!(out, "{v}");
         return;
     }
     let items = v["items"].as_array().cloned().unwrap_or_default();
-    if items.is_empty() {
+    if items.is_empty() && fmt.is_none() {
         let _ = writeln!(out, "{}", tr("見つかりませんでした。", "No results."));
     }
     for (i, it) in items.iter().enumerate() {
-        print_item_line(out, u64::from(offset) + i as u64 + 1, it);
+        print_item_line(out, fmt, u64::from(offset) + i as u64 + 1, it);
     }
 }
 

@@ -1205,7 +1205,6 @@ async fn a_missing_scope_tells_the_user_to_log_in_again() {
     assert_eq!(o.code, 73, "{}{}", o.stdout, o.stderr);
 }
 
-
 #[tokio::test]
 async fn now_format_fills_the_placeholders() {
     let server = MockServer::start().await;
@@ -1256,7 +1255,13 @@ async fn play_by_name_searches_and_plays_the_first_match() {
     assert_eq!(got[0].1["q"], "rise");
     assert_eq!(got[0].1["kind"], "track");
     assert_eq!(got[0].1["limit"], 1);
-    assert_eq!(got[1], ("playback.play".to_string(), json!({"uri": "spotify:track:2U"})));
+    assert_eq!(
+        got[1],
+        (
+            "playback.play".to_string(),
+            json!({"uri": "spotify:track:2U"})
+        )
+    );
     assert_eq!(got[2].1["kind"], "album");
     task.abort();
 }
@@ -1266,7 +1271,12 @@ async fn play_by_name_with_no_match_exits_76_and_plays_nothing() {
     let (_b, socket, log, task) = recorder_with(json!({"items": []})).await;
     let o = headspot(&socket, &["play", "--name", "zzz"]).await;
     assert_eq!(o.code, 76, "{}{}", o.stdout, o.stderr);
-    assert!(log.lock().unwrap().iter().all(|(m, _)| m != "playback.play"));
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .all(|(m, _)| m != "playback.play")
+    );
     // A URI and a name together are a usage error.
     let o = headspot(&socket, &["play", "spotify:track:2U", "--name", "x"]).await;
     assert_eq!(o.code, 1);

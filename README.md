@@ -44,7 +44,7 @@ M0–M4 and most of M6 (completions, diagnostics, Soloist supervision, systemd) 
 ```
 headspot doctor                         # diagnose headspotd, login, the playback backend, and the Soloist expiry
 headspot tui                            # terminal UI
-headspot play [uri] | pause | next | prev | seek <seconds> | vol <0-100> | shuffle on|off | repeat off|context|track
+headspot play [uri | --name <text> [--kind track|album|artist|playlist]] | pause | next | prev | seek <seconds> | vol <0-100> | shuffle on|off | repeat off|context|track
 headspot search <terms> [--kind track|album|artist|playlist] [--limit 1-10] [--offset N]
 headspot queue add <uri>
 headspot device list | use <name>
@@ -59,6 +59,8 @@ headspot recent [--limit N]             # recently played tracks
 headspot completions bash|zsh|fish      # shell completion scripts
 ```
 - `--json` prints results and errors as JSON on standard output.
+- `--format <template>` formats `now`, `watch`, and every list (search, queue, library, playlists, artist albums, album tracks, recent). `now`/`watch`: `%t` title, `%a` artists, `%b` album, `%u` URI, `%U` web URL, `%s` status, `%d` device, `%v` volume, `%e` elapsed, `%l` length. Lists: `%i` number, `%n` name, `%a` detail, `%u` URI, `%U` web URL. `%%` is a percent sign; an unknown `%x` is printed as it is. With a format, totals and hints are not printed (one line per item, for scripts). `--json` ignores it. Example: `headspot now --format '%t - %a'`.
+- `headspot play --name "text"` searches (one result) and plays the first match; no match exits with 76.
 - Exit codes: 0 success, 1 usage error, 64 and above by kind (69 not logged in, 70 cannot reach `headspotd`, 71 outcome unknown, 73 insufficient permission, 77 content unavailable (someone else's playlist), and so on; see `ErrorCode` in `crates/headspot-proto`).
 - Irreversible operations (deletes) need `--yes`. Creating a playlist requires an explicit public/private choice.
 - The bottom of the TUI always shows two lines of key hints, like nano (key names in reverse video; the content changes by tab and while typing; on a narrow terminal, lower-priority hints are dropped first).
