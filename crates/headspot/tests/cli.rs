@@ -1204,3 +1204,71 @@ async fn a_missing_scope_tells_the_user_to_log_in_again() {
     let o = headspot(&env.socket, &["library", "artists"]).await;
     assert_eq!(o.code, 73, "{}{}", o.stdout, o.stderr);
 }
+
+
+#[tokio::test]
+async fn now_format_fills_the_placeholders() {
+    let server = MockServer::start().await;
+    let env = start(&server, true).await;
+    env.hub.publish(playing_state());
+    let o = headspot(
+        &env.socket,
+        &["now", "--format", "%t|%a|%b|%e|%l|%d|%v|%s|%U|%u|100%%|%z"],
+    )
+    .await;
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(
+        o.stdout,
+        "rise|Origa|Ghost in the Shell|1:05|3:20|headspot-soloist|40|paused|https://open.spotify.com/track/2U|spotify:track:2U|100%|%z\n"
+    );
+}
+
+#[tokio::test]
+async fn list_outputs_follow_the_format_and_json_ignores_it() {
+    let server = MockServer::start().await;
+    mock_search(&server).await;
+    let env = start(&server, true).await;
+    env.hub.publish(playing_state());
+    let q = headspot(&env.socket, &["queue", "show", "--format", "%i:%n [%a] %U"]).await;
+    assert_eq!(
+        q.stdout,
+        "1:bare [A, B] https://open.spotify.com/track/3X\n2:next one [] https://open.spotify.com/track/4Y\n"
+    );
+    let s = headspot(&env.socket, &["search", "rise", "--format", "%n"]).await;
+    assert_eq!(s.stdout, "rise\nbare\n");
+    let j = headspot(&env.socket, &["--json", "search", "rise", "--format", "%n"]).await;
+    let v: Value = serde_json::from_str(j.stdout.trim()).unwrap();
+    assert!(v["items"].is_array());
+}
+
+#[tokio::test]
+async fn play_by_name_searches_and_plays_the_first_match() {
+    let (_b, socket, log, task) = recorder_with(json!({"items": [
+        {"name": "rise", "uri": "spotify:track:2U", "detail": "Origa"}]}))
+    .await;
+    let o = headspot(&socket, &["play", "--name", "rise"]).await;
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(o.stdout.contains("rise"), "{}", o.stdout);
+    let o2 = headspot(&socket, &["play", "--name", "rise", "--kind", "album"]).await;
+    assert_eq!(o2.code, 0, "{}", o2.stderr);
+    let got = log.lock().unwrap().clone();
+    assert_eq!(got[0].0, "search");
+    assert_eq!(got[0].1["q"], "rise");
+    assert_eq!(got[0].1["kind"], "track");
+    assert_eq!(got[0].1["limit"], 1);
+    assert_eq!(got[1], ("playback.play".to_string(), json!({"uri": "spotify:track:2U"})));
+    assert_eq!(got[2].1["kind"], "album");
+    task.abort();
+}
+
+#[tokio::test]
+async fn play_by_name_with_no_match_exits_76_and_plays_nothing() {
+    let (_b, socket, log, task) = recorder_with(json!({"items": []})).await;
+    let o = headspot(&socket, &["play", "--name", "zzz"]).await;
+    assert_eq!(o.code, 76, "{}{}", o.stdout, o.stderr);
+    assert!(log.lock().unwrap().iter().all(|(m, _)| m != "playback.play"));
+    // A URI and a name together are a usage error.
+    let o = headspot(&socket, &["play", "spotify:track:2U", "--name", "x"]).await;
+    assert_eq!(o.code, 1);
+    task.abort();
+}
