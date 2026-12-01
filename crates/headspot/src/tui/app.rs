@@ -1614,6 +1614,85 @@ mod tests {
     }
 
     #[test]
+    fn o_opens_an_album_or_an_artist_from_the_results() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(
+            1,
+            vec![
+                Item {
+                    name: "an album".into(),
+                    uri: "spotify:album:9".into(),
+                    detail: Some("X".into()),
+                },
+                Item {
+                    name: "an artist".into(),
+                    uri: "spotify:artist:7".into(),
+                    detail: None,
+                },
+                Item {
+                    name: "rise".into(),
+                    uri: "spotify:track:1".into(),
+                    detail: None,
+                },
+            ],
+        );
+        assert_eq!(
+            a.handle_key(key('o')),
+            Some(Cmd::OpenBrowse {
+                token: 2,
+                kind: Browse::Album,
+                id: "9".into(),
+                name: "an album".into()
+            })
+        );
+        a.handle_key(key('j'));
+        assert_eq!(
+            a.handle_key(key('o')),
+            Some(Cmd::OpenBrowse {
+                token: 3,
+                kind: Browse::Artist,
+                id: "7".into(),
+                name: "an artist".into()
+            })
+        );
+        // A track has nothing to open.
+        a.handle_key(key('j'));
+        assert_eq!(a.handle_key(key('o')), None);
+    }
+
+    #[test]
+    fn opened_browse_items_replace_the_results_and_a_stale_answer_is_dropped() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(1, items());
+        let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('j')).and(a.handle_key(key('o')))
+        else {
+            panic!("an album should open");
+        };
+        // A stale answer (an older token) is ignored.
+        a.on_browse_items(token - 1, Browse::Album, "x", Ok(vec![]));
+        assert_eq!(a.results.len(), 2);
+        let tracks = vec![Item {
+            name: "one".into(),
+            uri: "spotify:track:11".into(),
+            detail: None,
+        }];
+        a.on_browse_items(token, Browse::Album, "an album", Ok(tracks.clone()));
+        assert_eq!(a.results, tracks);
+        assert_eq!(a.selected, 0);
+        assert!(a.message.as_deref().unwrap().contains("an album"));
+        // An error is shown and the results stay.
+        let token = {
+            a.handle_key(key('j')); // stays on the single track
+            a.last_search_id
+        };
+        a.on_browse_items(token, Browse::Artist, "n", Err("boom".into()));
+        assert!(a.message.as_deref().unwrap().contains("boom"));
+        assert_eq!(a.results, tracks);
+    }
+
+    #[test]
     fn queue_add_still_accepts_tracks_only() {
         let mut a = App::new();
         a.last_search_id = 1;
