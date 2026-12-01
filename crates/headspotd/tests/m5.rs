@@ -1,0 +1,407 @@
+//! Integration tests for operations on and the state of other devices (such as an Echo) (a fake Spotify).
+
+use headspot_core::api::ApiClient;
+use headspot_core::auth::TokenManager;
+use headspot_core::store::{MemoryStore, TokenStore};
+use headspot_core::token::Tokens;
+use headspot_proto::ErrorCode;
+use headspot_proto::client::{Client, ClientError};
+use headspotd::daemon::{DaemonHandler, RemoteRoute};
+use headspotd::hub::Hub;
+use headspotd::remote::{spawn_mux, spawn_poller};
+use headspotd::runtime::{SOCKET_NAME, acquire_lock, bind_socket, own_uid, prepare_runtime_dir};
+use headspotd::server::serve;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use wiremock::matchers::{body_json, method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn now() -> u64 {
+    headspot_core::token::unix_now()
+}
+
+struct Env {
+    _base: tempfile::TempDir,
+    path: PathBuf,
+    /// The Hub for screens (after merging).
+    out: Arc<Hub>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+impl Drop for Env {
+    fn drop(&mut self) {
+        for t in &self.tasks {
+            t.abort();
+        }
+    }
+}
+
+/// `soloist_active`: whether Soloist (this PC) is active. `baseline`: the number of always-present subscribers.
+async fn start(server: &MockServer, soloist_active: bool, baseline: usize) -> Env {
+    let store = Arc::new(MemoryStore::default());
+    store
+        .save(&Tokens {
+            access_token: "A1".into(),
+            refresh_token: Some("R1".into()),
+            expires_at: now() + 3600,
+            scope: "s".into(),
+            authorized_at: now(),
+        })
+        .unwrap();
+    let mgr = Arc::new(TokenManager::new(
+        store,
+        headspot_core::token::http_client(),
+        format!("{}/api/token", server.uri()),
+        "CID".into(),
+        Box::new(now),
+    ));
+    let api = Arc::new(ApiClient::new(
+        mgr.clone(),
+        headspot_core::token::http_client(),
+        server.uri(),
+    ));
+    let soloist_hub = Arc::new(Hub::new(
+        1,
+        json!({"is_active": soloist_active, "device_name": "headspot-soloist", "connected": true}),
+        16,
+    ));
+    let out = Arc::new(Hub::new(1, json!({}), 16));
+    let (tx, rx) = tokio::sync::watch::channel(None);
+    let mux = spawn_mux(soloist_hub.clone(), rx, out.clone());
+    let (handle, poller) = spawn_poller(
+        api.clone(),
+        tx,
+        out.clone(),
+        Arc::new(std::sync::atomic::AtomicUsize::new(baseline)),
+        Duration::from_millis(50),
+    );
+    let handler = Arc::new(
+        DaemonHandler::new(mgr)
+            .with_api(api)
+            .with_hub(out.clone())
+            .with_remote(RemoteRoute {
+                soloist_hub,
+                handle,
+            }),
+    );
+    let base = tempfile::tempdir().unwrap();
+    let dir = prepare_runtime_dir(base.path()).unwrap();
+    let lock = acquire_lock(&dir).unwrap();
+    let listener = bind_socket(&dir, &lock).unwrap();
+    let hub = out.clone();
+    let server_task = tokio::spawn(async move {
+        let _lock = lock;
+        serve(listener, handler, hub, own_uid(), Duration::from_secs(5)).await;
+    });
+    Env {
+        _base: base,
+        path: dir.join(SOCKET_NAME),
+        out,
+        tasks: vec![mux, poller, server_task],
+    }
+}
+
+fn code_of(e: ClientError) -> ErrorCode {
+    match e {
+        ClientError::Server(b) => b.code,
+        e => panic!("{e:?}"),
+    }
+}
+
+fn echo_player() -> Value {
+    json!({
+        "device": {"id": "d1", "name": "Echo", "type": "Speaker", "is_active": true,
+                   "volume_percent": 24},
+        "repeat_state": "off", "shuffle_state": false, "progress_ms": 61_000,
+        "is_playing": true,
+        "item": {"uri": "spotify:track:2U", "name": "rise", "duration_ms": 200_000,
+                 "artists": [{"name": "Origa"}], "album": {"name": "OST"}}
+    })
+}
+
+async fn mount_player(server: &MockServer, body: Option<Value>) {
+    let r = match body {
+        Some(b) => ResponseTemplate::new(200).set_body_json(b),
+        None => ResponseTemplate::new(204),
+    };
+    Mock::given(method("GET"))
+        .and(path("/me/player"))
+        .respond_with(r)
+        .mount(server)
+        .await;
+}
+
+async fn hits(server: &MockServer, m: &str, p: &str) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.method.as_str() == m && r.url.path() == p)
+        .count()
+}
+
+#[tokio::test]
+async fn controls_go_to_the_web_api_when_another_device_is_active() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    for (m, p) in [
+        ("PUT", "/me/player/pause"),
+        ("POST", "/me/player/next"),
+        ("POST", "/me/player/previous"),
+    ] {
+        Mock::given(method(m))
+            .and(path(p))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+    }
+    for (p, k, v) in [
+        ("/me/player/seek", "position_ms", "90000"),
+        ("/me/player/volume", "volume_percent", "55"),
+        ("/me/player/shuffle", "state", "true"),
+        ("/me/player/repeat", "state", "track"),
+    ] {
+        Mock::given(method("PUT"))
+            .and(path(p))
+            .and(query_param(k, v))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("PUT"))
+        .and(path("/me/player/play"))
+        .and(body_json(json!({"uris": ["spotify:track:2U"]})))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    let mut c = Client::new(env.path.clone());
+    c.mutate("playback.pause", json!({})).await.unwrap();
+    c.mutate("playback.next", json!({})).await.unwrap();
+    c.mutate("playback.prev", json!({})).await.unwrap();
+    c.mutate("playback.seek", json!({"position_ms": 90000}))
+        .await
+        .unwrap();
+    c.mutate("playback.volume", json!({"volume": 55}))
+        .await
+        .unwrap();
+    c.mutate("playback.shuffle", json!({"enabled": true}))
+        .await
+        .unwrap();
+    c.mutate("playback.repeat", json!({"mode": "track"}))
+        .await
+        .unwrap();
+    c.mutate("playback.play", json!({"uri": "spotify:track:2U"}))
+        .await
+        .unwrap();
+    for (m, p) in [
+        ("PUT", "/me/player/pause"),
+        ("POST", "/me/player/next"),
+        ("POST", "/me/player/previous"),
+        ("PUT", "/me/player/seek"),
+        ("PUT", "/me/player/volume"),
+        ("PUT", "/me/player/shuffle"),
+        ("PUT", "/me/player/repeat"),
+        ("PUT", "/me/player/play"),
+    ] {
+        assert_eq!(hits(&server, m, p).await, 1, "{m} {p}");
+    }
+}
+
+#[tokio::test]
+async fn controls_stay_on_soloist_when_it_is_active() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    let env = start(&server, true, 0).await;
+    // No backend (Soloist) is attached, so an operation aimed at Soloist is Unavailable.
+    let e = Client::new(env.path.clone())
+        .mutate("playback.pause", json!({}))
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(e), ErrorCode::Unavailable);
+    // Neither a query of the Web API playback state nor an operation was made (the quota is not used).
+    let all = server.received_requests().await.unwrap();
+    assert!(
+        all.iter().all(|r| !r.url.path().starts_with("/me/player")),
+        "{all:?}"
+    );
+}
+
+#[tokio::test]
+async fn without_any_active_device_controls_fall_back_to_soloist() {
+    let server = MockServer::start().await;
+    mount_player(&server, None).await;
+    let env = start(&server, false, 0).await;
+    let e = Client::new(env.path.clone())
+        .mutate("playback.play", json!({}))
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(e), ErrorCode::Unavailable);
+    assert_eq!(hits(&server, "PUT", "/me/player/play").await, 0);
+}
+
+#[tokio::test]
+async fn a_player_lookup_failure_falls_back_to_soloist() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/me/player"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    let e = Client::new(env.path.clone())
+        .mutate("playback.pause", json!({}))
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(e), ErrorCode::Unavailable);
+}
+
+#[tokio::test]
+async fn a_remote_no_active_device_error_is_reported_as_such() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    Mock::given(method("PUT"))
+        .and(path("/me/player/pause"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(
+            json!({"error": {"status": 404, "message": "No active device", "reason": "NO_ACTIVE_DEVICE"}}),
+        ))
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    let e = Client::new(env.path.clone())
+        .mutate("playback.pause", json!({}))
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(e), ErrorCode::NoActiveDevice);
+}
+
+async fn wait_state(out: &Hub, pred: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..200 {
+        let (_, _, s) = out.snapshot();
+        if pred(&s) {
+            return s;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the state did not arrive: {:?}", out.snapshot().2);
+}
+
+#[tokio::test]
+async fn switching_the_device_shows_the_new_device_state_at_once() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/me/player/devices"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"devices": [
+            {"id": "d1", "name": "Echo", "type": "Speaker", "is_active": false,
+             "is_restricted": false, "volume_percent": 24}]})))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/me/player"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    mount_player(&server, Some(echo_player())).await;
+    // Even with no subscribers (beyond baseline), fetch right after a switch.
+    let env = start(&server, false, 0).await;
+    Client::new(env.path.clone())
+        .mutate("device.use", json!({"name": "Echo"}))
+        .await
+        .unwrap();
+    let s = wait_state(&env.out, |s| s["control"] == "remote").await;
+    assert_eq!(s["device_name"], "Echo");
+    assert_eq!(s["track"]["name"], "rise");
+    assert_eq!(s["volume"], 24);
+}
+
+#[tokio::test]
+async fn the_remote_state_is_polled_only_while_someone_is_watching() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    let env = start(&server, false, 0).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        hits(&server, "GET", "/me/player").await,
+        0,
+        "誰も見ていない"
+    );
+    // When a subscriber (such as the TUI) appears, start fetching.
+    let _sub = env.out.subscribe();
+    let s = wait_state(&env.out, |s| s["control"] == "remote").await;
+    assert_eq!(s["device_name"], "Echo");
+    assert!(hits(&server, "GET", "/me/player").await >= 1);
+}
+
+#[tokio::test]
+async fn permanent_subscribers_such_as_mpris_do_not_trigger_polling() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    // baseline=1: one always-present subscriber (MPRIS).
+    let env = start(&server, false, 1).await;
+    let _mpris = env.out.subscribe();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(hits(&server, "GET", "/me/player").await, 0);
+    let _tui = env.out.subscribe();
+    wait_state(&env.out, |s| s["control"] == "remote").await;
+}
+
+#[tokio::test]
+async fn a_volume_delta_is_applied_to_the_target_devices_actual_volume() {
+    let server = MockServer::start().await;
+    // The Echo's real volume is 24. Do not rely on the stale value on screen (such as Soloist's 100).
+    mount_player(&server, Some(echo_player())).await;
+    for v in ["29", "0"] {
+        Mock::given(method("PUT"))
+            .and(path("/me/player/volume"))
+            .and(query_param("volume_percent", v))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let env = start(&server, false, 0).await;
+    let mut c = Client::new(env.path.clone());
+    c.mutate("playback.volume", json!({"delta": 5}))
+        .await
+        .unwrap();
+    c.mutate("playback.volume", json!({"delta": -50}))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn volume_needs_exactly_one_of_volume_or_a_bounded_delta() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    let env = start(&server, false, 0).await;
+    let mut c = Client::new(env.path.clone());
+    for p in [
+        json!({}),
+        json!({"volume": 10, "delta": 5}),
+        json!({"delta": 101}),
+        json!({"delta": -101}),
+        json!({"delta": "5"}),
+        json!({"delta": 1.5}),
+    ] {
+        let e = c.mutate("playback.volume", p.clone()).await.unwrap_err();
+        assert_eq!(code_of(e), ErrorCode::BadRequest, "{p}");
+    }
+    assert_eq!(hits(&server, "PUT", "/me/player/volume").await, 0);
+}
+
+#[tokio::test]
+async fn a_volume_delta_without_a_known_device_volume_is_refused_not_guessed() {
+    let server = MockServer::start().await;
+    let mut p = echo_player();
+    p["device"]["volume_percent"] = Value::Null; // some devices have no volume
+    mount_player(&server, Some(p)).await;
+    let env = start(&server, false, 0).await;
+    let e = Client::new(env.path.clone())
+        .mutate("playback.volume", json!({"delta": 5}))
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(e), ErrorCode::Unavailable);
+    assert_eq!(hits(&server, "PUT", "/me/player/volume").await, 0);
+}

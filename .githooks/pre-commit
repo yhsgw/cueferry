@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Scan staged changes for secrets with gitleaks. Enable with: git config core.hooksPath .githooks
+root="$(git rev-parse --show-toplevel)"
+export PATH="$HOME/.local/bin:$PATH"
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "error: gitleaks not found. Install it: https://github.com/gitleaks/gitleaks" >&2
+  exit 1
+fi
+exec gitleaks git --pre-commit --staged --redact --no-banner -c "$root/.gitleaks.toml" "$root"

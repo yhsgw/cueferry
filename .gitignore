@@ -1,0 +1,39 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Secrets and credentials (never commit)
+.env
+.env.*
+*.toml
+!Cargo.toml
+!**/Cargo.toml
+!rust-toolchain.toml
+!deny.toml
+!rustfmt.toml
+!clippy.toml
+!config.example.toml
+!.gitleaks.toml
+!.cargo/config.toml
+*.pem
+*.key
+tokens*
+*.token
+credentials*
+ws.port
+ws.addr
+
+# Soloist (not redistributable; its data directory holds the session)
+soloist
+soloist_release_*
+soloist-data/
+
+# Local, personal files
+PROGRESS.md
+.claude/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store

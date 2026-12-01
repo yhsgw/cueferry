@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Tests for scripts/install.sh. Only --dry-run is used; no real build or systemd call happens.
+set -u
+cd "$(dirname "$0")/.." || exit 2
+
+fail=0
+check() { # check <name> <command that expresses the condition...>
+  local name=$1; shift
+  if "$@"; then echo "ok   $name"; else echo "FAIL $name"; fail=1; fi
+}
+
+# Put the real cargo on PATH before replacing HOME (the no-cargo test is done separately).
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export HOME="$tmp/home"
+mkdir -p "$HOME"
+
+# 1. Default: install the two crates with --locked; do not touch systemd.
+out=$(scripts/install.sh --dry-run 2>&1); code=$?
+check "default: exit 0" [ "$code" -eq 0 ]
+check "default: installs headspotd" grep -q 'cargo install --path crates/headspotd --locked' <<<"$out"
+check "default: installs headspot" grep -q 'cargo install --path crates/headspot --locked' <<<"$out"
+check "default: does not call systemctl" bash -c '! grep -q systemctl <<<"$0"' "$out"
+
+# 2. --service: install the unit and enable it.
+out=$(scripts/install.sh --dry-run --service 2>&1); code=$?
+check "service: exit 0" [ "$code" -eq 0 ]
+check "service: installs the unit" grep -q 'systemd/user/headspotd.service' <<<"$out"
+check "service: daemon-reload" grep -q 'systemctl --user daemon-reload' <<<"$out"
+check "service: enable --now" grep -q 'systemctl --user enable --now headspotd' <<<"$out"
+
+# 3. --soloist: write the drop-in (absolute paths only).
+out=$(scripts/install.sh --dry-run --service --soloist /opt/soloist 2>&1)
+check "soloist: drop-in" grep -q 'headspotd.service.d/soloist.conf' <<<"$out"
+scripts/install.sh --dry-run --service --soloist relative/soloist >/dev/null 2>&1
+check "soloist: relative path is rejected" [ "$?" -ne 0 ]
+
+# 3b. --restart and --soloist need --service.
+scripts/install.sh --dry-run --restart >/dev/null 2>&1
+check "restart alone is rejected" [ "$?" -ne 0 ]
+
+# 4. An invalid argument fails.
+scripts/install.sh --nope >/dev/null 2>&1
+check "invalid argument exits non-zero" [ "$?" -ne 0 ]
+
+# 5. --dry-run writes nothing.
+check "dry-run: HOME stays empty" bash -c '[ -z "$(ls -A "$0")" ]' "$HOME"
+
+# 6. Without cargo, fail and show how to install it.
+out=$(PATH=/usr/bin:/bin scripts/install.sh --dry-run 2>&1); code=$?
+if command -v cargo >/dev/null 2>&1 && [ "$(dirname "$(command -v cargo)")" = /usr/bin ]; then
+  echo "skip: no-cargo test (cargo is in /usr/bin)"
+else
+  check "no cargo: exits non-zero" [ "$code" -ne 0 ]
+  check "no cargo: points to rustup" grep -q 'rustup' <<<"$out"
+fi
+
+exit "$fail"

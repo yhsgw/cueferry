@@ -1,0 +1,28 @@
+# User service for headspotd. See the README for installation.
+#   mkdir -p ~/.config/systemd/user && cp contrib/systemd/headspotd.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now headspotd
+[Unit]
+Description=headspotd (Spotify CLI daemon)
+# Audio depends on the PipeWire user session; tokens depend on the keyring (Secret Service).
+After=pipewire.service
+
+[Service]
+Type=simple
+# Change the binary path to match your environment.
+ExecStart=%h/.cargo/bin/headspotd
+# headspotd starts and restarts Soloist. If you do not want that, delete this line (and run Soloist yourself).
+Environment=HEADSPOT_SOLOIST_BIN=%h/.local/bin/soloist
+Environment=HEADSPOT_SOLOIST_NAME=headspot-soloist
+Restart=on-failure
+RestartSec=3
+
+# Restrict privileges (a personal daemon needs no extra ones).
+# ProtectSystem / ProtectHome / PrivateTmp and similar settings need user namespaces. Where AppArmor
+# restricts unprivileged user namespaces (the default on Ubuntu 24.04 and later), the service fails to
+# start (218/CAPABILITIES), so they are not used. You may add them where they work.
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=default.target

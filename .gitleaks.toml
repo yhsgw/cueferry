@@ -1,0 +1,22 @@
+title = "headspot"
+
+[extend]
+useDefault = true
+
+# Project-specific rules that the default gitleaks rules do not cover.
+[[rules]]
+id = "spotify-client-id"
+description = "Looks like a Spotify Client ID: exactly 32 hex digits"
+regex = '''(?i)(?:client[_-]?id)[^\n]{0,20}?[=:\s"'`]\s*["'`]?([0-9a-f]{32})(?:[^0-9A-Za-z]|$)'''
+secretGroup = 1
+keywords = ["client"]
+
+[[rules]]
+id = "spotify-token"
+description = "Looks like a Spotify access/refresh token"
+regex = '''\b(?:BQ|AQ)[A-Za-z0-9_-]{80,}'''
+keywords = ["bq", "aq"]
+
+[allowlist]
+description = "Build artifacts are not scanned"
+paths = ['''(^|/)target/''']
