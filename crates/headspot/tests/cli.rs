@@ -23,6 +23,7 @@ fn now() -> u64 {
 struct Env {
     _base: tempfile::TempDir,
     socket: PathBuf,
+    hub: Arc<Hub>,
     task: tokio::task::JoinHandle<()>,
 }
 impl Drop for Env {
@@ -74,13 +75,15 @@ async fn start(server: &MockServer, logged_in: bool) -> Env {
     let lock = acquire_lock(&dir).unwrap();
     let listener = bind_socket(&dir, &lock).unwrap();
     let hub = Arc::new(Hub::new(1, json!({}), 16));
+    let hub_for_serve = hub.clone();
     let task = tokio::spawn(async move {
         let _lock = lock;
-        serve(listener, handler, hub, own_uid(), Duration::from_secs(5)).await;
+        serve(listener, handler, hub_for_serve, own_uid(), Duration::from_secs(5)).await;
     });
     Env {
         socket: dir.join(SOCKET_NAME),
         _base: base,
+        hub,
         task,
     }
 }
@@ -918,4 +921,154 @@ async fn a_scope_error_still_suggests_logging_in_again() {
     let o = headspot(&env.socket, &["playlist", "show", "mine"]).await;
     assert_eq!(o.code, headspot_proto::ErrorCode::Forbidden.exit_code());
     assert!(o.stderr.contains("headspot login"), "{}", o.stderr);
+}
+
+
+fn playing_state() -> Value {
+    json!({
+        "connected": true, "logged_in": true, "is_active": true,
+        "device_name": "headspot-soloist", "status": "paused",
+        "track": {"uri": "spotify:track:2U", "name": "rise", "artists": ["Origa"],
+                  "album": "Ghost in the Shell", "duration_ms": 200_000},
+        "position_ms": 65_000, "position_ts_ms": 1_000, "speed": 0.0,
+        "volume": 40, "shuffle": true, "repeat": "context",
+        "queue": [
+            {"uri": "spotify:track:3X", "name": "bare", "artists": ["A", "B"], "album": null, "duration_ms": 90_000},
+            {"uri": "spotify:track:4Y", "name": "next one", "artists": [], "album": "Alb", "duration_ms": 61_000}
+        ],
+        "control": "soloist"
+    })
+}
+
+#[tokio::test]
+async fn now_prints_the_current_track_and_device() {
+    let server = MockServer::start().await;
+    let env = start(&server, true).await;
+    env.hub.publish(playing_state());
+    let o = headspot(&env.socket, &["now"]).await;
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(o.stdout.contains("rise"), "{}", o.stdout);
+    assert!(o.stdout.contains("Origa"));
+    assert!(o.stdout.contains("Ghost in the Shell"));
+    assert!(o.stdout.contains("1:05"), "elapsed position: {}", o.stdout);
+    assert!(o.stdout.contains("3:20"), "duration: {}", o.stdout);
+    assert!(o.stdout.contains("headspot-soloist"));
+    assert!(o.stdout.contains("40"), "volume: {}", o.stdout);
+}
+
+#[tokio::test]
+async fn now_json_has_the_state_and_the_elapsed_time() {
+    let server = MockServer::start().await;
+    let env = start(&server, true).await;
+    env.hub.publish(playing_state());
+    let o = headspot(&env.socket, &["--json", "now"]).await;
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let v: Value = serde_json::from_str(o.stdout.trim()).unwrap();
+    assert_eq!(v["track"]["name"], "rise");
+    assert_eq!(v["status"], "paused");
+    assert_eq!(v["elapsed_ms"], 65_000);
+    assert_eq!(v["volume"], 40);
+    assert_eq!(v["control"], "soloist");
+}
+
+#[tokio::test]
+async fn now_says_so_when_nothing_is_playing() {
+    let server = MockServer::start().await;
+    let env = start(&server, true).await;
+    env.hub.publish(json!({"connected": true, "status": "", "track": null, "queue": []}));
+    let o = headspot(&env.socket, &["now"]).await;
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(!o.stdout.trim().is_empty());
+    assert!(!o.stdout.contains("rise"));
+    let j = headspot(&env.socket, &["--json", "now"]).await;
+    let v: Value = serde_json::from_str(j.stdout.trim()).unwrap();
+    assert!(v["track"].is_null());
+    assert_eq!(v["elapsed_ms"], 0);
+}
+
+#[tokio::test]
+async fn now_without_headspotd_exits_70() {
+    let o = headspot(std::path::Path::new("/nonexistent/headspot.sock"), &["now"]).await;
+    assert_eq!(o.code, 70);
+}
+
+#[tokio::test]
+async fn queue_show_lists_the_upcoming_tracks_in_order() {
+    let server = MockServer::start().await;
+    let env = start(&server, true).await;
+    env.hub.publish(playing_state());
+    let o = headspot(&env.socket, &["queue", "show"]).await;
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let l1 = o.stdout.find("1. bare").expect(&o.stdout);
+    let l2 = o.stdout.find("2. next one").expect(&o.stdout);
+    assert!(l1 < l2);
+    assert!(o.stdout.contains("A, B"));
+    assert!(o.stdout.contains("spotify:track:4Y"));
+}
+
+#[tokio::test]
+async fn queue_show_json_and_empty_queue() {
+    let server = MockServer::start().await;
+    let env = start(&server, true).await;
+    env.hub.publish(playing_state());
+    let o = headspot(&env.socket, &["--json", "queue", "show"]).await;
+    let v: Value = serde_json::from_str(o.stdout.trim()).unwrap();
+    assert_eq!(v["items"].as_array().unwrap().len(), 2);
+    assert_eq!(v["items"][0]["uri"], "spotify:track:3X");
+    assert_eq!(v["items"][1]["name"], "next one");
+
+    env.hub.publish(json!({"track": null, "queue": []}));
+    let e = headspot(&env.socket, &["--json", "queue", "show"]).await;
+    let v: Value = serde_json::from_str(e.stdout.trim()).unwrap();
+    assert_eq!(v["items"], json!([]));
+    let t = headspot(&env.socket, &["queue", "show"]).await;
+    assert_eq!(t.code, 0);
+    assert!(!t.stdout.trim().is_empty(), "a note that the queue is empty");
+}
+
+/// `watch --count N` prints the current state first, then one line per change, and stops after N lines.
+#[tokio::test]
+async fn watch_json_streams_the_snapshot_and_then_the_changes() {
+    let server = MockServer::start().await;
+    let env = start(&server, true).await;
+    env.hub.publish(playing_state());
+    let socket = env.socket.clone();
+    let run = tokio::spawn(async move {
+        headspot(&socket, &["--json", "watch", "--count", "3"]).await
+    });
+    // Keep changing the state until the watcher has seen enough (it may subscribe late).
+    let mut n = 0u64;
+    let o = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if run.is_finished() {
+                return run.await.unwrap();
+            }
+            n += 1;
+            let mut st = playing_state();
+            st["volume"] = json!(n % 100);
+            env.hub.publish(st);
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("watch should stop by itself after --count lines");
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let lines: Vec<Value> = o
+        .stdout
+        .lines()
+        .map(|l| serde_json::from_str(l).expect(l))
+        .collect();
+    assert_eq!(lines.len(), 3, "{}", o.stdout);
+    assert!(lines.iter().all(|v| v["track"]["name"] == "rise"));
+    assert!(lines.iter().all(|v| v.get("elapsed_ms").is_some()));
+}
+
+#[tokio::test]
+async fn watch_without_headspotd_exits_70() {
+    let o = headspot(
+        std::path::Path::new("/nonexistent/headspot.sock"),
+        &["watch", "--count", "1"],
+    )
+    .await;
+    assert_eq!(o.code, 70);
 }
