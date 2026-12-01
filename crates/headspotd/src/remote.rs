@@ -53,10 +53,30 @@ pub fn remote_view(player: &Value, now_ms: u64) -> Value {
             Some("context") => "context",
             _ => "off",
         },
-        // The queue of other devices is not handled yet.
+        // The poller fills in the queue (it is fetched separately).
         "queue": [],
         "control": "remote",
     })
+}
+
+/// Turn the response of `GET /me/player/queue` into the `queue` array of the state (tracks only; episodes too, by name).
+pub fn queue_view(resp: &Value) -> Value {
+    let items = resp["queue"].as_array().map(|a| {
+        a.iter()
+            .filter_map(|item| {
+                let name = item["name"].as_str()?;
+                Some(json!({
+                    "uri": item["uri"].as_str().unwrap_or(""),
+                    "name": name,
+                    "artists": item["artists"].as_array().map(|a| a.iter()
+                        .filter_map(|x| x["name"].as_str()).collect::<Vec<_>>()).unwrap_or_default(),
+                    "album": item["album"]["name"].as_str(),
+                    "duration_ms": item["duration_ms"].as_u64().unwrap_or(0),
+                }))
+            })
+            .collect::<Vec<_>>()
+    });
+    json!(items.unwrap_or_default())
 }
 
 /// Decide the state to show on screen, from Soloist's state and the other device's state.
@@ -152,6 +172,9 @@ pub fn spawn_poller<S: TokenStore + Send + Sync + 'static>(
         notify: notify.clone(),
     };
     let task = tokio::spawn(async move {
+        // The queue is fetched only when the track changes or a refresh is requested (so the Web API quota is saved).
+        let mut last_uri: Option<String> = None;
+        let mut queue = json!([]);
         loop {
             let requested = tokio::select! {
                 _ = notify.notified() => true,
@@ -164,7 +187,17 @@ pub fn spawn_poller<S: TokenStore + Send + Sync + 'static>(
             }
             match api.player().await {
                 Ok(Some(p)) => {
-                    let _ = tx.send(Some(remote_view(&p, now_ms())));
+                    let uri = p["item"]["uri"].as_str().map(str::to_string);
+                    if requested || uri != last_uri {
+                        // A failed queue fetch keeps the previous queue.
+                        if let Ok(Some(q)) = api.player_queue().await {
+                            queue = queue_view(&q);
+                        }
+                        last_uri = uri;
+                    }
+                    let mut v = remote_view(&p, now_ms());
+                    v["queue"] = queue.clone();
+                    let _ = tx.send(Some(v));
                 }
                 // There is no active device.
                 Ok(None) => {
@@ -192,6 +225,28 @@ mod tests {
                      "artists": [{"name": "Origa"}, {"name": "B"}],
                      "album": {"name": "OST"}}
         })
+    }
+
+    #[test]
+    fn the_queue_view_has_the_same_shape_as_the_soloist_queue() {
+        let q = json!({"currently_playing": {"name": "now"}, "queue": [
+            {"uri": "spotify:track:3X", "name": "bare", "duration_ms": 90_000,
+             "artists": [{"name": "A"}, {"name": "B"}], "album": {"name": "Alb"}},
+            {"name": null},
+            {"uri": "spotify:episode:9", "name": "ep", "duration_ms": 5}
+        ]});
+        let v = queue_view(&q);
+        assert_eq!(
+            v.as_array().unwrap().len(),
+            2,
+            "an entry without a name is skipped"
+        );
+        assert_eq!(v[0]["uri"], "spotify:track:3X");
+        assert_eq!(v[0]["artists"], json!(["A", "B"]));
+        assert_eq!(v[0]["album"], "Alb");
+        assert_eq!(v[0]["duration_ms"], 90_000);
+        assert_eq!(v[1]["name"], "ep");
+        assert_eq!(queue_view(&json!({})), json!([]));
     }
 
     #[test]

@@ -48,6 +48,9 @@ headspot play [uri] | pause | next | prev | seek <seconds> | vol <0-100> | shuff
 headspot search <terms> [--kind track|album|artist|playlist] [--limit 1-10] [--offset N]
 headspot queue add <uri>
 headspot device list | use <name>
+headspot now                            # the current track, position, device, volume (--json adds elapsed_ms)
+headspot queue show                     # the upcoming tracks (this PC or another device)
+headspot watch [--count N]              # stream state changes; with --json, one JSON object per line
 headspot playlist list | show <id> | add <id> <uri>... | move <id> <from> <to>
 headspot playlist remove <id> <uri>... --yes | delete <id> --yes | create <name> --public|--private
 headspot library list | save <uri>... | remove <uri>... --yes
@@ -60,7 +63,7 @@ headspot completions bash|zsh|fish      # shell completion scripts
 - Choosing where to play (speaker): list with `headspot device list`, switch with `headspot device use <name>`. In the TUI, open the "Devices" tab with `4` (or `Tab`) and press `Enter`; `*` marks the current target.
   - When a device **other than this PC (Soloist)** (an Echo, a phone, and so on) is active, `headspot`'s play/pause, next/previous, seek, volume, shuffle, repeat, and play-a-track also act on that device (through Spotify's Web API). Now Playing also shows that device's state.
   - The state of other devices is fetched only while the TUI is open (about every 3 seconds) and right after an operation or a switch, to avoid using up the Web API quota. MPRIS does no periodic fetching.
-  - Limits: the queue cannot be shown for other devices (adding to it works). The target device must have Spotify running (it must appear in the device list).
+  - The queue of another device is shown too (fetched with `GET /me/player/queue` only when the track changes or right after an operation, to save the quota). The target device must have Spotify running (it must appear in the device list).
 - TUI keys: `space` play/pause, `n`/`p` next/previous, `+`/`-` volume (1% steps), `←`/`→` seek, `Tab`/`1`–`4` tabs, `q` quit.
   - Search: `/` starts typing. **Search runs automatically 0.4 seconds after you stop typing** (`Enter` confirms; `↑`/`↓` select results while typing).
   - Kinds: `[` `]` (`Tab` while typing) switch between tracks, albums, artists, and playlists, searching again with the same terms.

@@ -443,6 +443,13 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         Ok((reply.status != 204 && reply.body.is_object()).then_some(reply.body))
     }
 
+    /// The queue of the active device (`GET /me/player/queue`). `None` if there is no active device (204).
+    pub async fn player_queue(&self) -> Result<Option<Value>, ApiError> {
+        let url = self.url("me/player/queue", &[])?;
+        let reply = self.send(reqwest::Method::GET, url, false).await?;
+        Ok((reply.status != 204 && reply.body.is_object()).then_some(reply.body))
+    }
+
     /// Start or resume playback on the active device. `target` is a track or episode,
     /// or a context (album, artist, playlist, show) URI. If absent, resume.
     pub async fn player_play(&self, target: Option<&str>) -> Result<(), ApiError> {
@@ -1471,6 +1478,31 @@ mod tests {
         let c = client(&server, true);
         assert_eq!(c.player().await.unwrap(), None);
         assert_eq!(c.player().await.unwrap().unwrap()["is_playing"], true);
+    }
+
+    #[tokio::test]
+    async fn player_queue_returns_the_body_and_none_without_an_active_device() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me/player/queue"))
+            .respond_with(ResponseTemplate::new(204))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/me/player/queue"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"queue": [{"uri": "spotify:track:3X", "name": "bare"}]})),
+            )
+            .mount(&server)
+            .await;
+        let c = client(&server, true);
+        assert_eq!(c.player_queue().await.unwrap(), None);
+        assert_eq!(
+            c.player_queue().await.unwrap().unwrap()["queue"][0]["name"],
+            "bare"
+        );
     }
 
     #[tokio::test]

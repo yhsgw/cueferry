@@ -335,6 +335,30 @@ async fn the_remote_state_is_polled_only_while_someone_is_watching() {
 }
 
 #[tokio::test]
+async fn the_remote_queue_is_shown_and_fetched_only_when_the_track_changes() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    Mock::given(method("GET"))
+        .and(path("/me/player/queue"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"queue": [
+            {"uri": "spotify:track:3X", "name": "bare", "duration_ms": 90_000,
+             "artists": [{"name": "A"}], "album": {"name": "Alb"}}]})))
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    let _sub = env.out.subscribe();
+    let s = wait_state(&env.out, |s| {
+        s["control"] == "remote" && s["queue"].as_array().is_some_and(|q| !q.is_empty())
+    })
+    .await;
+    assert_eq!(s["queue"][0]["name"], "bare");
+    // Several more polls with the same track do not fetch the queue again.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(hits(&server, "GET", "/me/player").await >= 3);
+    assert_eq!(hits(&server, "GET", "/me/player/queue").await, 1);
+}
+
+#[tokio::test]
 async fn permanent_subscribers_such_as_mpris_do_not_trigger_polling() {
     let server = MockServer::start().await;
     mount_player(&server, Some(echo_player())).await;
