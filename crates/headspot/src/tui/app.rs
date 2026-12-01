@@ -1765,6 +1765,43 @@ mod tests {
     }
 
     #[test]
+    fn library_keys_open_saved_albums_followed_artists_and_history() {
+        let mut a = App::new();
+        a.tab = Tab::Library;
+        for (c, kind, token) in [
+            ('A', Browse::SavedAlbums, 1),
+            ('R', Browse::FollowedArtists, 2),
+            ('H', Browse::Recent, 3),
+        ] {
+            assert_eq!(
+                a.handle_key(key(c)),
+                Some(Cmd::OpenBrowse {
+                    token,
+                    kind,
+                    id: String::new(),
+                    name: String::new()
+                }),
+                "{c}"
+            );
+        }
+        // Only on the Library tab.
+        a.tab = Tab::Search;
+        assert_eq!(a.handle_key(key('A')), None);
+        // The answer is shown on the Search tab like an opened playlist.
+        a.tab = Tab::Library;
+        a.handle_key(key('A'));
+        let token = a.last_search_id;
+        let albums = vec![Item {
+            name: "Alb".into(),
+            uri: "spotify:album:1".into(),
+            detail: None,
+        }];
+        a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums.clone()));
+        assert_eq!(a.tab, Tab::Search);
+        assert_eq!(a.results, albums);
+    }
+
+    #[test]
     fn queue_add_still_accepts_tracks_only() {
         let mut a = App::new();
         a.last_search_id = 1;
