@@ -37,6 +37,14 @@ enum Cmd {
     Tui,
     /// 状態を診断する(headspotd、ログイン、再生バックエンド、Soloist の期限)。
     Doctor,
+    /// いま再生している曲と再生先を表示する。
+    Now,
+    /// 状態の変化を流し続ける(`--json` で1行1件の JSON)。Ctrl-C で止める。
+    Watch {
+        /// この件数を出したら終了する(最初の1件は現在の状態)。
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        count: Option<u32>,
+    },
     /// シェルの補完スクリプトを出力する。
     Completions {
         #[arg(value_enum)]
@@ -112,6 +120,8 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum QueueCmd {
+    /// これから再生する曲の一覧を表示する。
+    Show,
     /// キューへ追加する(`spotify:track:...` か `spotify:episode:...`)。
     Add { uri: String },
 }
@@ -304,10 +314,25 @@ pub async fn run(
         clap_complete::generate(shell, &mut cmd, "headspot", out);
         return 0;
     }
-    let mut client = Client::new(socket.to_path_buf());
     let json = cli.json;
+    match &cli.cmd {
+        Cmd::Now => return observe(socket, json, Observe::Now, out, err).await,
+        Cmd::Watch { count } => {
+            return observe(socket, json, Observe::Watch(*count), out, err).await;
+        }
+        Cmd::Queue {
+            cmd: QueueCmd::Show,
+        } => return observe(socket, json, Observe::Queue, out, err).await,
+        _ => {}
+    }
+    let mut client = Client::new(socket.to_path_buf());
     let result = match cli.cmd {
-        Cmd::Tui | Cmd::Completions { .. } => unreachable!("handled above"),
+        Cmd::Tui | Cmd::Completions { .. } | Cmd::Now | Cmd::Watch { .. } => {
+            unreachable!("handled above")
+        }
+        Cmd::Queue {
+            cmd: QueueCmd::Show,
+        } => unreachable!("handled above"),
         Cmd::Doctor => {
             return match client.read("system.status", json!({})).await {
                 Ok(v) => doctor_report(json, out, v),
@@ -938,6 +963,180 @@ fn print_page_items(json: bool, out: Out<'_>, v: Value, offset: u32) {
             v["total"].as_u64().unwrap_or(0)
         )
     );
+}
+
+enum Observe {
+    Now,
+    Queue,
+    /// Stop after this many lines (never, if `None`).
+    Watch(Option<u32>),
+}
+
+fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn mmss(ms: u64) -> String {
+    let s = ms / 1000;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// The state with the current position added (`elapsed_ms`), for `now` and `watch`.
+fn state_with_elapsed(state: &Value, now_ms: u64) -> Value {
+    let view = tui::app::View::from_state(state);
+    let mut v = if state.is_object() {
+        state.clone()
+    } else {
+        json!({})
+    };
+    v["elapsed_ms"] = json!(view.position_at(now_ms));
+    v
+}
+
+fn artists_text(t: &tui::app::Track) -> String {
+    t.artists.join(", ")
+}
+
+/// One line for `watch` (and the first line of `now`): "▶ title — artists (album)".
+fn track_line(view: &tui::app::View) -> String {
+    let icon = match view.status.as_str() {
+        "playing" => "▶",
+        "paused" => "⏸",
+        _ => "■",
+    };
+    match &view.track {
+        None => format!("{icon} {}", tr("再生していません。", "Nothing is playing.")),
+        Some(t) => {
+            let mut s = format!("{icon} {}", t.name);
+            if !t.artists.is_empty() {
+                s.push_str(&format!(" — {}", artists_text(t)));
+            }
+            if let Some(a) = &t.album {
+                s.push_str(&format!(" ({a})"));
+            }
+            s
+        }
+    }
+}
+
+/// The second line: position, device, volume, shuffle, repeat.
+fn detail_line(view: &tui::app::View, elapsed_ms: u64) -> String {
+    let dur = view.track.as_ref().map_or(0, |t| t.duration_ms);
+    let on = tr("オン", "on");
+    let off = tr("オフ", "off");
+    let device = if view.device_name.is_empty() {
+        "-"
+    } else {
+        &view.device_name
+    };
+    format!(
+        "{} / {}  {}  {}  {} {}  {} {}",
+        mmss(elapsed_ms),
+        mmss(dur),
+        device,
+        tr!("音量 {}%", "vol {}%", view.volume),
+        tr("シャッフル", "shuffle"),
+        if view.shuffle { on } else { off },
+        tr("リピート", "repeat"),
+        view.repeat,
+    )
+}
+
+/// `now`, `queue show`, and `watch`: read the state through a subscription (they never change anything).
+async fn observe(socket: &Path, json: bool, what: Observe, out: Out<'_>, err: Out<'_>) -> i32 {
+    use headspot_proto::client::Subscriber;
+    let mut sub = match Subscriber::connect(socket).await {
+        Ok(s) => s,
+        Err(e) => return fail(json, out, err, e),
+    };
+    match what {
+        Observe::Now => {
+            let state = sub.state().clone();
+            let now = unix_now_ms();
+            if json {
+                let _ = writeln!(out, "{}", state_with_elapsed(&state, now));
+            } else {
+                let view = tui::app::View::from_state(&state);
+                let _ = writeln!(out, "{}", track_line(&view));
+                if view.track.is_some() {
+                    let _ = writeln!(out, "  {}", detail_line(&view, view.position_at(now)));
+                }
+            }
+            0
+        }
+        Observe::Queue => {
+            let view = tui::app::View::from_state(sub.state());
+            if json {
+                let items: Vec<Value> = view
+                    .queue
+                    .iter()
+                    .map(|t| {
+                        json!({"uri": t.uri, "name": t.name, "artists": t.artists,
+                               "album": t.album, "duration_ms": t.duration_ms})
+                    })
+                    .collect();
+                let _ = writeln!(out, "{}", json!({"items": items}));
+            } else if view.queue.is_empty() {
+                let _ = writeln!(out, "{}", tr("キューは空です。", "The queue is empty."));
+            } else {
+                for (i, t) in view.queue.iter().enumerate() {
+                    let artists = artists_text(t);
+                    let detail = if artists.is_empty() {
+                        None
+                    } else {
+                        Some(artists)
+                    };
+                    let item = json!({"name": t.name, "uri": t.uri, "detail": detail});
+                    print_item_line(out, i as u64 + 1, &item);
+                }
+            }
+            0
+        }
+        Observe::Watch(count) => {
+            let mut printed = 0u32;
+            let mut last_line = String::new();
+            loop {
+                let state = sub.state().clone();
+                let now = unix_now_ms();
+                let view = tui::app::View::from_state(&state);
+                let line = if json {
+                    state_with_elapsed(&state, now).to_string()
+                } else {
+                    format!(
+                        "{}  {}",
+                        track_line(&view),
+                        detail_line(&view, view.position_at(now))
+                    )
+                };
+                // In text mode, the elapsed time changes on every line; compare without it.
+                let key = if json {
+                    state.to_string()
+                } else {
+                    format!("{}{}", track_line(&view), detail_line(&view, 0))
+                };
+                if key != last_line {
+                    let _ = writeln!(out, "{line}");
+                    let _ = out.flush();
+                    last_line = key;
+                    printed += 1;
+                    if count.is_some_and(|c| printed >= c) {
+                        return 0;
+                    }
+                }
+                if let Err(e) = sub.next_update().await {
+                    let e = match e {
+                        ClientError::Io(m) | ClientError::Protocol(m) => {
+                            ClientError::Unavailable(m)
+                        }
+                        other => other,
+                    };
+                    return fail(json, out, err, e);
+                }
+            }
+        }
+    }
 }
 
 /// Send one mutating operation and show the success.

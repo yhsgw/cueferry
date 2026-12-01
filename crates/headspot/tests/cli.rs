@@ -78,7 +78,14 @@ async fn start(server: &MockServer, logged_in: bool) -> Env {
     let hub_for_serve = hub.clone();
     let task = tokio::spawn(async move {
         let _lock = lock;
-        serve(listener, handler, hub_for_serve, own_uid(), Duration::from_secs(5)).await;
+        serve(
+            listener,
+            handler,
+            hub_for_serve,
+            own_uid(),
+            Duration::from_secs(5),
+        )
+        .await;
     });
     Env {
         socket: dir.join(SOCKET_NAME),
@@ -923,7 +930,6 @@ async fn a_scope_error_still_suggests_logging_in_again() {
     assert!(o.stderr.contains("headspot login"), "{}", o.stderr);
 }
 
-
 fn playing_state() -> Value {
     json!({
         "connected": true, "logged_in": true, "is_active": true,
@@ -975,7 +981,8 @@ async fn now_json_has_the_state_and_the_elapsed_time() {
 async fn now_says_so_when_nothing_is_playing() {
     let server = MockServer::start().await;
     let env = start(&server, true).await;
-    env.hub.publish(json!({"connected": true, "status": "", "track": null, "queue": []}));
+    env.hub
+        .publish(json!({"connected": true, "status": "", "track": null, "queue": []}));
     let o = headspot(&env.socket, &["now"]).await;
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert!(!o.stdout.trim().is_empty());
@@ -1023,7 +1030,10 @@ async fn queue_show_json_and_empty_queue() {
     assert_eq!(v["items"], json!([]));
     let t = headspot(&env.socket, &["queue", "show"]).await;
     assert_eq!(t.code, 0);
-    assert!(!t.stdout.trim().is_empty(), "a note that the queue is empty");
+    assert!(
+        !t.stdout.trim().is_empty(),
+        "a note that the queue is empty"
+    );
 }
 
 /// `watch --count N` prints the current state first, then one line per change, and stops after N lines.
@@ -1033,9 +1043,8 @@ async fn watch_json_streams_the_snapshot_and_then_the_changes() {
     let env = start(&server, true).await;
     env.hub.publish(playing_state());
     let socket = env.socket.clone();
-    let run = tokio::spawn(async move {
-        headspot(&socket, &["--json", "watch", "--count", "3"]).await
-    });
+    let run =
+        tokio::spawn(async move { headspot(&socket, &["--json", "watch", "--count", "3"]).await });
     // Keep changing the state until the watcher has seen enough (it may subscribe late).
     let mut n = 0u64;
     let o = tokio::time::timeout(Duration::from_secs(10), async {

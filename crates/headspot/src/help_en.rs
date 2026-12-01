@@ -11,6 +11,15 @@ const TEXTS: &[(&str, &str)] = &[
         "doctor",
         "Diagnose the setup (headspotd, login, playback backend, Soloist expiry).",
     ),
+    ("now", "Show the current track and the playback target."),
+    (
+        "watch",
+        "Stream state changes (one JSON object per line with `--json`). Stop with Ctrl-C.",
+    ),
+    (
+        "watch#count",
+        "Exit after this many lines (the first line is the current state).",
+    ),
     ("completions", "Print a shell completion script."),
     ("login", "Log in to Spotify (approve in the browser)."),
     ("logout", "Log out and delete the saved tokens."),
@@ -37,6 +46,7 @@ const TEXTS: &[(&str, &str)] = &[
     ("shuffle", "Turn shuffle on or off."),
     ("repeat", "Set the repeat mode."),
     ("queue", "Playback queue."),
+    ("queue show", "Show the upcoming tracks."),
     (
         "queue add",
         "Add to the queue (`spotify:track:...` or `spotify:episode:...`).",
