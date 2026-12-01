@@ -41,6 +41,35 @@ check "soloist: relative path is rejected" [ "$?" -ne 0 ]
 scripts/install.sh --dry-run --restart >/dev/null 2>&1
 check "restart alone is rejected" [ "$?" -ne 0 ]
 
+# 3c. A running service needs a restart to use the new binary; a service that was not running does not.
+# Real (non-dry) runs with fake cargo and systemctl; the fake systemctl keeps its state in a file,
+# and `enable --now` makes it active, as the real one does.
+fake="$tmp/fake-bin"
+state="$tmp/unit-state"
+mkdir -p "$fake" "$tmp/home-fake"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$fake/cargo"
+cat > "$fake/systemctl" <<EOF2
+#!/usr/bin/env bash
+case "\$2" in
+  is-active) [ "\$(cat "$state")" = active ] ;;
+  enable) echo active > "$state" ;;
+  restart) echo "restarted" >> "$tmp/calls" ;;
+esac
+EOF2
+chmod +x "$fake/cargo" "$fake/systemctl"
+fake_run() { # fake_run <initial state> <args...>
+  echo "$1" > "$state"; : > "$tmp/calls"; shift
+  HOME="$tmp/home-fake" PATH="$fake:$PATH" scripts/install.sh "$@" 2>&1
+}
+out=$(fake_run active --service)
+check "running before: asks for a restart" grep -q 'is running' <<<"$out"
+out=$(fake_run active --service --restart)
+check "running before: --restart restarts" grep -q restarted "$tmp/calls"
+out=$(fake_run inactive --service)
+check "just started: no restart note" bash -c '! grep -q "is running" <<<"$0"' "$out"
+out=$(fake_run inactive --service --restart)
+check "just started: no restart" bash -c '! grep -q restarted "$0"' "$tmp/calls"
+
 # 4. An invalid argument fails.
 scripts/install.sh --nope >/dev/null 2>&1
 check "invalid argument exits non-zero" [ "$?" -ne 0 ]

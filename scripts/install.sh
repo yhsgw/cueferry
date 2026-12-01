@@ -81,10 +81,15 @@ if [ "$service" -eq 1 ]; then
     fi
   fi
 
+  # Check before enabling: `enable --now` starts a stopped service with the new binary,
+  # so only a service that was already running needs a restart.
+  was_running=0
+  if systemctl --user is-active --quiet headspotd 2>/dev/null; then was_running=1; fi
+
   run systemctl --user daemon-reload
   run systemctl --user enable --now headspotd
 
-  if systemctl --user is-active --quiet headspotd 2>/dev/null; then
+  if [ "$was_running" -eq 1 ]; then
     if [ "$restart" -eq 1 ]; then
       run systemctl --user restart headspotd
     else
