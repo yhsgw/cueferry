@@ -33,6 +33,15 @@ impl Drop for Env {
 }
 
 async fn start(server: &MockServer, logged_in: bool) -> Env {
+    start_with(server, logged_in, &[]).await
+}
+
+/// A logged-in daemon (the token has the scope `s`) that requires `required` scopes.
+async fn start_with_scopes(server: &MockServer, required: &[&str]) -> Env {
+    start_with(server, true, required).await
+}
+
+async fn start_with(server: &MockServer, logged_in: bool, required: &[&str]) -> Env {
     let store = Arc::new(MemoryStore::default());
     if logged_in {
         store
@@ -69,7 +78,12 @@ async fn start(server: &MockServer, logged_in: bool) -> Env {
         mgr.clone(),
         headspot_core::token::http_client(),
     ));
-    let handler = Arc::new(DaemonHandler::new(mgr).with_api(api).with_login(login));
+    let handler = Arc::new(
+        DaemonHandler::new(mgr)
+            .with_api(api)
+            .with_login(login)
+            .with_required_scopes(required.iter().map(|s| s.to_string()).collect()),
+    );
     let base = tempfile::tempdir().unwrap();
     let dir = prepare_runtime_dir(base.path()).unwrap();
     let lock = acquire_lock(&dir).unwrap();
@@ -1281,4 +1295,104 @@ async fn play_by_name_with_no_match_exits_76_and_plays_nothing() {
     let o = headspot(&socket, &["play", "spotify:track:2U", "--name", "x"]).await;
     assert_eq!(o.code, 1);
     task.abort();
+}
+
+
+/// Run `watch` while a driver keeps publishing states built by `make(n)`, until `watch` stops by itself.
+async fn watch_with_driver(env: &Env, args: &[&str], make: impl Fn(u64) -> Value) -> Out {
+    let socket = env.socket.clone();
+    let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    let run = tokio::spawn(async move {
+        let a: Vec<&str> = args.iter().map(String::as_str).collect();
+        headspot(&socket, &a).await
+    });
+    let mut n = 0u64;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if run.is_finished() {
+                return run.await.unwrap();
+            }
+            n += 1;
+            env.hub.publish(make(n));
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("watch should stop by itself")
+}
+
+#[tokio::test]
+async fn watch_format_prints_the_first_state_even_when_it_renders_empty() {
+    let server = MockServer::start().await;
+    let env = start(&server, true).await;
+    env.hub.publish(json!({"track": null, "queue": []}));
+    // Nothing is playing, so `%t` is empty: the (empty) first line must still be printed.
+    let o = tokio::time::timeout(
+        Duration::from_secs(5),
+        headspot(&env.socket, &["watch", "--format", "%t", "--count", "1"]),
+    )
+    .await
+    .expect("the current state is the first line");
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(o.stdout, "\n");
+}
+
+#[tokio::test]
+async fn watch_format_with_only_the_elapsed_time_follows_the_position() {
+    let server = MockServer::start().await;
+    let env = start(&server, true).await;
+    env.hub.publish(playing_state());
+    let o = watch_with_driver(&env, &["watch", "--format", "%e", "--count", "3"], |n| {
+        let mut st = playing_state();
+        st["position_ms"] = json!(60_000 + 1000 * n);
+        st
+    })
+    .await;
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let lines: Vec<&str> = o.stdout.lines().collect();
+    assert_eq!(lines.len(), 3, "{}", o.stdout);
+    assert!(lines[0] != lines[1] && lines[1] != lines[2], "{lines:?}");
+}
+
+#[tokio::test]
+async fn library_artists_after_accepts_an_artist_uri_for_paging() {
+    let (_b, socket, log, task) = recorder_with(json!({"total": 0, "items": []})).await;
+    let o = headspot(
+        &socket,
+        &["library", "artists", "--after", "spotify:artist:X1", "--format", "%u"],
+    )
+    .await;
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let got = log.lock().unwrap().clone();
+    assert_eq!(got[0].0, "library.artists");
+    assert_eq!(got[0].1["after"], "X1");
+    task.abort();
+}
+
+#[tokio::test]
+async fn play_by_name_refuses_a_result_without_a_uri() {
+    let (_b, socket, log, task) = recorder_with(json!({"items": [{"name": "x"}]})).await;
+    let o = headspot(&socket, &["play", "--name", "x"]).await;
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    assert!(log.lock().unwrap().iter().all(|(m, _)| m != "playback.play"));
+    task.abort();
+}
+
+#[tokio::test]
+async fn doctor_reports_missing_permissions() {
+    let server = MockServer::start().await;
+    let env = start_with_scopes(&server, &["s", "user-follow-read"]).await;
+    let o = headspot(&env.socket, &["--json", "doctor"]).await;
+    let v: Value = serde_json::from_str(o.stdout.trim()).unwrap();
+    assert_eq!(v["missing_scopes"], json!(["user-follow-read"]));
+    assert_eq!(o.code, 1);
+    let t = headspot(&env.socket, &["doctor"]).await;
+    assert!(t.stdout.contains("user-follow-read"), "{}", t.stdout);
+    assert!(t.stdout.contains("headspot login"), "{}", t.stdout);
+    let ok = start_with_scopes(&server, &["s"]).await;
+    let v: Value = serde_json::from_str(
+        headspot(&ok.socket, &["--json", "doctor"]).await.stdout.trim(),
+    )
+    .unwrap();
+    assert_eq!(v["missing_scopes"], json!([]));
 }

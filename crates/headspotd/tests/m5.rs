@@ -359,6 +359,32 @@ async fn the_remote_queue_is_shown_and_fetched_only_when_the_track_changes() {
 }
 
 #[tokio::test]
+async fn a_failed_queue_fetch_is_retried_on_the_next_poll() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    Mock::given(method("GET"))
+        .and(path("/me/player/queue"))
+        .respond_with(ResponseTemplate::new(500))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/me/player/queue"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"queue": [
+            {"uri": "spotify:track:3X", "name": "bare", "duration_ms": 1}]})))
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    let _sub = env.out.subscribe();
+    let s = wait_state(&env.out, |s| {
+        s["queue"].as_array().is_some_and(|q| !q.is_empty())
+    })
+    .await;
+    assert_eq!(s["queue"][0]["name"], "bare");
+    assert!(hits(&server, "GET", "/me/player/queue").await >= 2);
+}
+
+#[tokio::test]
 async fn permanent_subscribers_such_as_mpris_do_not_trigger_polling() {
     let server = MockServer::start().await;
     mount_player(&server, Some(echo_player())).await;

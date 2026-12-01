@@ -1753,15 +1753,15 @@ mod tests {
     #[test]
     fn rebound_keys_act_in_normal_mode_only() {
         let mut a = App::new();
-        a.keymap = super::super::keys::KeyMap::parse("next = j\nsearch = ;").unwrap();
-        assert_eq!(a.handle_key(key('j')), Some(Cmd::Next));
+        a.keymap = super::super::keys::KeyMap::parse("next = m\nsearch = ;").unwrap();
+        assert_eq!(a.handle_key(key('m')), Some(Cmd::Next));
         assert_eq!(a.handle_key(key('n')), None, "the old key is free now");
         // Typing is not remapped: the search key `;` opens the input, and then `n` and `j` are text.
         a.handle_key(key(';'));
         assert_eq!(a.mode, Mode::Input);
         a.handle_key(key('n'));
-        a.handle_key(key('j'));
-        assert_eq!(a.input, "nj");
+        a.handle_key(key('m'));
+        assert_eq!(a.input, "nm");
     }
 
     #[test]

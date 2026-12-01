@@ -189,11 +189,23 @@ pub fn spawn_poller<S: TokenStore + Send + Sync + 'static>(
                 Ok(Some(p)) => {
                     let uri = p["item"]["uri"].as_str().map(str::to_string);
                     if requested || uri != last_uri {
-                        // A failed queue fetch keeps the previous queue.
-                        if let Ok(Some(q)) = api.player_queue().await {
-                            queue = queue_view(&q);
+                        match api.player_queue().await {
+                            Ok(Some(q)) => {
+                                queue = queue_view(&q);
+                                last_uri = uri;
+                            }
+                            // No active device: the queue is empty.
+                            Ok(None) => {
+                                queue = json!([]);
+                                last_uri = uri;
+                            }
+                            // A failure is retried on the next poll (`last_uri` stays). The previous track's queue is not kept.
+                            Err(_) => {
+                                if uri != last_uri {
+                                    queue = json!([]);
+                                }
+                            }
                         }
-                        last_uri = uri;
                     }
                     let mut v = remote_view(&p, now_ms());
                     v["queue"] = queue.clone();
