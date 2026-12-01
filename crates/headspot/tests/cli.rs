@@ -1081,3 +1081,123 @@ async fn watch_without_headspotd_exits_70() {
     .await;
     assert_eq!(o.code, 70);
 }
+
+
+async fn mount_get(server: &MockServer, p: &str, body: Value) {
+    Mock::given(method("GET"))
+        .and(path(p))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn artist_albums_lists_albums_by_id_or_uri() {
+    let server = MockServer::start().await;
+    mount_get(
+        &server,
+        "/artists/ART1/albums",
+        json!({"total": 1, "items": [
+            {"name": "Alb", "uri": "spotify:album:A1", "artists": [{"name": "X"}]}]}),
+    )
+    .await;
+    let env = start(&server, true).await;
+    for arg in ["ART1", "spotify:artist:ART1"] {
+        let o = headspot(&env.socket, &["artist", "albums", arg]).await;
+        assert_eq!(o.code, 0, "{arg}: {}", o.stderr);
+        assert!(o.stdout.contains("1. Alb"), "{}", o.stdout);
+        assert!(o.stdout.contains("spotify:album:A1"));
+    }
+    let j = headspot(&env.socket, &["--json", "artist", "albums", "ART1"]).await;
+    let v: Value = serde_json::from_str(j.stdout.trim()).unwrap();
+    assert_eq!(v["total"], 1);
+    assert_eq!(v["items"][0]["name"], "Alb");
+}
+
+#[tokio::test]
+async fn album_tracks_lists_the_tracks() {
+    let server = MockServer::start().await;
+    mount_get(
+        &server,
+        "/albums/ALB1/tracks",
+        json!({"total": 2, "items": [
+            {"name": "one", "uri": "spotify:track:1", "artists": [{"name": "X"}]},
+            {"name": "two", "uri": "spotify:track:2", "artists": [{"name": "X"}]}]}),
+    )
+    .await;
+    let env = start(&server, true).await;
+    let o = headspot(&env.socket, &["album", "tracks", "spotify:album:ALB1"]).await;
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(o.stdout.contains("1. one"), "{}", o.stdout);
+    assert!(o.stdout.contains("2. two"));
+}
+
+#[tokio::test]
+async fn browse_rejects_a_bad_id_without_calling_spotify() {
+    let server = MockServer::start().await;
+    let env = start(&server, true).await;
+    let o = headspot(&env.socket, &["artist", "albums", "../me"]).await;
+    assert_ne!(o.code, 0);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn library_albums_and_artists_and_recent() {
+    let server = MockServer::start().await;
+    mount_get(
+        &server,
+        "/me/albums",
+        json!({"total": 1, "items": [{"album": {"name": "Alb", "uri": "spotify:album:A1",
+                                                "artists": [{"name": "X"}]}}]}),
+    )
+    .await;
+    mount_get(
+        &server,
+        "/me/following",
+        json!({"artists": {"total": 5, "cursors": {"after": "CUR9"},
+               "items": [{"name": "X", "uri": "spotify:artist:X1"}]}}),
+    )
+    .await;
+    mount_get(
+        &server,
+        "/me/player/recently-played",
+        json!({"items": [{"track": {"name": "rise", "uri": "spotify:track:2U",
+                                    "artists": [{"name": "Origa"}]}}]}),
+    )
+    .await;
+    let env = start(&server, true).await;
+
+    let a = headspot(&env.socket, &["library", "albums"]).await;
+    assert_eq!(a.code, 0, "{}", a.stderr);
+    assert!(a.stdout.contains("1. Alb"), "{}", a.stdout);
+
+    let r = headspot(&env.socket, &["library", "artists"]).await;
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert!(r.stdout.contains("1. X"), "{}", r.stdout);
+    assert!(r.stdout.contains("CUR9"), "the next cursor is shown: {}", r.stdout);
+    let rj = headspot(&env.socket, &["--json", "library", "artists"]).await;
+    let v: Value = serde_json::from_str(rj.stdout.trim()).unwrap();
+    assert_eq!(v["after"], "CUR9");
+
+    let h = headspot(&env.socket, &["recent"]).await;
+    assert_eq!(h.code, 0, "{}", h.stderr);
+    assert!(h.stdout.contains("1. rise"), "{}", h.stdout);
+    let hj = headspot(&env.socket, &["--json", "recent"]).await;
+    let v: Value = serde_json::from_str(hj.stdout.trim()).unwrap();
+    assert_eq!(v["items"][0]["uri"], "spotify:track:2U");
+}
+
+#[tokio::test]
+async fn a_missing_scope_tells_the_user_to_log_in_again() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/me/following"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(
+            json!({"error": {"status": 403, "message": "Insufficient client scope"}}),
+        ))
+        .mount(&server)
+        .await;
+    let env = start(&server, true).await;
+    let o = headspot(&env.socket, &["library", "artists"]).await;
+    assert_eq!(o.code, 73, "{}{}", o.stdout, o.stderr);
+}

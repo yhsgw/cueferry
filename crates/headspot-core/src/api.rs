@@ -61,6 +61,14 @@ pub struct Page<T> {
     pub items: Vec<T>,
 }
 
+/// One page of followed artists. `after` is the cursor for the next page (`None` at the end).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ArtistPage {
+    pub total: u32,
+    pub items: Vec<SearchItem>,
+    pub after: Option<String>,
+}
+
 /// One item in a playlist. `position` is its original position in the whole playlist (0-based).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlaylistEntry {
@@ -441,6 +449,89 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         let url = self.url("me/player", &[])?;
         let reply = self.send(reqwest::Method::GET, url, false).await?;
         Ok((reply.status != 204 && reply.body.is_object()).then_some(reply.body))
+    }
+
+    /// The albums and singles of an artist (`GET /artists/{id}/albums`).
+    pub async fn artist_albums(
+        &self,
+        artist_id: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Page<SearchItem>, ApiError> {
+        check_id(artist_id)?;
+        let (l, o) = (limit.clamp(1, MAX_PAGE).to_string(), offset.to_string());
+        let url = self.url(
+            &format!("artists/{artist_id}/albums"),
+            &[
+                ("include_groups", "album,single"),
+                ("limit", &l),
+                ("offset", &o),
+            ],
+        )?;
+        let reply = self.send(reqwest::Method::GET, url, false).await?;
+        page_of(&reply.body, |v| parse_item(SearchKind::Album, v))
+    }
+
+    /// The tracks of an album (`GET /albums/{id}/tracks`).
+    pub async fn album_tracks(
+        &self,
+        album_id: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Page<SearchItem>, ApiError> {
+        check_id(album_id)?;
+        let (l, o) = (limit.clamp(1, MAX_PAGE).to_string(), offset.to_string());
+        let url = self.url(
+            &format!("albums/{album_id}/tracks"),
+            &[("limit", &l), ("offset", &o)],
+        )?;
+        let reply = self.send(reqwest::Method::GET, url, false).await?;
+        page_of(&reply.body, |v| parse_item(SearchKind::Track, v))
+    }
+
+    /// The saved albums (`GET /me/albums`, `user-library-read`).
+    pub async fn saved_albums(
+        &self,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Page<SearchItem>, ApiError> {
+        let (l, o) = (limit.clamp(1, MAX_PAGE).to_string(), offset.to_string());
+        let url = self.url("me/albums", &[("limit", &l), ("offset", &o)])?;
+        let reply = self.send(reqwest::Method::GET, url, false).await?;
+        page_of(&reply.body, |e| parse_item(SearchKind::Album, &e["album"]))
+    }
+
+    /// The followed artists (`GET /me/following?type=artist`, `user-follow-read`). It pages by a cursor (`after` is the last ID).
+    pub async fn followed_artists(
+        &self,
+        limit: u32,
+        after: Option<&str>,
+    ) -> Result<ArtistPage, ApiError> {
+        if let Some(a) = after {
+            check_id(a)?;
+        }
+        let l = limit.clamp(1, MAX_PAGE).to_string();
+        let mut query = vec![("type", "artist"), ("limit", l.as_str())];
+        if let Some(a) = after {
+            query.push(("after", a));
+        }
+        let url = self.url("me/following", &query)?;
+        let reply = self.send(reqwest::Method::GET, url, false).await?;
+        let artists = &reply.body["artists"];
+        let page = page_of(artists, |v| parse_item(SearchKind::Artist, v))?;
+        Ok(ArtistPage {
+            total: page.total,
+            items: page.items,
+            after: artists["cursors"]["after"].as_str().map(str::to_string),
+        })
+    }
+
+    /// The recently played tracks (`GET /me/player/recently-played`, `user-read-recently-played`). Newest first.
+    pub async fn recently_played(&self, limit: u32) -> Result<Vec<SearchItem>, ApiError> {
+        let l = limit.clamp(1, MAX_PAGE).to_string();
+        let url = self.url("me/player/recently-played", &[("limit", &l)])?;
+        let reply = self.send(reqwest::Method::GET, url, false).await?;
+        page_of(&reply.body, |e| parse_item(SearchKind::Track, &e["track"])).map(|p| p.items)
     }
 
     /// The queue of the active device (`GET /me/player/queue`). `None` if there is no active device (204).
@@ -890,6 +981,20 @@ fn parse_item(kind: SearchKind, v: &Value) -> Option<SearchItem> {
         SearchKind::Playlist => v["owner"]["display_name"].as_str().map(str::to_string),
     };
     Some(SearchItem { name, uri, detail })
+}
+
+/// Read `{"total": n, "items": [...]}`, keeping the entries `parse` accepts.
+fn page_of(
+    body: &Value,
+    parse: impl Fn(&Value) -> Option<SearchItem>,
+) -> Result<Page<SearchItem>, ApiError> {
+    let items = body["items"]
+        .as_array()
+        .ok_or_else(|| ApiError::BadResponse(tr("items がありません", "Missing items").into()))?;
+    Ok(Page {
+        total: body["total"].as_u64().unwrap_or(items.len() as u64) as u32,
+        items: items.iter().filter_map(parse).collect(),
+    })
 }
 
 fn parse_device(v: &Value) -> Option<Device> {
@@ -1478,6 +1583,137 @@ mod tests {
         let c = client(&server, true);
         assert_eq!(c.player().await.unwrap(), None);
         assert_eq!(c.player().await.unwrap().unwrap()["is_playing"], true);
+    }
+
+    #[tokio::test]
+    async fn artist_albums_use_album_and_single_groups_and_parse_artists() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/artists/ART1/albums"))
+            .and(query_param("include_groups", "album,single"))
+            .and(query_param("limit", "10"))
+            .and(query_param("offset", "5"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"total": 42, "items": [
+                {"name": "Alb", "uri": "spotify:album:A1", "artists": [{"name": "X"}, {"name": "Y"}]},
+                {"uri": "spotify:album:nameless"}
+            ]})))
+            .mount(&server)
+            .await;
+        let page = client(&server, true)
+            .artist_albums("ART1", 10, 5)
+            .await
+            .unwrap();
+        assert_eq!(page.total, 42);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].uri, "spotify:album:A1");
+        assert_eq!(page.items[0].detail.as_deref(), Some("X, Y"));
+    }
+
+    #[tokio::test]
+    async fn album_tracks_are_listed_with_their_artists() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/albums/ALB1/tracks"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"total": 2, "items": [
+                    {"name": "one", "uri": "spotify:track:1", "artists": [{"name": "X"}]},
+                    {"name": "two", "uri": "spotify:track:2", "artists": []}
+                ]})),
+            )
+            .mount(&server)
+            .await;
+        let page = client(&server, true)
+            .album_tracks("ALB1", 20, 0)
+            .await
+            .unwrap();
+        assert_eq!(page.total, 2);
+        assert_eq!(page.items[0].name, "one");
+        assert_eq!(page.items[0].detail.as_deref(), Some("X"));
+        assert_eq!(page.items[1].detail, None);
+    }
+
+    #[tokio::test]
+    async fn saved_albums_unwrap_the_album_of_each_entry() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me/albums"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"total": 1, "items": [
+                    {"added_at": "x", "album": {"name": "Alb", "uri": "spotify:album:A1",
+                                                "artists": [{"name": "X"}]}}
+                ]})),
+            )
+            .mount(&server)
+            .await;
+        let page = client(&server, true).saved_albums(20, 0).await.unwrap();
+        assert_eq!(page.items[0].name, "Alb");
+        assert_eq!(page.items[0].detail.as_deref(), Some("X"));
+    }
+
+    #[tokio::test]
+    async fn followed_artists_use_a_cursor() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me/following"))
+            .and(query_param("type", "artist"))
+            .and(query_param("limit", "2"))
+            .and(query_param("after", "CUR0"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"artists": {
+                "total": 9, "cursors": {"after": "CUR2"},
+                "items": [{"name": "X", "uri": "spotify:artist:X1"},
+                          {"name": "Y", "uri": "spotify:artist:Y1"}]}})))
+            .mount(&server)
+            .await;
+        let page = client(&server, true)
+            .followed_artists(2, Some("CUR0"))
+            .await
+            .unwrap();
+        assert_eq!(page.total, 9);
+        assert_eq!(page.items.len(), 2);
+        assert_eq!(page.after.as_deref(), Some("CUR2"));
+        assert_eq!(
+            client(&server, true)
+                .followed_artists(2, Some("bad cursor!"))
+                .await
+                .unwrap_err(),
+            ApiError::InvalidInput
+        );
+    }
+
+    #[tokio::test]
+    async fn recently_played_unwraps_the_track_of_each_entry() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me/player/recently-played"))
+            .and(query_param("limit", "3"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": [
+                {"played_at": "t", "track": {"name": "rise", "uri": "spotify:track:2U",
+                                             "artists": [{"name": "Origa"}]}},
+                {"played_at": "t2", "track": null}
+            ]})))
+            .mount(&server)
+            .await;
+        let items = client(&server, true).recently_played(3).await.unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "rise");
+        assert_eq!(items[0].detail.as_deref(), Some("Origa"));
+    }
+
+    #[tokio::test]
+    async fn browse_ids_are_validated_before_any_request() {
+        let server = MockServer::start().await;
+        let c = client(&server, true);
+        for bad in ["", "../me", "a b", "a/b", "spotify:artist:x"] {
+            assert_eq!(
+                c.artist_albums(bad, 10, 0).await.unwrap_err(),
+                ApiError::InvalidInput
+            );
+            assert_eq!(
+                c.album_tracks(bad, 10, 0).await.unwrap_err(),
+                ApiError::InvalidInput
+            );
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]
