@@ -451,6 +451,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
             "me/player/recently-played",
             &[("limit", &MAX_PAGE.to_string())],
         )?;
+        let limit = limit.clamp(1, MAX_PAGE) as usize;
         let reply = self.send(reqwest::Method::GET, url, false).await?;
         let entries = reply.body["items"]
             .as_array()
@@ -463,7 +464,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
             if albums.iter().all(|a| a.uri != album.uri) {
                 albums.push(album);
             }
-            if albums.len() >= limit as usize {
+            if albums.len() >= limit {
                 break;
             }
         }
@@ -1659,6 +1660,27 @@ mod tests {
         assert_eq!(uris, ["spotify:album:A1", "spotify:album:A2"]);
         assert_eq!(items[0].name, "Album One");
         assert_eq!(items[0].detail.as_deref(), Some("Origa"));
+    }
+
+    #[tokio::test]
+    async fn recent_albums_with_limit_zero_returns_one_not_a_surplus() {
+        let server = MockServer::start().await;
+        let entry = |n: u32| {
+            json!({"track": {"name": "t", "uri": "spotify:track:x", "artists": [],
+                "album": {"name": format!("A{n}"), "uri": format!("spotify:album:A{n}")}}})
+        };
+        Mock::given(method("GET"))
+            .and(path("/me/player/recently-played"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"items": [entry(1), entry(2)]})),
+            )
+            .mount(&server)
+            .await;
+        // A limit below 1 is treated as 1, like the other list calls.
+        assert_eq!(
+            client(&server, true).recent_albums(0).await.unwrap().len(),
+            1
+        );
     }
 
     #[tokio::test]

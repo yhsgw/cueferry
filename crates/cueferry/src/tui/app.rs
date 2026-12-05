@@ -62,6 +62,8 @@ pub const VOLUME_STEP: i8 = 1;
 pub const DEBOUNCE_MS: u64 = 400;
 /// Wait before fetching the device list again after the playback target changes, and how many extra tries a stale list gets.
 const DEVICE_RELOAD_MS: u64 = 500;
+/// How long the Home list is kept before it is fetched again (milliseconds).
+const HOME_TTL_MS: u64 = 60_000;
 const DEVICE_RELOAD_RETRIES: u8 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,6 +314,10 @@ pub struct App {
     pub playlists: Vec<Playlist>,
     /// The Home tab: the recently played albums, newest first.
     pub home: Vec<Item>,
+    /// When the Home list was last fetched (it is not fetched again within `HOME_TTL_MS`).
+    home_loaded_ms: Option<u64>,
+    /// The cursor on Home when an album was opened from it (Esc puts it back).
+    home_cursor: usize,
     pub devices: Vec<Device>,
     /// When to fetch the device list again (the list lags behind a change of target).
     devices_reload_at: Option<u64>,
@@ -353,6 +359,8 @@ impl App {
             edited_ms: None,
             playlists: Vec::new(),
             home: Vec::new(),
+            home_loaded_ms: None,
+            home_cursor: 0,
             devices: Vec::new(),
             devices_reload_at: None,
             devices_retries: 0,
@@ -425,6 +433,7 @@ impl App {
         match r {
             Ok(items) => {
                 self.home = items;
+                self.home_loaded_ms = Some(self.now_ms);
                 // Adjust only the cursor of the tab being shown.
                 if self.tab == Tab::Home {
                     self.selected = self.selected.min(self.home.len().saturating_sub(1));
@@ -471,6 +480,10 @@ impl App {
         if token != self.last_search_id {
             return;
         }
+        // The user went to a tab that does not show results: leave the results alone.
+        if matches!(self.tab, Tab::Queue | Tab::Devices) {
+            return;
+        }
         match r {
             Ok(items) => {
                 let old = std::mem::replace(&mut self.results, items);
@@ -479,6 +492,9 @@ impl App {
                 match self.tab {
                     Tab::Library | Tab::Home => {
                         self.back_to = Some(self.tab);
+                        if self.tab == Tab::Home {
+                            self.home_cursor = self.selected;
+                        }
                         self.tab = Tab::Search;
                         self.selected = 0;
                         self.trail.clear();
@@ -1003,6 +1019,12 @@ impl App {
                 } else if let Some(origin) = self.back_to
                     && self.tab == Tab::Search
                 {
+                    if origin == Tab::Home {
+                        // Back to the same row, without fetching again.
+                        self.goto(Tab::Home);
+                        self.selected = self.home_cursor.min(self.home.len().saturating_sub(1));
+                        return None;
+                    }
                     self.goto(origin)
                 } else {
                     None
@@ -1012,7 +1034,7 @@ impl App {
         }
     }
 
-    /// Whether Esc on the Search tab goes back (to earlier results or to the Library).
+    /// Whether Esc on the Search tab goes back (to earlier results, or to the Library or Home tab it was opened from).
     pub fn can_go_back(&self) -> bool {
         self.tab == Tab::Search && (self.back_to.is_some() || !self.trail.is_empty())
     }
@@ -1033,7 +1055,11 @@ impl App {
         match t {
             Tab::Library => Some(Cmd::LoadPlaylists),
             Tab::Devices => Some(Cmd::LoadDevices),
-            Tab::Home => Some(Cmd::LoadHome),
+            // Spotify's quota is shared, so Home is fetched again only when it is old.
+            Tab::Home => self
+                .home_loaded_ms
+                .is_none_or(|t| self.now_ms.saturating_sub(t) > HOME_TTL_MS)
+                .then_some(Cmd::LoadHome),
             _ => None,
         }
     }
@@ -2645,7 +2671,7 @@ mod tests {
         a.on_browse_items(token, Browse::Album, "Album One", Ok(items()));
         assert_eq!(a.tab, Tab::Search);
         assert!(a.can_go_back());
-        assert_eq!(a.handle_key(code(KeyCode::Esc)), Some(Cmd::LoadHome));
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
         assert_eq!(a.tab, Tab::Home);
         assert!(!a.can_go_back());
     }
@@ -2667,5 +2693,48 @@ mod tests {
         a.on_home(Err("boom".into()));
         assert_eq!(a.home.len(), 2);
         assert!(a.message.as_deref().is_some_and(|m| m.contains("boom")));
+    }
+
+    #[test]
+    fn esc_returns_to_the_same_home_row_without_fetching_again() {
+        let mut a = App::new();
+        a.tab = Tab::Home;
+        a.on_home(Ok(albums()));
+        a.handle_key(key('j'));
+        let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('o')) else {
+            panic!("o should open the album");
+        };
+        a.on_browse_items(token, Browse::Album, "Album Two", Ok(items()));
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!((a.tab, a.selected), (Tab::Home, 1));
+    }
+
+    #[test]
+    fn home_is_fetched_again_only_when_it_is_old() {
+        let mut a = App::new();
+        a.now_ms = 1_000;
+        assert_eq!(a.handle_key(key('5')), Some(Cmd::LoadHome));
+        a.on_home(Ok(albums()));
+        a.handle_key(key('1'));
+        a.now_ms = 30_000;
+        assert_eq!(a.handle_key(key('5')), None);
+        a.handle_key(key('1'));
+        a.now_ms = 62_000;
+        assert_eq!(a.handle_key(key('5')), Some(Cmd::LoadHome));
+    }
+
+    #[test]
+    fn a_late_album_does_not_replace_the_results_after_leaving_for_the_queue() {
+        let mut a = App::new();
+        a.tab = Tab::Home;
+        a.on_home(Ok(albums()));
+        let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('o')) else {
+            panic!("o should open the album");
+        };
+        a.handle_key(key('2'));
+        a.on_search_result(0, Vec::new());
+        let before = a.results.clone();
+        a.on_browse_items(token, Browse::Album, "Album One", Ok(items()));
+        assert_eq!((a.tab, a.results), (Tab::Queue, before));
     }
 }
