@@ -1046,7 +1046,7 @@ fn print_playlists(json: bool, out: Out<'_>, v: Value, offset: u32) {
                 "{}. {} ({count} 曲, {vis}{}{}) id={}",
                 "{}. {} ({count} tracks, {vis}{}{}) id={}",
                 offset as usize + i + 1,
-                p["name"].as_str().unwrap_or("?"),
+                plain(p["name"].as_str().unwrap_or("?")),
                 if p["collaborative"].as_bool().unwrap_or(false) {
                     tr(", 共同編集", ", collaborative")
                 } else {
@@ -1058,7 +1058,7 @@ fn print_playlists(json: bool, out: Out<'_>, v: Value, offset: u32) {
                 } else {
                     ""
                 },
-                p["id"].as_str().unwrap_or("?"),
+                plain(p["id"].as_str().unwrap_or("?")),
             )
         );
     }
@@ -1132,7 +1132,7 @@ fn expand(template: &str, lookup: impl Fn(char) -> Option<String>) -> String {
             None => out.push('%'),
             Some('%') => out.push('%'),
             Some(k) => match lookup(k) {
-                Some(v) => out.push_str(&v),
+                Some(v) => out.push_str(&plain(&v)),
                 None => {
                     out.push('%');
                     out.push(k);
@@ -1141,6 +1141,18 @@ fn expand(template: &str, lookup: impl Fn(char) -> Option<String>) -> String {
         }
     }
     out
+}
+
+/// Text from Spotify (names set by other people) for the terminal: control characters (ESC, newline, ...) become spaces,
+/// so a name can neither rewrite the screen nor split a line a script reads.
+fn plain(s: &str) -> String {
+    if s.chars().any(char::is_control) {
+        s.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect()
+    } else {
+        s.to_string()
+    }
 }
 
 /// `spotify:track:ID` as `https://open.spotify.com/track/ID` (an empty string for anything else).
@@ -1152,7 +1164,7 @@ fn web_url(uri: &str) -> String {
             Some(kind @ ("track" | "episode" | "album" | "artist" | "playlist" | "show")),
             Some(id),
             None,
-        ) if !id.is_empty() => {
+        ) if !id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_alphanumeric()) => {
             format!("https://open.spotify.com/{kind}/{id}")
         }
         _ => String::new(),
@@ -1294,12 +1306,12 @@ fn track_line(view: &tui::app::View) -> String {
     match &view.track {
         None => format!("{icon} {}", tr("再生していません。", "Nothing is playing.")),
         Some(t) => {
-            let mut s = format!("{icon} {}", t.name);
+            let mut s = format!("{icon} {}", plain(&t.name));
             if !t.artists.is_empty() {
-                s.push_str(&format!(" — {}", artists_text(t)));
+                s.push_str(&format!(" — {}", plain(&artists_text(t))));
             }
             if let Some(a) = &t.album {
-                s.push_str(&format!(" ({a})"));
+                s.push_str(&format!(" ({})", plain(a)));
             }
             s
         }
@@ -1312,9 +1324,9 @@ fn detail_line(view: &tui::app::View, elapsed_ms: u64) -> String {
     let on = tr("オン", "on");
     let off = tr("オフ", "off");
     let device = if view.device_name.is_empty() {
-        "-"
+        "-".to_string()
     } else {
-        &view.device_name
+        plain(&view.device_name)
     };
     format!(
         "{} / {}  {}  {}  {} {}  {} {}",
@@ -1468,9 +1480,9 @@ fn print_item_line(out: Out<'_>, fmt: Option<&str>, n: u64, it: &Value) {
         let _ = writeln!(out, "{}", expand_item(f, n, it));
         return;
     }
-    let name = it["name"].as_str().unwrap_or("?");
-    let uri = it["uri"].as_str().unwrap_or("?");
-    match it["detail"].as_str() {
+    let name = plain(it["name"].as_str().unwrap_or("?"));
+    let uri = plain(it["uri"].as_str().unwrap_or("?"));
+    match it["detail"].as_str().map(plain) {
         Some(d) => {
             let _ = writeln!(out, "{n}. {name} — {d}  {uri}");
         }
@@ -1516,8 +1528,8 @@ fn print_devices(json: bool, out: Out<'_>, v: Value) {
         let _ = writeln!(
             out,
             "{mark} {} ({}) {vol}",
-            d["name"].as_str().unwrap_or("?"),
-            d["type"].as_str().unwrap_or("?")
+            plain(d["name"].as_str().unwrap_or("?")),
+            plain(d["type"].as_str().unwrap_or("?"))
         );
     }
 }

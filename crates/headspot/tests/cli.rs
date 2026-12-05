@@ -1440,7 +1440,7 @@ async fn control_characters_in_names_never_reach_the_terminal() {
     assert_eq!(qf.stdout.lines().next(), Some("q  fake"), "{:?}", qf.stdout);
     let w = headspot(&env.socket, &["watch", "--count", "1"]).await;
     assert!(no_controls_but_newline(&w.stdout), "{:?}", w.stdout);
-    assert_eq!(w.stdout.lines().count(), 2, "{:?}", w.stdout);
+    assert_eq!(w.stdout.lines().count(), 1, "{:?}", w.stdout);
 }
 
 #[tokio::test]
