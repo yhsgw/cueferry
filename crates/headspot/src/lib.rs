@@ -1341,6 +1341,40 @@ fn detail_line(view: &tui::app::View, elapsed_ms: u64) -> String {
     )
 }
 
+/// The state as printed by `now` (`one_line` false) and `watch` (`one_line` true), and the key `watch` compares to
+/// skip repeats. JSON and `--format` compare what they print; the plain text leaves the elapsed time out of the key
+/// (it changes every second).
+fn state_text(
+    json: bool,
+    fmt: Option<&str>,
+    state: &Value,
+    now_ms: u64,
+    one_line: bool,
+) -> (String, String) {
+    if json {
+        return (
+            state_with_elapsed(state, now_ms).to_string(),
+            state.to_string(),
+        );
+    }
+    let view = tui::app::View::from_state(state);
+    let elapsed = view.position_at(now_ms);
+    if let Some(f) = fmt {
+        let l = expand_state(f, &view, elapsed);
+        return (l.clone(), l);
+    }
+    let track = track_line(&view);
+    let key = format!("{track}{}", detail_line(&view, 0));
+    let text = if one_line {
+        format!("{track}  {}", detail_line(&view, elapsed))
+    } else if view.track.is_some() {
+        format!("{track}\n  {}", detail_line(&view, elapsed))
+    } else {
+        track
+    };
+    (text, key)
+}
+
 /// `now`, `queue show`, and `watch`: read the state through a subscription (they never change anything).
 async fn observe(
     socket: &Path,
@@ -1357,20 +1391,8 @@ async fn observe(
     };
     match what {
         Observe::Now => {
-            let state = sub.state().clone();
-            let now = unix_now_ms();
-            if json {
-                let _ = writeln!(out, "{}", state_with_elapsed(&state, now));
-            } else if let Some(f) = fmt {
-                let view = tui::app::View::from_state(&state);
-                let _ = writeln!(out, "{}", expand_state(f, &view, view.position_at(now)));
-            } else {
-                let view = tui::app::View::from_state(&state);
-                let _ = writeln!(out, "{}", track_line(&view));
-                if view.track.is_some() {
-                    let _ = writeln!(out, "  {}", detail_line(&view, view.position_at(now)));
-                }
-            }
+            let (text, _) = state_text(json, fmt, sub.state(), unix_now_ms(), false);
+            let _ = writeln!(out, "{text}");
             0
         }
         Observe::Queue => {
@@ -1407,26 +1429,7 @@ async fn observe(
             let mut printed = 0u32;
             let mut last_key: Option<String> = None;
             loop {
-                let state = sub.state().clone();
-                let now = unix_now_ms();
-                let view = tui::app::View::from_state(&state);
-                let elapsed = view.position_at(now);
-                // `line` is what is printed; `key` decides whether it differs from the last one. The plain text form leaves
-                // the elapsed time out of the key (it changes every second); the other forms compare what they print.
-                let (line, key) = if json {
-                    (
-                        state_with_elapsed(&state, now).to_string(),
-                        state.to_string(),
-                    )
-                } else if let Some(f) = fmt {
-                    let l = expand_state(f, &view, elapsed);
-                    (l.clone(), l)
-                } else {
-                    (
-                        format!("{}  {}", track_line(&view), detail_line(&view, elapsed)),
-                        format!("{}{}", track_line(&view), detail_line(&view, 0)),
-                    )
-                };
+                let (line, key) = state_text(json, fmt, sub.state(), unix_now_ms(), true);
                 if last_key.as_deref() != Some(key.as_str()) {
                     let _ = writeln!(out, "{line}");
                     let _ = out.flush();
