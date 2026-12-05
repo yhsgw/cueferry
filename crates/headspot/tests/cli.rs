@@ -1410,3 +1410,67 @@ async fn doctor_reports_missing_permissions() {
     .unwrap();
     assert_eq!(v["missing_scopes"], json!([]));
 }
+
+fn hostile_state() -> Value {
+    let mut s = playing_state();
+    s["track"]["name"] = json!("a\u{1b}[31m\nb");
+    s["track"]["artists"] = json!(["x\ty"]);
+    s["device_name"] = json!("d\u{7}ev");
+    s["queue"][0]["name"] = json!("q\r\nfake");
+    s
+}
+
+fn no_controls_but_newline(s: &str) -> bool {
+    s.chars().all(|c| c == '\n' || !c.is_control())
+}
+
+#[tokio::test]
+async fn control_characters_in_names_never_reach_the_terminal() {
+    let server = MockServer::start().await;
+    let env = start(&server, true).await;
+    env.hub.publish(hostile_state());
+    let f = headspot(&env.socket, &["now", "--format", "%t|%a|%d"]).await;
+    assert_eq!(f.stdout, "a [31m b|x y|d ev\n");
+    let n = headspot(&env.socket, &["now"]).await;
+    assert!(no_controls_but_newline(&n.stdout), "{:?}", n.stdout);
+    assert_eq!(n.stdout.lines().count(), 2, "{:?}", n.stdout);
+    let q = headspot(&env.socket, &["queue", "show"]).await;
+    assert!(no_controls_but_newline(&q.stdout), "{:?}", q.stdout);
+    let qf = headspot(&env.socket, &["queue", "show", "--format", "%n"]).await;
+    assert_eq!(qf.stdout.lines().next(), Some("q  fake"), "{:?}", qf.stdout);
+    let w = headspot(&env.socket, &["watch", "--count", "1"]).await;
+    assert!(no_controls_but_newline(&w.stdout), "{:?}", w.stdout);
+    assert_eq!(w.stdout.lines().count(), 2, "{:?}", w.stdout);
+}
+
+#[tokio::test]
+async fn control_characters_in_list_outputs_are_removed() {
+    let (_b, socket, _log, task) = recorder_with(json!({"total": 1, "items": [
+        {"name": "n\u{1b}]0;pwn\u{7}\nm", "uri": "spotify:track:2U", "detail": "d\re"}]}))
+    .await;
+    let o = headspot(&socket, &["search", "x"]).await;
+    assert!(no_controls_but_newline(&o.stdout), "{:?}", o.stdout);
+    assert_eq!(o.stdout.lines().count(), 1, "{:?}", o.stdout);
+    let f = headspot(&socket, &["search", "x", "--format", "%n/%a"]).await;
+    assert_eq!(f.stdout, "n ]0;pwn  m/d e\n");
+    drop(task);
+}
+
+#[tokio::test]
+async fn web_urls_are_only_made_from_plain_ids() {
+    let server = MockServer::start().await;
+    let env = start(&server, true).await;
+    for bad in [
+        "spotify:track:a;b",
+        "spotify:track:a b",
+        "spotify:track:../me",
+        "spotify:track:a?x=1",
+        "spotify:track:$(id)",
+    ] {
+        let mut s = playing_state();
+        s["track"]["uri"] = json!(bad);
+        env.hub.publish(s);
+        let o = headspot(&env.socket, &["now", "--format", "[%U]"]).await;
+        assert_eq!(o.stdout, "[]\n", "{bad}");
+    }
+}
