@@ -1988,6 +1988,78 @@ mod tests {
         assert_eq!(b.selected, 0);
     }
 
+    fn on_device(name: &str, control: &str) -> Value {
+        let mut st = playing_state();
+        st["device_name"] = json!(name);
+        st["control"] = json!(control);
+        st
+    }
+
+    #[test]
+    fn the_device_list_is_fetched_again_when_the_playback_target_changes() {
+        let mut a = App::new();
+        a.now_ms = 1_000;
+        a.set_state(&on_device("cueferry-soloist", "soloist"));
+        a.handle_key(key('4'));
+        a.on_devices(devices());
+        // Nothing changed: no reload.
+        a.now_ms = 5_000;
+        assert_eq!(a.on_tick(), None);
+        // The target changed (e.g. switched from another app): reload after a short wait.
+        a.set_state(&on_device("Echo", "remote"));
+        assert_eq!(a.on_tick(), None);
+        a.now_ms = 6_000;
+        assert_eq!(a.on_tick(), Some(Cmd::LoadDevices));
+        assert_eq!(a.on_tick(), None);
+    }
+
+    #[test]
+    fn a_stale_device_list_is_fetched_again_until_the_mark_matches() {
+        let mut a = App::new();
+        a.now_ms = 1_000;
+        a.set_state(&on_device("cueferry-soloist", "soloist"));
+        a.handle_key(key('4'));
+        a.set_state(&on_device("Echo", "remote"));
+        // The reply still says the old device is active: keep asking.
+        a.on_devices(devices());
+        a.now_ms = 3_000;
+        assert_eq!(a.on_tick(), Some(Cmd::LoadDevices));
+        // The mark now matches the state: stop.
+        let mut fresh = devices();
+        fresh[0].is_active = false;
+        fresh[1].is_active = true;
+        a.on_devices(fresh);
+        a.now_ms = 10_000;
+        assert_eq!(a.on_tick(), None);
+    }
+
+    #[test]
+    fn a_device_list_that_never_matches_stops_being_retried() {
+        let mut a = App::new();
+        a.now_ms = 1_000;
+        a.set_state(&on_device("Other", "remote"));
+        a.handle_key(key('4'));
+        let mut loads = 0;
+        for i in 0..30 {
+            a.on_devices(devices());
+            a.now_ms = 10_000 + i * 2_000;
+            if a.on_tick() == Some(Cmd::LoadDevices) {
+                loads += 1;
+            }
+        }
+        assert!((1..=6).contains(&loads), "loads = {loads}");
+    }
+
+    #[test]
+    fn no_device_reload_happens_on_other_tabs() {
+        let mut a = App::new();
+        a.now_ms = 1_000;
+        a.set_state(&on_device("cueferry-soloist", "soloist"));
+        a.set_state(&on_device("Echo", "remote"));
+        a.now_ms = 9_000;
+        assert_eq!(a.on_tick(), None);
+    }
+
     #[test]
     fn the_view_knows_whether_controls_go_to_another_device() {
         let mut st = playing_state();
