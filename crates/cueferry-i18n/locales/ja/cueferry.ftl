@@ -3,14 +3,14 @@ lang-name = 日本語
 
 ## cueferry/src/config_check.rs
 
-cli-client-id-set-environment-variable = Client ID: 設定済み(環境変数 { $arg0 })
-cli-client-id-set = Client ID: 設定済み({ $p })
-cli-client-id-not-set-put-it = Client ID: 未設定。{ $p } に入れる(権限 600)か、環境変数 { $arg1 } で渡してください。作成例: (umask 077; mkdir -p { $dir }; read -rs ID && printf '%s\n' "$ID" > { $p })
-cli-client-id-not-set-home-is = Client ID: 未設定。HOME が未設定のため設定ファイルの場所が決まりません。環境変数 { $arg0 } で渡してください
-cli-client-id-is-empty = Client ID: { $p } が空です
-cli-client-id-cannot-read = Client ID: { $p } を読めません
-cli-settings-warning-0-is-accessible-to = 設定: 警告: { $path } は他のユーザーも読み書きできます(権限 { $arg1 })。`chmod { $want } { $path }` を実行してください
-cli-settings-is-no-longer-used-soloist = 設定: { $p } は使われません(Soloist の API キーは Soloist が保管します)。削除してかまいません
+cli-client-id-set-environment-variable = Client ID: 設定済み(環境変数 { $env_var })
+cli-client-id-set = Client ID: 設定済み({ $path })
+cli-client-id-not-set-put-it = Client ID: 未設定。{ $path } に入れる(権限 600)か、環境変数 { $env_var } で渡してください。作成例: (umask 077; mkdir -p { $dir }; read -rs ID && printf '%s\n' "$ID" > { $path })
+cli-client-id-not-set-home-is = Client ID: 未設定。HOME が未設定のため設定ファイルの場所が決まりません。環境変数 { $env_var } で渡してください
+cli-client-id-is-empty = Client ID: { $path } が空です
+cli-client-id-cannot-read = Client ID: { $path } を読めません
+cli-settings-warning-0-is-accessible-to = 設定: 警告: { $path } は他のユーザーも読み書きできます(権限 { $mode })。`chmod { $want } { $path }` を実行してください
+cli-settings-is-no-longer-used-soloist = 設定: { $path } は使われません(Soloist の API キーは Soloist が保管します)。削除してかまいません
 
 ## cueferry/src/lib.rs
 
@@ -27,10 +27,10 @@ cli-shuffle-is-on = シャッフルをオンにしました。
 cli-shuffle-is-off = シャッフルをオフにしました。
 cli-repeat-set-to = リピートを { $mode } にしました。
 cli-switched-playback-device-to-name = 再生先を { $name } に切り替えました。
-cli-cueferryd-connected-version-generation = cueferryd: 接続できました(バージョン { $v }、世代 { $v2 })
+cli-cueferryd-connected-version-generation = cueferryd: 接続できました(バージョン { $version }、世代 { $generation })
 cli-login-ok = ログイン: 済み
 cli-login-not-logged-in-run-cueferry = ログイン: 未ログイン(`cueferry login` を実行してください)
-cli-login-cannot-determine-state = ログイン: 状態を確認できません: { $tr }
+cli-login-cannot-determine-state = ログイン: 状態を確認できません: { $reason }
 cli-permissions-some-are-missing-run-cueferry = 権限: 足りないものがあります({ $missing })。`cueferry login` をやり直してください
 cli-inactive = (非アクティブ)
 cli-playback-backend-connected-device-inactive = 再生バックエンド: 接続中 [{ $device }]{ $inactive }
@@ -53,20 +53,20 @@ cli-deleting-playlist = プレイリストの削除
 cli-playlist-deleted = プレイリストを削除しました。
 cli-public = 公開
 cli-private = 非公開
-cli-created-vis = 作成しました: { $v } ({ $vis }) { $v2 }
+cli-created-vis = 作成しました: { $name } ({ $vis }) { $uri }
 cli-next-page-after = 続き: --after { $a }
 cli-saved-to-your-library = ライブラリに保存しました。
 cli-removing-from-library = ライブラリからの削除
 cli-removed-from-your-library = ライブラリから外しました。
 cli-no-playlists = プレイリストがありません。
 cli-visibility-unknown = 公開設定不明
-cli-count-tracks-vis-id = { $i }. { $p } ({ $count } 曲, { $vis }{ $else }{ $else2 }) id={ $p2 }
+cli-count-tracks-vis-id = { $number }. { $name } ({ $count } 曲, { $vis }{ $collaborative }{ $unreadable }) id={ $id }
 cli-in-total = 全 { $u64 } 件
 cli-in-total-2 = 全 { $as_u64 } 件
 cli-in-total-offset-offset = 全 { $as_u64 } 件(開始位置 { $offset })
 cli-nothing-matches-name = 「{ $name }」に一致するものがありません。
 cli-search-result-has-no-uri = 検索結果に URI がありません
-cli-playing-title-d = 再生します: { $title } — { $d }
+cli-playing-title-d = 再生します: { $title } — { $detail }
 cli-playing-title = 再生します: { $title }
 cli-nothing-is-playing = 再生していません。
 cli-on = オン
@@ -123,7 +123,7 @@ cli-searching = 検索中…
 cli-is-already-playback-device = { $name } は、すでに再生先です
 cli-cannot-be-controlled-restricted = { $name } は制御できません(制限あり)
 cli-switching-playback-device-to = 再生先を { $name } に切り替えます…
-cli-only-first-rows-can-be-chosen = 先頭から { $cueferry_proto } 曲目までしか選べません。`n` で進めてください
+cli-only-first-rows-can-be-chosen = 先頭から { $rows } 曲目までしか選べません。`n` で進めてください
 cli-skipping-ahead-to = 「{ $name }」まで進みます…
 cli-this-playlist-s-contents-are-not = このプレイリストは中身は読めません(他人のもの)。再生します
 cli-this-kind-cannot-be-played = この種類は、再生できません
@@ -177,7 +177,7 @@ cli-repeat-context = リピート:コンテキスト
 cli-repeat-track = リピート:1曲
 cli-repeat-off = リピート:なし
 cli-inactive-2 = { " " }(非アクティブ)
-cli-icon-volume-shuffle-repeat-active = { $icon } 音量 { $volume }%  シャッフル:{ $tr }  { $repeat }  [{ $device_name }]{ $active }
+cli-icon-volume-shuffle-repeat-active = { $icon } 音量 { $volume }%  シャッフル:{ $shuffle }  { $repeat }  [{ $device_name }]{ $active }
 cli-1-search = 1 検索
 cli-2-queue = 2 キュー
 cli-3-library = 3 ライブラリ
@@ -198,17 +198,17 @@ cli-soloist-not-connected = [Soloist 未接続]{ " " }
 
 core-login-required = ログインが必要です
 core-authentication-failed-log-in-again = 認証に失敗しました。再ログインしてください
-core-not-allowed-403-m = 許可されていません(403): { $m }
+core-not-allowed-403-m = 許可されていません(403): { $message }
 core-no-active-playback-device = アクティブな再生デバイスがありません
 core-not-found-404 = 見つかりません(404)
 core-input-format-is-invalid = 入力の形式が正しくありません
 core-app-s-quota-is-exceeded-quota = アプリの利用枠を超えました(QUOTA_EXCEEDED)。時間をおいてください
-core-too-many-requests-retry-in-s = リクエストが多すぎます。{ $s } 秒後に再試行してください
+core-too-many-requests-retry-in-s = リクエストが多すぎます。{ $seconds } 秒後に再試行してください
 core-too-many-requests-wait-while = リクエストが多すぎます。しばらくしてください
-core-spotify-server-error-http-s = Spotify のサーバーエラー(HTTP { $s })
-core-communication-failed-m = 通信に失敗しました: { $m }
+core-spotify-server-error-http-s = Spotify のサーバーエラー(HTTP { $status })
+core-communication-failed-m = 通信に失敗しました: { $message }
 core-outcome-is-unknown-it-may-have = 結果が不明です(実行された可能性があります)
-core-unexpected-response-m = 想定外の応答です: { $m }
+core-unexpected-response-m = 想定外の応答です: { $message }
 core-rejected-http-status-message = 拒否されました(HTTP { $status }): { $message }
 core-cannot-use-token-store-keyring = トークンの保存先(キーリング)を使えません
 core-cannot-reach-spotify-auth-server = Spotify の認証サーバーに届きません
@@ -228,7 +228,7 @@ core-refresh-did-not-finish-in-time = 更新が期限内に終わりませんで
 
 core-authorization-did-not-complete-in-time = 期限内に認可が完了しませんでした
 core-authorization-was-denied-e = 認可が拒否されました({ $e })
-core-i-o-error-m = 入出力エラー: { $m }
+core-i-o-error-m = 入出力エラー: { $message }
 core-could-not-read-request-empty-connection = 要求を読み取れませんでした(空の接続、または期限切れ)
 core-denied-e = { $line }: 拒否 ({ $e })
 core-wrong-path = { $line }: パスが違う
@@ -241,21 +241,21 @@ core-request-line-is-too-long = リクエスト行が長すぎます
 
 ## cueferry-core/src/store.rs
 
-core-cannot-use-keyring-m = キーリングを使えません: { $m }
-core-cannot-read-saved-tokens-m = 保存されたトークンを読めません: { $m }
+core-cannot-use-keyring-m = キーリングを使えません: { $message }
+core-cannot-read-saved-tokens-m = 保存されたトークンを読めません: { $message }
 core-invalid-json-format = JSON の形式が不正です
 
 ## cueferry-core/src/token.rs
 
-core-authorization-is-invalid-invalid-grant-d = 認可が無効です(invalid_grant): { $d }
+core-authorization-is-invalid-invalid-grant-d = 認可が無効です(invalid_grant): { $detail }
 core-rejected-error-description = 拒否されました({ $error }): { $description }
 core-no-refresh-token = refresh token がありません
 
 ## cueferry-proto/src/client.rs
 
-proto-cannot-connect-to-cueferryd-m = cueferryd に接続できません: { $m }
-proto-communication-error-m = 通信エラー: { $m }
-proto-protocol-error-m = プロトコルエラー: { $m }
+proto-cannot-connect-to-cueferryd-m = cueferryd に接続できません: { $message }
+proto-communication-error-m = 通信エラー: { $message }
+proto-protocol-error-m = プロトコルエラー: { $message }
 proto-invalid-usage = 使い方が正しくありません
 proto-unknown = 不明
 proto-connection-was-lost = 接続が切れました
@@ -293,7 +293,7 @@ d-key-must-be-integer-of-0 = { $key } は 0 以上の整数にしてください
 d-key-must-be-string = { $key } は文字列にしてください
 d-invalid-kind = kind が不正です
 d-login-is-not-configured = ログインが未構成です
-d-cannot-start-listening-for-login-is = ログインの待ち受けを開始できません(ポート使用中?): { $m }
+d-cannot-start-listening-for-login-is = ログインの待ち受けを開始できません(ポート使用中?): { $message }
 d-uri-must-be-spotify-track-episode = uri は spotify:track|episode|album|artist|playlist|show:... にしてください
 d-position-ms-is-required = position_ms が必要です
 d-volume-must-be-0-100 = volume は 0〜100 です
@@ -346,8 +346,8 @@ d-operation-was-interrupted-e = 操作が中断されました: { $e }
 
 ## cueferryd/src/runtime.rs
 
-d-runtime-directory-is-not-safe-m = 実行時ディレクトリが安全ではありません: { $m }
-d-socket-path-is-not-safe-m = ソケットのパスが安全ではありません: { $m }
+d-runtime-directory-is-not-safe-m = 実行時ディレクトリが安全ではありません: { $message }
+d-socket-path-is-not-safe-m = ソケットのパスが安全ではありません: { $message }
 d-cueferryd-is-already-running = cueferryd はすでに起動しています
 d-not-directory-e-g-symbolic-link = ディレクトリではない(シンボリックリンクなど)
 d-wrong-owner = 所有者が違う
@@ -364,7 +364,7 @@ d-hello = こんにちは
 ## cueferryd/src/soloist.rs
 
 d-not-connected-to-playback-backend-soloist = 再生バックエンド(Soloist)に接続していません
-d-playback-backend-rejected-command-m = 再生バックエンドが拒否しました: { $m }
+d-playback-backend-rejected-command-m = 再生バックエンドが拒否しました: { $message }
 d-no-response-from-playback-backend-command = 再生バックエンドからの応答がありません(実行された可能性があります)
 d-lost-connection-to-playback-backend-command = 再生バックエンドとの接続が切れました(実行された可能性があります)
 d-playback-backend-is-busy-with-previous = 再生バックエンドが前の操作で混み合っています(実行していません)

@@ -217,7 +217,7 @@ impl std::fmt::Display for FrameError {
         match self {
             Self::TooLarge => write!(f, "{}", ts!("proto-frame-is-too-large")),
             Self::Truncated => write!(f, "{}", ts!("proto-frame-was-cut-off")),
-            Self::Io(m) => write!(f, "{}", t!("core-i-o-error-m", m = m)),
+            Self::Io(m) => write!(f, "{}", t!("core-i-o-error-m", message = m)),
         }
     }
 }

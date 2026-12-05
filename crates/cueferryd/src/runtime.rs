@@ -26,11 +26,17 @@ impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnsafeDirectory(m) => {
-                write!(f, "{}", t!("d-runtime-directory-is-not-safe-m", m = m))
+                write!(
+                    f,
+                    "{}",
+                    t!("d-runtime-directory-is-not-safe-m", message = m)
+                )
             }
-            Self::UnsafeSocketPath(m) => write!(f, "{}", t!("d-socket-path-is-not-safe-m", m = m)),
+            Self::UnsafeSocketPath(m) => {
+                write!(f, "{}", t!("d-socket-path-is-not-safe-m", message = m))
+            }
             Self::AlreadyRunning => write!(f, "{}", ts!("d-cueferryd-is-already-running")),
-            Self::Io(m) => write!(f, "{}", t!("core-i-o-error-m", m = m)),
+            Self::Io(m) => write!(f, "{}", t!("core-i-o-error-m", message = m)),
         }
     }
 }

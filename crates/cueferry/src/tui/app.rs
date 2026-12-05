@@ -902,7 +902,7 @@ impl App {
                 if self.selected >= cueferry_proto::SKIP_TO_MAX_ROWS {
                     self.message = Some(t!(
                         "cli-only-first-rows-can-be-chosen",
-                        cueferry_proto = cueferry_proto::SKIP_TO_MAX_ROWS
+                        rows = cueferry_proto::SKIP_TO_MAX_ROWS
                     ));
                     return None;
                 }

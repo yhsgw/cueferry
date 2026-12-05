@@ -4,14 +4,14 @@ lang-name = English
 
 ## cueferry/src/config_check.rs
 
-cli-client-id-set-environment-variable = Client ID: set (environment variable { $arg0 })
-cli-client-id-set = Client ID: set ({ $p })
-cli-client-id-not-set-put-it = Client ID: not set. Put it in { $p } (mode 600) or set the environment variable { $arg1 }. To create the file: (umask 077; mkdir -p { $dir }; read -rs ID && printf '%s\n' "$ID" > { $p })
-cli-client-id-not-set-home-is = Client ID: not set. HOME is not set, so the settings file cannot be located. Set the environment variable { $arg0 }
-cli-client-id-is-empty = Client ID: { $p } is empty
-cli-client-id-cannot-read = Client ID: cannot read { $p }
-cli-settings-warning-0-is-accessible-to = Settings: warning: { $path } is accessible to other users (mode { $arg1 }). Run `chmod { $want } { $path }`
-cli-settings-is-no-longer-used-soloist = Settings: { $p } is no longer used (Soloist keeps its API key itself); it can be deleted
+cli-client-id-set-environment-variable = Client ID: set (environment variable { $env_var })
+cli-client-id-set = Client ID: set ({ $path })
+cli-client-id-not-set-put-it = Client ID: not set. Put it in { $path } (mode 600) or set the environment variable { $env_var }. To create the file: (umask 077; mkdir -p { $dir }; read -rs ID && printf '%s\n' "$ID" > { $path })
+cli-client-id-not-set-home-is = Client ID: not set. HOME is not set, so the settings file cannot be located. Set the environment variable { $env_var }
+cli-client-id-is-empty = Client ID: { $path } is empty
+cli-client-id-cannot-read = Client ID: cannot read { $path }
+cli-settings-warning-0-is-accessible-to = Settings: warning: { $path } is accessible to other users (mode { $mode }). Run `chmod { $want } { $path }`
+cli-settings-is-no-longer-used-soloist = Settings: { $path } is no longer used (Soloist keeps its API key itself); it can be deleted
 
 ## cueferry/src/lib.rs
 
@@ -28,10 +28,10 @@ cli-shuffle-is-on = Shuffle is on.
 cli-shuffle-is-off = Shuffle is off.
 cli-repeat-set-to = Repeat set to { $mode }.
 cli-switched-playback-device-to-name = Switched the playback device to { $name }.
-cli-cueferryd-connected-version-generation = cueferryd: connected (version { $v }, generation { $v2 })
+cli-cueferryd-connected-version-generation = cueferryd: connected (version { $version }, generation { $generation })
 cli-login-ok = Login: OK
 cli-login-not-logged-in-run-cueferry = Login: not logged in (run `cueferry login`)
-cli-login-cannot-determine-state = Login: cannot determine the state: { $tr }
+cli-login-cannot-determine-state = Login: cannot determine the state: { $reason }
 cli-permissions-some-are-missing-run-cueferry = Permissions: some are missing ({ $missing }). Run `cueferry login` again
 cli-inactive = { " " }(inactive)
 cli-playback-backend-connected-device-inactive = Playback backend: connected [{ $device }]{ $inactive }
@@ -54,20 +54,20 @@ cli-deleting-playlist = Deleting a playlist
 cli-playlist-deleted = Playlist deleted.
 cli-public = public
 cli-private = private
-cli-created-vis = Created: { $v } ({ $vis }) { $v2 }
+cli-created-vis = Created: { $name } ({ $vis }) { $uri }
 cli-next-page-after = Next page: --after { $a }
 cli-saved-to-your-library = Saved to your library.
 cli-removing-from-library = Removing from the library
 cli-removed-from-your-library = Removed from your library.
 cli-no-playlists = No playlists.
 cli-visibility-unknown = visibility unknown
-cli-count-tracks-vis-id = { $i }. { $p } ({ $count } tracks, { $vis }{ $else }{ $else2 }) id={ $p2 }
+cli-count-tracks-vis-id = { $number }. { $name } ({ $count } tracks, { $vis }{ $collaborative }{ $unreadable }) id={ $id }
 cli-in-total = { $u64 } in total
 cli-in-total-2 = { $as_u64 } in total
 cli-in-total-offset-offset = { $as_u64 } in total (offset { $offset })
 cli-nothing-matches-name = Nothing matches "{ $name }".
 cli-search-result-has-no-uri = The search result has no URI
-cli-playing-title-d = Playing: { $title } — { $d }
+cli-playing-title-d = Playing: { $title } — { $detail }
 cli-playing-title = Playing: { $title }
 cli-nothing-is-playing = Nothing is playing.
 cli-on = on
@@ -124,7 +124,7 @@ cli-searching = Searching…
 cli-is-already-playback-device = { $name } is already the playback device
 cli-cannot-be-controlled-restricted = { $name } cannot be controlled (restricted)
 cli-switching-playback-device-to = Switching the playback device to { $name }…
-cli-only-first-rows-can-be-chosen = Only the first { $cueferry_proto } rows can be chosen. Press `n` to move on
+cli-only-first-rows-can-be-chosen = Only the first { $rows } rows can be chosen. Press `n` to move on
 cli-skipping-ahead-to = Skipping ahead to "{ $name }"…
 cli-this-playlist-s-contents-are-not = This playlist's contents are not readable (not yours). Playing it
 cli-this-kind-cannot-be-played = This kind cannot be played
@@ -178,7 +178,7 @@ cli-repeat-context = Repeat: context
 cli-repeat-track = Repeat: track
 cli-repeat-off = Repeat: off
 cli-inactive-2 = { " " }(inactive)
-cli-icon-volume-shuffle-repeat-active = { $icon } Volume { $volume }%  Shuffle: { $tr }  { $repeat }  [{ $device_name }]{ $active }
+cli-icon-volume-shuffle-repeat-active = { $icon } Volume { $volume }%  Shuffle: { $shuffle }  { $repeat }  [{ $device_name }]{ $active }
 cli-1-search = 1 Search
 cli-2-queue = 2 Queue
 cli-3-library = 3 Library
@@ -199,17 +199,17 @@ cli-soloist-not-connected = [Soloist not connected]{ " " }
 
 core-login-required = Login required
 core-authentication-failed-log-in-again = Authentication failed. Log in again
-core-not-allowed-403-m = Not allowed (403): { $m }
+core-not-allowed-403-m = Not allowed (403): { $message }
 core-no-active-playback-device = No active playback device
 core-not-found-404 = Not found (404)
 core-input-format-is-invalid = The input format is invalid
 core-app-s-quota-is-exceeded-quota = The app's quota is exceeded (QUOTA_EXCEEDED). Wait a while
-core-too-many-requests-retry-in-s = Too many requests. Retry in { $s } s
+core-too-many-requests-retry-in-s = Too many requests. Retry in { $seconds } s
 core-too-many-requests-wait-while = Too many requests. Wait a while
-core-spotify-server-error-http-s = Spotify server error (HTTP { $s })
-core-communication-failed-m = Communication failed: { $m }
+core-spotify-server-error-http-s = Spotify server error (HTTP { $status })
+core-communication-failed-m = Communication failed: { $message }
 core-outcome-is-unknown-it-may-have = The outcome is unknown (it may have been executed)
-core-unexpected-response-m = Unexpected response: { $m }
+core-unexpected-response-m = Unexpected response: { $message }
 core-rejected-http-status-message = Rejected (HTTP { $status }): { $message }
 core-cannot-use-token-store-keyring = Cannot use the token store (keyring)
 core-cannot-reach-spotify-auth-server = Cannot reach the Spotify auth server
@@ -229,7 +229,7 @@ core-refresh-did-not-finish-in-time = The refresh did not finish in time
 
 core-authorization-did-not-complete-in-time = Authorization did not complete in time
 core-authorization-was-denied-e = Authorization was denied ({ $e })
-core-i-o-error-m = I/O error: { $m }
+core-i-o-error-m = I/O error: { $message }
 core-could-not-read-request-empty-connection = Could not read the request (empty connection or timeout)
 core-denied-e = { $line }: denied ({ $e })
 core-wrong-path = { $line }: wrong path
@@ -242,21 +242,21 @@ core-request-line-is-too-long = The request line is too long
 
 ## cueferry-core/src/store.rs
 
-core-cannot-use-keyring-m = Cannot use the keyring: { $m }
-core-cannot-read-saved-tokens-m = Cannot read the saved tokens: { $m }
+core-cannot-use-keyring-m = Cannot use the keyring: { $message }
+core-cannot-read-saved-tokens-m = Cannot read the saved tokens: { $message }
 core-invalid-json-format = Invalid JSON format
 
 ## cueferry-core/src/token.rs
 
-core-authorization-is-invalid-invalid-grant-d = The authorization is invalid (invalid_grant): { $d }
+core-authorization-is-invalid-invalid-grant-d = The authorization is invalid (invalid_grant): { $detail }
 core-rejected-error-description = Rejected ({ $error }): { $description }
 core-no-refresh-token = No refresh token
 
 ## cueferry-proto/src/client.rs
 
-proto-cannot-connect-to-cueferryd-m = Cannot connect to cueferryd: { $m }
-proto-communication-error-m = Communication error: { $m }
-proto-protocol-error-m = Protocol error: { $m }
+proto-cannot-connect-to-cueferryd-m = Cannot connect to cueferryd: { $message }
+proto-communication-error-m = Communication error: { $message }
+proto-protocol-error-m = Protocol error: { $message }
 proto-invalid-usage = Invalid usage
 proto-unknown = unknown
 proto-connection-was-lost = The connection was lost
@@ -294,7 +294,7 @@ d-key-must-be-integer-of-0 = { $key } must be an integer of 0 or more
 d-key-must-be-string = { $key } must be a string
 d-invalid-kind = Invalid kind
 d-login-is-not-configured = Login is not configured
-d-cannot-start-listening-for-login-is = Cannot start listening for the login (is the port in use?): { $m }
+d-cannot-start-listening-for-login-is = Cannot start listening for the login (is the port in use?): { $message }
 d-uri-must-be-spotify-track-episode = uri must be spotify:track|episode|album|artist|playlist|show:...
 d-position-ms-is-required = position_ms is required
 d-volume-must-be-0-100 = volume must be 0-100
@@ -347,8 +347,8 @@ d-operation-was-interrupted-e = The operation was interrupted: { $e }
 
 ## cueferryd/src/runtime.rs
 
-d-runtime-directory-is-not-safe-m = The runtime directory is not safe: { $m }
-d-socket-path-is-not-safe-m = The socket path is not safe: { $m }
+d-runtime-directory-is-not-safe-m = The runtime directory is not safe: { $message }
+d-socket-path-is-not-safe-m = The socket path is not safe: { $message }
 d-cueferryd-is-already-running = cueferryd is already running
 d-not-directory-e-g-symbolic-link = not a directory (e.g. a symbolic link)
 d-wrong-owner = wrong owner
@@ -365,7 +365,7 @@ d-hello = hello
 ## cueferryd/src/soloist.rs
 
 d-not-connected-to-playback-backend-soloist = Not connected to the playback backend (Soloist)
-d-playback-backend-rejected-command-m = The playback backend rejected the command: { $m }
+d-playback-backend-rejected-command-m = The playback backend rejected the command: { $message }
 d-no-response-from-playback-backend-command = No response from the playback backend (the command may have been executed)
 d-lost-connection-to-playback-backend-command = Lost the connection to the playback backend (the command may have been executed)
 d-playback-backend-is-busy-with-previous = The playback backend is busy with a previous operation (not executed)

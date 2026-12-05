@@ -176,7 +176,11 @@ impl std::fmt::Display for CommandError {
                 write!(f, "{}", ts!("d-not-connected-to-playback-backend-soloist"))
             }
             Self::Rejected(m) => {
-                write!(f, "{}", t!("d-playback-backend-rejected-command-m", m = m))
+                write!(
+                    f,
+                    "{}",
+                    t!("d-playback-backend-rejected-command-m", message = m)
+                )
             }
             Self::Timeout => write!(f, "{}", ts!("d-no-response-from-playback-backend-command")),
             Self::Lost => write!(

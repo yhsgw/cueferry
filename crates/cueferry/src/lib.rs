@@ -601,8 +601,8 @@ fn doctor_report(
         true,
         t!(
             "cli-cueferryd-connected-version-generation",
-            v = v["cueferryd_version"].as_str().unwrap_or("?"),
-            v2 = v["generation"]
+            version = v["cueferryd_version"].as_str().unwrap_or("?"),
+            generation = v["generation"]
         ),
     );
     for (ok, text) in config_check::lines(settings, true) {
@@ -620,7 +620,7 @@ fn doctor_report(
             false,
             t!(
                 "cli-login-cannot-determine-state",
-                tr = v["auth_problem"]
+                reason = v["auth_problem"]
                     .as_str()
                     .unwrap_or(ts!("cli-unknown-cause"))
             ),
@@ -852,9 +852,9 @@ async fn playlist_cmd(
                 };
                 let text = t!(
                     "cli-created-vis",
-                    v = v["name"].as_str().unwrap_or(""),
+                    name = v["name"].as_str().unwrap_or(""),
                     vis = vis,
-                    v2 = v["uri"].as_str().unwrap_or("")
+                    uri = v["uri"].as_str().unwrap_or("")
                 );
                 render(json, out, v, &text)
             })
@@ -958,16 +958,25 @@ fn print_playlists(json: bool, out: Out<'_>, v: Value, offset: u32) {
         let _ = writeln!(
             out,
             "{}",
-            t!("cli-count-tracks-vis-id", i = offset as usize + i + 1, p = plain(p["name"].as_str().unwrap_or("?")), count = count, vis = vis, else = if p["collaborative"].as_bool().unwrap_or(false) {
+            t!(
+                "cli-count-tracks-vis-id",
+                number = offset as usize + i + 1,
+                name = plain(p["name"].as_str().unwrap_or("?")),
+                count = count,
+                vis = vis,
+                collaborative = if p["collaborative"].as_bool().unwrap_or(false) {
                     ts!("cli-collaborative")
                 } else {
                     ""
-                }, else2 = // Someone else's playlist can be played but its contents cannot be fetched (a Spotify rule).
+                },
+                unreadable = // Someone else's playlist can be played but its contents cannot be fetched (a Spotify rule).
                 if p["readable"].as_bool() == Some(false) {
                     ts!("cli-contents-not-readable")
                 } else {
                     ""
-                }, p2 = plain(p["id"].as_str().unwrap_or("?")))
+                },
+                id = plain(p["id"].as_str().unwrap_or("?"))
+            )
         );
     }
     let _ = writeln!(
@@ -1150,7 +1159,7 @@ async fn play_by_name(
         .map(|_| {
             let title = item["name"].as_str().unwrap_or("?");
             let text = match item["detail"].as_str() {
-                Some(d) => t!("cli-playing-title-d", title = title, d = d),
+                Some(d) => t!("cli-playing-title-d", title = title, detail = d),
                 None => t!("cli-playing-title", title = title),
             };
             render(

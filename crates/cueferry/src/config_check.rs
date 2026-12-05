@@ -19,10 +19,10 @@ pub fn lines(report: &Report, daemon_up: bool) -> Vec<(bool, String)> {
             true,
             t!(
                 "cli-client-id-set-environment-variable",
-                arg0 = CLIENT_ID_ENV
+                env_var = CLIENT_ID_ENV
             ),
         )),
-        ClientIdStatus::File(p) => v.push((true, t!("cli-client-id-set", p = p.display()))),
+        ClientIdStatus::File(p) => v.push((true, t!("cli-client-id-set", path = p.display()))),
         _ if daemon_up => {}
         ClientIdStatus::Missing(Some(p)) => {
             let dir = p.parent().unwrap_or(Path::new("."));
@@ -30,19 +30,21 @@ pub fn lines(report: &Report, daemon_up: bool) -> Vec<(bool, String)> {
                 false,
                 t!(
                     "cli-client-id-not-set-put-it",
-                    p = p.display(),
-                    arg1 = CLIENT_ID_ENV,
+                    path = p.display(),
+                    env_var = CLIENT_ID_ENV,
                     dir = dir.display()
                 ),
             ));
         }
         ClientIdStatus::Missing(None) => v.push((
             false,
-            t!("cli-client-id-not-set-home-is", arg0 = CLIENT_ID_ENV),
+            t!("cli-client-id-not-set-home-is", env_var = CLIENT_ID_ENV),
         )),
-        ClientIdStatus::Empty(p) => v.push((false, t!("cli-client-id-is-empty", p = p.display()))),
+        ClientIdStatus::Empty(p) => {
+            v.push((false, t!("cli-client-id-is-empty", path = p.display())))
+        }
         ClientIdStatus::Unreadable(p) => {
-            v.push((false, t!("cli-client-id-cannot-read", p = p.display())))
+            v.push((false, t!("cli-client-id-cannot-read", path = p.display())))
         }
     }
     for note in &report.notes {
@@ -54,14 +56,14 @@ pub fn lines(report: &Report, daemon_up: bool) -> Vec<(bool, String)> {
                     t!(
                         "cli-settings-warning-0-is-accessible-to",
                         path = path.display(),
-                        arg1 = format!("{mode:o}"),
+                        mode = format!("{mode:o}"),
                         want = want
                     ),
                 ));
             }
             Note::LeftoverApiKey(p) => v.push((
                 true,
-                t!("cli-settings-is-no-longer-used-soloist", p = p.display()),
+                t!("cli-settings-is-no-longer-used-soloist", path = p.display()),
             )),
         }
     }

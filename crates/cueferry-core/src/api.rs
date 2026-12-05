@@ -146,7 +146,7 @@ impl std::fmt::Display for ApiError {
         match self {
             Self::NeedsLogin => write!(f, "{}", ts!("core-login-required")),
             Self::Unauthorized => write!(f, "{}", ts!("core-authentication-failed-log-in-again")),
-            Self::Forbidden(m) => write!(f, "{}", t!("core-not-allowed-403-m", m = m)),
+            Self::Forbidden(m) => write!(f, "{}", t!("core-not-allowed-403-m", message = m)),
             Self::NoActiveDevice => write!(f, "{}", ts!("core-no-active-playback-device")),
             Self::NotFound => write!(f, "{}", ts!("core-not-found-404")),
             Self::InvalidInput => write!(f, "{}", ts!("core-input-format-is-invalid")),
@@ -157,15 +157,19 @@ impl std::fmt::Display for ApiError {
                 if *quota_exceeded {
                     write!(f, "{}", ts!("core-app-s-quota-is-exceeded-quota"))
                 } else if let Some(s) = retry_after_secs {
-                    write!(f, "{}", t!("core-too-many-requests-retry-in-s", s = s))
+                    write!(
+                        f,
+                        "{}",
+                        t!("core-too-many-requests-retry-in-s", seconds = s)
+                    )
                 } else {
                     write!(f, "{}", ts!("core-too-many-requests-wait-while"))
                 }
             }
-            Self::Server(s) => write!(f, "{}", t!("core-spotify-server-error-http-s", s = s)),
-            Self::Network(m) => write!(f, "{}", t!("core-communication-failed-m", m = m)),
+            Self::Server(s) => write!(f, "{}", t!("core-spotify-server-error-http-s", status = s)),
+            Self::Network(m) => write!(f, "{}", t!("core-communication-failed-m", message = m)),
             Self::OutcomeUnknown => write!(f, "{}", ts!("core-outcome-is-unknown-it-may-have")),
-            Self::BadResponse(m) => write!(f, "{}", t!("core-unexpected-response-m", m = m)),
+            Self::BadResponse(m) => write!(f, "{}", t!("core-unexpected-response-m", message = m)),
             Self::Rejected { status, message } => {
                 write!(
                     f,

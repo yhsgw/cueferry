@@ -46,7 +46,7 @@ impl std::fmt::Display for AuthError {
             Self::InvalidGrant(d) => write!(
                 f,
                 "{}",
-                t!("core-authorization-is-invalid-invalid-grant-d", d = d)
+                t!("core-authorization-is-invalid-invalid-grant-d", detail = d)
             ),
             Self::Rejected { error, description } => {
                 write!(
@@ -59,9 +59,9 @@ impl std::fmt::Display for AuthError {
                     )
                 )
             }
-            Self::Server(s) => write!(f, "{}", t!("core-spotify-server-error-http-s", s = s)),
-            Self::Network(m) => write!(f, "{}", t!("core-communication-failed-m", m = m)),
-            Self::BadResponse(m) => write!(f, "{}", t!("core-unexpected-response-m", m = m)),
+            Self::Server(s) => write!(f, "{}", t!("core-spotify-server-error-http-s", status = s)),
+            Self::Network(m) => write!(f, "{}", t!("core-communication-failed-m", message = m)),
+            Self::BadResponse(m) => write!(f, "{}", t!("core-unexpected-response-m", message = m)),
         }
     }
 }

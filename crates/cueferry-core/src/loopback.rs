@@ -24,7 +24,7 @@ impl std::fmt::Display for LoginError {
         match self {
             Self::Timeout => write!(f, "{}", ts!("core-authorization-did-not-complete-in-time")),
             Self::Denied(e) => write!(f, "{}", t!("core-authorization-was-denied-e", e = e)),
-            Self::Io(m) => write!(f, "{}", t!("core-i-o-error-m", m = m)),
+            Self::Io(m) => write!(f, "{}", t!("core-i-o-error-m", message = m)),
         }
     }
 }

@@ -468,7 +468,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 let url = login.start().await.map_err(|e| match e {
                     LoginStartError::Bind(m) => (
                         ErrorCode::Unavailable,
-                        t!("d-cannot-start-listening-for-login-is", m = m),
+                        t!("d-cannot-start-listening-for-login-is", message = m),
                     ),
                 })?;
                 Ok(json!({"url": url}))

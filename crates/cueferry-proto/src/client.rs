@@ -31,13 +31,17 @@ impl std::fmt::Display for ClientError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unavailable(m) => {
-                write!(f, "{}", t!("proto-cannot-connect-to-cueferryd-m", m = m))
+                write!(
+                    f,
+                    "{}",
+                    t!("proto-cannot-connect-to-cueferryd-m", message = m)
+                )
             }
             Self::OutcomeUnknown => write!(f, "{}", ts!("core-outcome-is-unknown-it-may-have")),
-            Self::Io(m) => write!(f, "{}", t!("proto-communication-error-m", m = m)),
+            Self::Io(m) => write!(f, "{}", t!("proto-communication-error-m", message = m)),
             Self::Server(b) => write!(f, "{}", b.message),
             Self::Protocol(m) => {
-                write!(f, "{}", t!("proto-protocol-error-m", m = m))
+                write!(f, "{}", t!("proto-protocol-error-m", message = m))
             }
             Self::Usage => write!(f, "{}", ts!("proto-invalid-usage")),
         }

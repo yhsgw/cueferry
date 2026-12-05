@@ -154,7 +154,7 @@ fn auth_message(e: AuthError) -> String {
         AuthError::Rejected { error, .. } => {
             t!("d-token-exchange-was-rejected", error = safe_code(&error))
         }
-        AuthError::Server(s) => t!("core-spotify-server-error-http-s", s = s),
+        AuthError::Server(s) => t!("core-spotify-server-error-http-s", status = s),
         AuthError::Network(_) => ts!("d-cannot-reach-auth-server").into(),
         AuthError::BadResponse(_) => ts!("d-unexpected-response-from-auth-server").into(),
     }

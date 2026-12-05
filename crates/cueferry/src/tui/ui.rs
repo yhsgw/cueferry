@@ -235,7 +235,7 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
             "cli-icon-volume-shuffle-repeat-active",
             icon = icon,
             volume = v.volume,
-            tr = if v.shuffle {
+            shuffle = if v.shuffle {
                 ts!("cli-on")
             } else {
                 ts!("cli-off")
