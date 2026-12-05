@@ -358,6 +358,110 @@ async fn the_remote_queue_is_shown_and_fetched_only_when_the_track_changes() {
     assert_eq!(hits(&server, "GET", "/me/player/queue").await, 1);
 }
 
+async fn mount_remote_queue(server: &MockServer) {
+    let items: Vec<Value> = (0..3)
+        .map(|i| {
+            json!({"uri": format!("spotify:track:r{i}"), "name": format!("remote {i}"),
+                   "duration_ms": 90_000, "artists": [{"name": "A"}], "album": {"name": "Alb"}})
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/me/player/queue"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"queue": items})))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn skip_to_on_another_device_posts_next_once_per_row_up_to_the_chosen_one() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    mount_remote_queue(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/me/player/next"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    let _sub = env.out.subscribe();
+    wait_state(&env.out, |s| {
+        s["control"] == "remote" && s["queue"].as_array().is_some_and(|q| q.len() == 3)
+    })
+    .await;
+    Client::new(env.path.clone())
+        .mutate(
+            "playback.skip_to",
+            json!({"index": 1, "uri": "spotify:track:r1"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(hits(&server, "POST", "/me/player/next").await, 2);
+}
+
+#[tokio::test]
+async fn skip_to_on_another_device_refuses_a_row_that_changed() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    mount_remote_queue(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/me/player/next"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    let _sub = env.out.subscribe();
+    wait_state(&env.out, |s| {
+        s["control"] == "remote" && s["queue"].as_array().is_some_and(|q| q.len() == 3)
+    })
+    .await;
+    let e = Client::new(env.path.clone())
+        .mutate(
+            "playback.skip_to",
+            json!({"index": 1, "uri": "spotify:track:elsewhere"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(e), ErrorCode::NotFound);
+    assert_eq!(hits(&server, "POST", "/me/player/next").await, 0);
+}
+
+#[tokio::test]
+async fn skip_to_on_another_device_stops_at_the_first_failure() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    mount_remote_queue(&server).await;
+    // The first skip works; every later one fails.
+    Mock::given(method("POST"))
+        .and(path("/me/player/next"))
+        .respond_with(ResponseTemplate::new(204))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/me/player/next"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    let _sub = env.out.subscribe();
+    wait_state(&env.out, |s| {
+        s["control"] == "remote" && s["queue"].as_array().is_some_and(|q| q.len() == 3)
+    })
+    .await;
+    let e = Client::new(env.path.clone())
+        .mutate(
+            "playback.skip_to",
+            json!({"index": 2, "uri": "spotify:track:r2"}),
+        )
+        .await
+        .unwrap_err();
+    match e {
+        ClientError::Server(b) => assert!(b.message.contains("途中"), "{}", b.message),
+        e => panic!("{e:?}"),
+    }
+    assert_eq!(hits(&server, "POST", "/me/player/next").await, 2);
+}
+
 #[tokio::test]
 async fn a_failed_queue_fetch_is_retried_on_the_next_poll() {
     let server = MockServer::start().await;

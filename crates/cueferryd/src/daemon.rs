@@ -24,6 +24,8 @@ pub struct DaemonHandler<S: TokenStore> {
     remote: Option<RemoteRoute>,
     /// The scopes this build asks for. `system.status` reports the ones the stored login lacks.
     required_scopes: Vec<String>,
+    /// Serializes `playback.skip_to`, so two of them (or a check and its skips) never interleave.
+    skip_lock: tokio::sync::Mutex<()>,
 }
 
 /// What is needed to route operations to other devices (the Web API).
@@ -32,6 +34,9 @@ pub struct RemoteRoute {
     pub soloist_hub: Arc<Hub>,
     pub handle: crate::remote::RemoteHandle,
 }
+
+/// The most rows `playback.skip_to` skips over. Each skip is a Web API call when another device is playing.
+const SKIP_TO_MAX: u64 = 20;
 
 /// Playback operations (common to Soloist and other devices).
 enum Op {
@@ -57,6 +62,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             supervisor: None,
             remote: None,
             required_scopes: Vec::new(),
+            skip_lock: tokio::sync::Mutex::new(()),
             version_cache: crate::soloist_info::VersionCache::new(std::time::Duration::from_secs(
                 60,
             )),
@@ -142,6 +148,74 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             r.handle.refresh();
         }
         Ok(json!({}))
+    }
+
+    /// Play a row of the queue shown on screen: skip forward until it is the one playing (`index + 1` skips, like
+    /// the official apps; the rows before it are skipped). Before skipping, the row is checked against the current
+    /// queue, so a queue that changed after the screen was drawn never makes it stop on another track.
+    async fn skip_to(&self, p: &Value) -> Result<Value, HandlerError> {
+        let index = p["index"]
+            .as_u64()
+            .filter(|i| *i < SKIP_TO_MAX)
+            .ok_or_else(|| {
+                bad(&tr!(
+                    "index は 0〜{} の整数で指定してください",
+                    "index must be an integer from 0 to {}",
+                    SKIP_TO_MAX - 1
+                ))
+            })?;
+        let uri = p["uri"]
+            .as_str()
+            .ok_or_else(|| bad(tr("uri は文字列で指定してください", "uri must be a string")))?;
+        let hub = self.hub.as_ref().ok_or_else(|| {
+            (
+                ErrorCode::Unavailable,
+                tr(
+                    "再生状態を取得できないため、キューの曲を確認できません",
+                    "The playback state is not available, so the queue cannot be checked",
+                )
+                .into(),
+            )
+        })?;
+        let _one_at_a_time = self.skip_lock.lock().await;
+        let (_, _, state) = hub.snapshot();
+        if state["queue"][index as usize]["uri"].as_str() != Some(uri) {
+            return Err((
+                ErrorCode::NotFound,
+                tr(
+                    "キューが更新されました。もう一度選んでください",
+                    "The queue has changed. Choose again",
+                )
+                .into(),
+            ));
+        }
+        // Decide the target once, so every skip goes to the same device.
+        let remote = self.use_remote().await;
+        let total = index + 1;
+        let mut failure = None;
+        for done in 0..total {
+            let r = if remote {
+                self.api()?.player_skip(true).await.map_err(map_api_error)
+            } else {
+                self.backend_cmd("skip_next", json!({})).await
+            };
+            if let Err((code, msg)) = r {
+                let msg = if done > 0 {
+                    tr!(
+                        "{msg}({done} / {total} 曲分で止まりました。途中までです。状態を確認してください)",
+                        "{msg} (stopped after {done} of {total} skips; check the state)"
+                    )
+                } else {
+                    msg
+                };
+                failure = Some((code, msg));
+                break;
+            }
+        }
+        if remote && let Some(r) = &self.remote {
+            r.handle.refresh();
+        }
+        failure.map_or_else(|| Ok(json!({})), Err)
     }
 
     async fn backend_cmd(&self, command: &str, params: Value) -> Result<(), HandlerError> {
@@ -517,6 +591,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 self.backend_cmd("skip_next", json!({})).await?;
                 Ok(json!({}))
             }
+            "playback.skip_to" => self.skip_to(p).await,
             "playback.prev" => {
                 if self.use_remote().await {
                     return self.remote_op(Op::Prev).await;

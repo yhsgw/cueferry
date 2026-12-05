@@ -104,6 +104,12 @@ pub enum Cmd {
     Pause,
     Next,
     Prev,
+    /// Play a row of the queue: skip forward to it. `uri` lets `cueferryd` check the row is still the one shown.
+    SkipTo {
+        index: usize,
+        uri: String,
+        name: String,
+    },
     SeekMs(u64),
     /// A volume change (%). `cueferryd` decides it from the target's volume at the time of the operation, not from the value on screen.
     VolumeDelta(i8),
@@ -897,6 +903,26 @@ impl App {
                 ));
                 Some(Cmd::UseDevice(d.name.clone()))
             }
+            KeyCode::Enter if self.tab == Tab::Queue => {
+                let t = self.view.queue.get(self.selected)?;
+                if self.selected >= SKIP_TO_MAX_ROWS {
+                    self.message = Some(tr!(
+                        "先頭から {SKIP_TO_MAX_ROWS} 曲目までしか選べません。`n` で進めてください",
+                        "Only the first {SKIP_TO_MAX_ROWS} rows can be chosen. Press `n` to move on"
+                    ));
+                    return None;
+                }
+                self.message = Some(tr!(
+                    "「{}」まで進みます…",
+                    "Skipping ahead to \"{}\"…",
+                    t.name
+                ));
+                Some(Cmd::SkipTo {
+                    index: self.selected,
+                    uri: t.uri.clone(),
+                    name: t.name.clone(),
+                })
+            }
             KeyCode::Enter if self.tab == Tab::Library => {
                 let p = self.playlists.get(self.selected)?;
                 // The contents of someone else's playlist cannot be fetched because of a Spotify rule. Play it without opening it.
@@ -986,6 +1012,9 @@ impl App {
         (pos + delta_ms).clamp(0, dur) as u64
     }
 }
+
+/// The most queue rows `playback.skip_to` accepts (the same limit as in `cueferryd`; each row is one skip).
+const SKIP_TO_MAX_ROWS: usize = 20;
 
 /// A track (it can be added to favorites and to a playlist).
 fn is_track(uri: &str) -> bool {
@@ -1243,6 +1272,80 @@ mod tests {
         a.handle_key(code(KeyCode::Tab));
         a.handle_key(key('j'));
         a.handle_key(key('x'));
+    }
+
+    fn app_with_queue(n: usize) -> App {
+        let mut st = playing_state();
+        st["queue"] =
+            json!((0..n)
+            .map(|i| json!({"uri": format!("spotify:track:q{i}"), "name": format!("song {i}"),
+                            "artists": ["B"], "album": null, "duration_ms": 1000}))
+            .collect::<Vec<_>>());
+        let mut a = App::new();
+        a.set_state(&st);
+        a.link = Link::Connected;
+        a.handle_key(key('2'));
+        a
+    }
+
+    #[test]
+    fn enter_on_a_queue_row_skips_to_it_and_says_so() {
+        let mut a = app_with_queue(4);
+        a.selected = 2;
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::SkipTo {
+                index: 2,
+                uri: "spotify:track:q2".into(),
+                name: "song 2".into()
+            })
+        );
+        assert!(a.message.as_deref().is_some_and(|m| m.contains("song 2")));
+    }
+
+    #[test]
+    fn enter_on_the_first_queue_row_is_a_single_skip_target() {
+        let mut a = app_with_queue(4);
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::SkipTo {
+                index: 0,
+                uri: "spotify:track:q0".into(),
+                name: "song 0".into()
+            })
+        );
+    }
+
+    #[test]
+    fn enter_on_an_empty_queue_does_nothing() {
+        let mut a = app_with_queue(0);
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+        assert_eq!(a.message, None);
+    }
+
+    #[test]
+    fn a_row_too_far_down_is_refused_on_screen_not_sent() {
+        let mut a = app_with_queue(25);
+        a.selected = 20;
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+        assert!(a.message.is_some(), "the reason is shown");
+        a.selected = 19;
+        assert!(matches!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::SkipTo { index: 19, .. })
+        ));
+    }
+
+    #[test]
+    fn enter_on_other_tabs_is_unchanged_by_the_queue_binding() {
+        // The Search tab still plays the selected result; the Devices tab still switches.
+        let mut a = app_playing();
+        a.on_search_result(0, items());
+        a.selected = 0;
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::Play(Some("spotify:track:1".into())))
+        );
     }
 
     #[test]

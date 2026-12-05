@@ -114,7 +114,7 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
             ),
         ]),
         Tab::Devices => second.push(("Enter", tr("この機器で再生", "Play here"))),
-        Tab::Queue => {}
+        Tab::Queue => second.push(("Enter", tr("この曲まで進めて再生", "Skip to this"))),
     }
     second.extend([
         ("f/F", tr("お気に入り", "Favorite")),
@@ -636,6 +636,18 @@ mod tests {
         assert!(s.contains("next one — C"), "{s}");
         a.view.queue.clear();
         assert!(render(&a, 90, 20).contains("キューは空です"));
+    }
+
+    #[test]
+    fn the_queue_tab_hint_offers_enter_to_skip_to_the_row() {
+        let mut a = app();
+        a.tab = Tab::Queue;
+        let s = render(&a, 160, 20);
+        assert!(s.contains("Enter"), "{s}");
+        assert!(s.contains("この曲まで進めて再生"), "{s}");
+        // The other tabs do not show it.
+        a.tab = Tab::Search;
+        assert!(!render(&a, 160, 20).contains("この曲まで進めて再生"));
     }
 
     #[test]

@@ -387,6 +387,9 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             Cmd::Pause => ("playback.pause", json!({}), ""),
             Cmd::Next => ("playback.next", json!({}), ""),
             Cmd::Prev => ("playback.prev", json!({}), ""),
+            Cmd::SkipTo { index, uri, .. } => {
+                ("playback.skip_to", json!({"index": index, "uri": uri}), "")
+            }
             Cmd::SeekMs(ms) => ("playback.seek", json!({"position_ms": ms}), ""),
             Cmd::VolumeDelta(d) => ("playback.volume", json!({"delta": d}), ""),
             Cmd::Shuffle(on) => ("playback.shuffle", json!({"enabled": on}), ""),
