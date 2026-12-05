@@ -31,6 +31,8 @@ M0–M4 and most of M6 (completions, diagnostics, Soloist supervision, systemd) 
    scripts/install.sh             # build and install headspotd and headspot into ~/.cargo/bin
    scripts/install.sh --service   # + install and enable the systemd user service (see "Running as a service")
    scripts/install.sh --help      # all options; --dry-run only prints what would run
+   scripts/uninstall.sh           # stop and remove the service and the binaries (keeps your login and settings)
+   scripts/uninstall.sh --purge   # + log out and delete ~/.config/headspot (asks first; --yes skips the question)
    ```
    The install location is `~/.cargo/bin`. If it is not on `PATH`, `headspot` and `headspotd` will not be found (the script warns; adding `. "$HOME/.cargo/env"` to `~/.bashrc` fixes it). To do it by hand: `cargo install --path crates/headspotd --locked` and `cargo install --path crates/headspot --locked`.
 6. **Start and log in**:
@@ -130,6 +132,7 @@ cargo test          # all tests (they use a fake Spotify and a fake Soloist; no 
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 scripts/test-install.sh   # tests for the install script
+scripts/test-uninstall.sh # tests for the uninstall script
 ```
 Many tests assert Japanese messages, so `.cargo/config.toml` sets `HEADSPOT_LANG=ja` for cargo.
 
