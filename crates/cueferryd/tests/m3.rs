@@ -355,6 +355,74 @@ async fn device_use_transfers_playback_by_name() {
     assert_eq!(code_of(e), ErrorCode::BadRequest);
 }
 
+/// Switch to "Room" with `GET /me/player` answering `player` (`None` = 204, `Err` = 500)
+/// and return the `play` flag that was sent in the transfer.
+async fn transfer_play_flag(player: Result<Option<Value>, ()>) -> Value {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/me/player/devices"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"devices": [
+            {"id": "ID-ROOM", "name": "Room", "type": "Speaker",
+             "is_active": false, "is_restricted": false, "volume_percent": 40}
+        ]})))
+        .mount(&server)
+        .await;
+    let reply = match player {
+        Ok(Some(b)) => ResponseTemplate::new(200).set_body_json(b),
+        Ok(None) => ResponseTemplate::new(204),
+        Err(()) => ResponseTemplate::new(500),
+    };
+    Mock::given(method("GET"))
+        .and(path("/me/player"))
+        .respond_with(reply)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/me/player"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let empty = tempfile::tempdir().unwrap();
+    let d = start(&server, empty.path().to_path_buf()).await;
+    Client::new(d.path.clone())
+        .mutate("device.use", json!({"name": "Room"}))
+        .await
+        .unwrap();
+    let puts: Vec<_> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.method.as_str() == "PUT" && r.url.path() == "/me/player")
+        .collect();
+    assert_eq!(puts.len(), 1);
+    let body: Value = serde_json::from_slice(&puts[0].body).unwrap();
+    assert_eq!(body["device_ids"], json!(["ID-ROOM"]));
+    body["play"].clone()
+}
+
+#[tokio::test]
+async fn device_use_keeps_playing_on_the_new_device_when_it_was_playing() {
+    let play = transfer_play_flag(Ok(Some(json!({"is_playing": true})))).await;
+    assert_eq!(play, json!(true));
+}
+
+#[tokio::test]
+async fn device_use_stays_paused_when_it_was_paused() {
+    let play = transfer_play_flag(Ok(Some(json!({"is_playing": false})))).await;
+    assert_eq!(play, json!(false));
+}
+
+#[tokio::test]
+async fn device_use_does_not_start_sound_when_there_is_no_playback() {
+    assert_eq!(transfer_play_flag(Ok(None)).await, json!(false));
+}
+
+#[tokio::test]
+async fn device_use_still_switches_when_the_playback_state_is_unavailable() {
+    assert_eq!(transfer_play_flag(Err(())).await, json!(false));
+}
+
 #[tokio::test]
 async fn subscriber_recovers_from_queue_overflow_with_a_fresh_snapshot() {
     let server = MockServer::start().await;
