@@ -679,7 +679,14 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                         tr("デバイスの ID を取得できません", "Cannot get the device ID").into(),
                     )
                 })?;
-                api.transfer_playback(id, false)
+                // Like the official app: if something is playing now, keep playing on the new device
+                // (Spotify stops the old one). If paused or idle, stay silent. If the state cannot be
+                // read, do not guess: switch without starting sound.
+                let was_playing = match api.player().await {
+                    Ok(Some(st)) => st["is_playing"].as_bool().unwrap_or(false),
+                    _ => false,
+                };
+                api.transfer_playback(id, was_playing)
                     .await
                     .map_err(map_api_error)?;
                 // The playback target changed. Fetch the screen state again right away.
