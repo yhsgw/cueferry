@@ -89,7 +89,8 @@ fn every_english_key_is_used() {
     let unused: Vec<_> = embedded()
         .keys("en")
         .into_iter()
-        .filter(|k| k != "lang-name" && !used.contains(k))
+        // `help-*` keys are built from the command tree (checked in cueferry/src/help.rs).
+        .filter(|k| k != "lang-name" && !k.starts_with("help-") && !used.contains(k))
         .collect();
     assert!(
         unused.is_empty(),

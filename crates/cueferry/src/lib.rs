@@ -4,7 +4,7 @@
 //! go to standard output as JSON. The exit code is `cueferry_proto::ErrorCode::exit_code` (0 success, 1 usage error).
 
 mod config_check;
-mod help_en;
+mod help;
 pub mod tui;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -17,18 +17,12 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-// The doc comments on the commands below are the Japanese `--help` text (shown when the display
-// language is Japanese). The English text is in `help_en.rs`.
+// The `--help` texts are not here: they are in the message catalogs (see `help.rs`).
 #[derive(Parser)]
-#[command(
-    name = "cueferry",
-    about = "Spotify の個人用 CLI(cueferryd に接続して操作する)"
-)]
+#[command(name = "cueferry")]
 struct Cli {
-    /// 結果とエラーを JSON で標準出力に出す。
     #[arg(long, global = true)]
     json: bool,
-    /// 一覧と `now` の出力の書式(例: `%t - %a`)。`now` は %t 曲名 %a アーティスト %b アルバム %u URI %U URL %s 状態 %d 再生先 %v 音量 %e 経過 %l 長さ。一覧は %i 番号 %n 名前 %a 詳細 %u URI %U URL。`%%` は %。`--json` のときは無視する。
     #[arg(long, global = true, value_name = "FORMAT")]
     format: Option<String>,
     #[command(subcommand)]
@@ -37,107 +31,79 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// 端末の UI を起動する。
     Tui,
-    /// 状態を診断する(cueferryd、ログイン、再生バックエンド、Soloist の期限)。
     Doctor,
-    /// いま再生している曲と再生先を表示する。
     Now,
-    /// 状態の変化を流し続ける(`--json` で1行1件の JSON)。Ctrl-C で止める。
     Watch {
-        /// この件数を出したら終了する(最初の1件は現在の状態)。
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         count: Option<u32>,
     },
-    /// シェルの補完スクリプトを出力する。
     Completions {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
-    /// Spotify にログインする(ブラウザで承認)。
     Login,
-    /// ログアウトして、保存済みのトークンを消す。
     Logout,
-    /// ログイン状態を確認する。
     Status,
-    /// 検索する。
     Search {
         query: String,
         #[arg(long, value_enum, default_value_t = Kind::Track)]
         kind: Kind,
-        /// 1回の件数(最大10)。
         #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=10))]
         limit: u32,
-        /// 開始位置(0〜990。Spotify は offset と limit の合計を1000までに制限する)。
         #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u32).range(0..=990))]
         offset: u32,
     },
-    /// 再生を始める(URI を指定すると、その曲やアルバム、プレイリストなどから)。
     Play {
-        /// `spotify:track|episode|album|artist|playlist|show:...`。省略すると、再開する。
         #[arg(conflicts_with = "name")]
         uri: Option<String>,
-        /// 名前で検索して、最初の一致を再生する。
         #[arg(long)]
         name: Option<String>,
-        /// `--name` の種別。
         #[arg(long, value_enum, default_value_t = Kind::Track, requires = "name")]
         kind: Kind,
     },
-    /// 一時停止する。
     Pause,
-    /// 次の曲へ。
     Next,
-    /// 前の曲へ。
     Prev,
-    /// 指定の位置(秒)へ移動する。
-    Seek { seconds: u64 },
-    /// 音量を設定する(0〜100)。
+    Seek {
+        seconds: u64,
+    },
     Vol {
         #[arg(value_parser = clap::value_parser!(u8).range(0..=100))]
         volume: u8,
     },
-    /// シャッフルの切り替え。
     Shuffle {
         #[arg(value_enum)]
         mode: OnOff,
     },
-    /// リピートの設定。
     Repeat {
         #[arg(value_enum)]
         mode: RepeatMode,
     },
-    /// 最近再生した曲(新しい順)。
     Recent {
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
         limit: u32,
     },
-    /// アーティスト。
     Artist {
         #[command(subcommand)]
         cmd: ArtistCmd,
     },
-    /// アルバム。
     Album {
         #[command(subcommand)]
         cmd: AlbumCmd,
     },
-    /// 再生キュー。
     Queue {
         #[command(subcommand)]
         cmd: QueueCmd,
     },
-    /// プレイリスト。
     Playlist {
         #[command(subcommand)]
         cmd: PlaylistCmd,
     },
-    /// ライブラリ(保存した曲、アルバム、フォロー中のアーティスト)。
     Library {
         #[command(subcommand)]
         cmd: LibraryCmd,
     },
-    /// 再生デバイス。
     Device {
         #[command(subcommand)]
         cmd: DeviceCmd,
@@ -146,9 +112,7 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum ArtistCmd {
-    /// アーティストのアルバムとシングルの一覧。
     Albums {
-        /// ID か `spotify:artist:...`。
         artist: String,
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
         limit: u32,
@@ -159,9 +123,7 @@ enum ArtistCmd {
 
 #[derive(Subcommand)]
 enum AlbumCmd {
-    /// アルバムの曲の一覧。
     Tracks {
-        /// ID か `spotify:album:...`。
         album: String,
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
         limit: u32,
@@ -172,52 +134,41 @@ enum AlbumCmd {
 
 #[derive(Subcommand)]
 enum QueueCmd {
-    /// これから再生する曲の一覧を表示する。
     Show,
-    /// キューへ追加する(`spotify:track:...` か `spotify:episode:...`)。
     Add { uri: String },
 }
 
 #[derive(Subcommand)]
 enum PlaylistCmd {
-    /// 自分のプレイリストの一覧。
     List {
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
         limit: u32,
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    /// プレイリストの中身(自分が所有または共同編集するもののみ)。
     Show {
-        /// ID か `spotify:playlist:...`。
         playlist: String,
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
         limit: u32,
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    /// 曲を追加する(1回100件まで)。
     Add {
         playlist: String,
         #[arg(required = true)]
         uris: Vec<String>,
-        /// 追加する位置(1 始まり)。省略すると末尾。
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         position: Option<u32>,
     },
-    /// 曲を削除する。`--yes` が必要。
     Remove {
         playlist: String,
         #[arg(required = true)]
         uris: Vec<String>,
-        /// 確認済みであることを示す。
         #[arg(long)]
         yes: bool,
-        /// この版(snapshot_id)に対してだけ適用する。
         #[arg(long)]
         snapshot: Option<String>,
     },
-    /// 曲を移動する(位置は 1 始まりで、`to` は移動後の位置)。
     Move {
         playlist: String,
         #[arg(value_parser = clap::value_parser!(u32).range(1..))]
@@ -229,13 +180,11 @@ enum PlaylistCmd {
         #[arg(long)]
         snapshot: Option<String>,
     },
-    /// プレイリストを削除する(ライブラリから外す)。`--yes` が必要。
     Delete {
         playlist: String,
         #[arg(long)]
         yes: bool,
     },
-    /// プレイリストを作る。`--public` か `--private` が必要。
     #[command(group = clap::ArgGroup::new("visibility").required(true).multiple(false).args(["public", "private"]))]
     Create {
         name: String,
@@ -250,34 +199,28 @@ enum PlaylistCmd {
 
 #[derive(Subcommand)]
 enum LibraryCmd {
-    /// 保存した曲の一覧。
     List {
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
         limit: u32,
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    /// 保存したアルバムの一覧。
     Albums {
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
         limit: u32,
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    /// フォロー中のアーティストの一覧(続きは `--after` に、表示された ID を渡す)。
     Artists {
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
         limit: u32,
-        /// 前回の最後のアーティストの ID(`spotify:artist:...` でもよい)。
         #[arg(long)]
         after: Option<String>,
     },
-    /// 曲を保存する(1回40件まで)。
     Save {
         #[arg(required = true)]
         uris: Vec<String>,
     },
-    /// 保存した曲を外す。`--yes` が必要。
     Remove {
         #[arg(required = true)]
         uris: Vec<String>,
@@ -288,9 +231,7 @@ enum LibraryCmd {
 
 #[derive(Subcommand)]
 enum DeviceCmd {
-    /// デバイスの一覧。
     List,
-    /// 再生先を、名前で指定したデバイスへ切り替える。
     Use { name: String },
 }
 
@@ -338,11 +279,7 @@ impl Kind {
 
 /// The command definition for the display language (including the `--help` descriptions).
 fn localized_command() -> clap::Command {
-    let cmd = <Cli as clap::CommandFactory>::command();
-    match cueferry_i18n::lang() {
-        cueferry_i18n::Lang::Ja => cmd,
-        cueferry_i18n::Lang::En => help_en::apply(cmd, ""),
-    }
+    help::apply(<Cli as clap::CommandFactory>::command(), "")
 }
 
 type Out<'a> = &'a mut (dyn Write + Send);

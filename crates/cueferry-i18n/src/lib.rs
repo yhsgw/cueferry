@@ -3,7 +3,7 @@
 //! Precedence: `CUEFERRY_LANG` > the saved setting (the TUI's `L`; `~/.config/cueferry/lang`) > `LC_ALL` > `LC_MESSAGES` > `LANG`
 //! (for environment variables, the first one that is set and non-empty is used).
 //! A value starting with `ja` means Japanese; anything else (including `C`/`POSIX`) or unset means English.
-//! To add a language, add a value to `Lang` and fix the callers of `tr` (the compiler shows what is missed).
+//! Messages live in the catalogs (`locales/<code>/cueferry.ftl`, see `catalog`); use `t!`, `ts!` and `t_in!`.
 
 pub mod catalog;
 
@@ -159,32 +159,6 @@ pub fn set_process_lang(lang: Lang) {
 /// The current language. Inside `with_lang`, that language; otherwise the process language.
 pub fn lang() -> Lang {
     SCOPED.try_with(|l| *l).unwrap_or_else(|_| process_lang())
-}
-
-/// Return the string that matches the current language.
-pub fn tr<'a>(ja: &'a str, en: &'a str) -> &'a str {
-    tr_in(lang(), ja, en)
-}
-
-/// Return the string for a given language (for example, to guide the user in the new language right after switching).
-pub fn tr_in<'a>(lang: Lang, ja: &'a str, en: &'a str) -> &'a str {
-    match lang {
-        Lang::Ja => ja,
-        Lang::En => en,
-    }
-}
-
-/// The `format!` version. Write the format separately for each language (the word order differs, so pass the arguments to both).
-///
-/// `tr!("{}を開く", "Open {}", name)`
-#[macro_export]
-macro_rules! tr {
-    ($ja:literal, $en:literal $(, $arg:expr)* $(,)?) => {
-        match $crate::lang() {
-            $crate::Lang::Ja => format!($ja $(, $arg)*),
-            $crate::Lang::En => format!($en $(, $arg)*),
-        }
-    };
 }
 
 /// Look up a catalog message in the current language (English fallback; the key itself if unknown).
@@ -376,16 +350,7 @@ mod tests {
         };
         with_lang(other, async {
             assert_eq!(lang(), other);
-            assert_eq!(tr("あ", "a"), if other == Lang::Ja { "あ" } else { "a" });
-            let s = tr!("{}曲", "{} tracks", 2);
-            assert_eq!(
-                s,
-                if other == Lang::Ja {
-                    "2曲"
-                } else {
-                    "2 tracks"
-                }
-            );
+            assert_eq!(t!("lang-name"), other.native_name());
             // For nesting, the inner one wins.
             with_lang(outer, async { assert_eq!(lang(), outer) }).await;
             assert_eq!(lang(), other);
@@ -452,21 +417,5 @@ mod tests {
         let (ja, en) = rt.block_on(async { (ja.await, en.await) });
         assert_eq!((ja, en), ("日本語", "English"));
         assert_eq!(ts!("no-such-key"), "no-such-key");
-    }
-
-    #[test]
-    fn tr_and_macro_agree_with_current_lang() {
-        let (ja, en) = ("こんにちは", "hello");
-        let want = if lang() == Lang::Ja { ja } else { en };
-        assert_eq!(tr(ja, en), want);
-        let s = tr!("{}曲", "{} tracks", 3);
-        assert_eq!(
-            s,
-            if lang() == Lang::Ja {
-                "3曲"
-            } else {
-                "3 tracks"
-            }
-        );
     }
 }
