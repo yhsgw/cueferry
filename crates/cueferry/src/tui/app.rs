@@ -59,6 +59,9 @@ pub const VOLUME_STEP: i8 = 1;
 
 /// The wait (milliseconds) from when typing stops until a search is sent.
 pub const DEBOUNCE_MS: u64 = 400;
+/// Wait before fetching the device list again after the playback target changes, and how many extra tries a stale list gets.
+const DEVICE_RELOAD_MS: u64 = 500;
+const DEVICE_RELOAD_RETRIES: u8 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -287,6 +290,10 @@ pub struct App {
     edited_ms: Option<u64>,
     pub playlists: Vec<Playlist>,
     pub devices: Vec<Device>,
+    /// When to fetch the device list again (the list lags behind a change of target).
+    devices_reload_at: Option<u64>,
+    /// How many more times a list that disagrees with the playback state may be fetched again.
+    devices_retries: u8,
     pub picker: Option<Picker>,
     /// The last known answer to whether it is a favorite (the track URI and the result).
     liked: Option<(String, bool)>,
@@ -322,6 +329,8 @@ impl App {
             edited_ms: None,
             playlists: Vec::new(),
             devices: Vec::new(),
+            devices_reload_at: None,
+            devices_retries: 0,
             picker: None,
             liked: None,
             liked_asked: None,
@@ -332,7 +341,15 @@ impl App {
     }
 
     pub fn set_state(&mut self, v: &Value) {
+        let before = (self.view.device_name.clone(), self.view.control.clone());
         self.view = View::from_state(v);
+        // The playback target changed (here or in another app): fetch the device list again so the mark (*) follows.
+        if before != (self.view.device_name.clone(), self.view.control.clone())
+            && self.tab == Tab::Devices
+        {
+            self.devices_retries = DEVICE_RELOAD_RETRIES;
+            self.devices_reload_at = Some(self.now_ms + DEVICE_RELOAD_MS);
+        }
         // When the queue shrinks, keep the displayed cursor from going out of range.
         if self.tab == Tab::Queue {
             self.selected = self.selected.min(self.view.queue.len().saturating_sub(1));
@@ -362,6 +379,17 @@ impl App {
 
     pub fn on_devices(&mut self, list: Vec<Device>) {
         self.devices = list;
+        // Spotify's list can lag behind the real state. If the mark disagrees with the state, ask again a few times.
+        let name = &self.view.device_name;
+        let marked = self.devices.iter().find(|d| d.is_active).map(|d| &d.name);
+        if self.tab == Tab::Devices && !name.is_empty() && marked != Some(name) {
+            if self.devices_retries > 0 {
+                self.devices_retries -= 1;
+                self.devices_reload_at = Some(self.now_ms + DEVICE_RELOAD_MS * 2);
+            }
+        } else {
+            self.devices_reload_at = None;
+        }
         // Adjust only the cursor of the tab being shown.
         if self.tab == Tab::Devices {
             self.selected = self.selected.min(self.devices.len().saturating_sub(1));
@@ -588,6 +616,14 @@ impl App {
 
     /// Receive the passing of time. When typing has paused for `DEBOUNCE_MS`, send the search.
     pub fn on_tick(&mut self) -> Option<Cmd> {
+        if let Some(at) = self.devices_reload_at
+            && self.now_ms >= at
+        {
+            self.devices_reload_at = None;
+            if self.tab == Tab::Devices {
+                return Some(Cmd::LoadDevices);
+            }
+        }
         // When the playing track changes, ask whether it is a favorite (even while typing).
         if self.link == Link::Connected
             && let Some(uri) = self.playing_uri()
@@ -2037,8 +2073,9 @@ mod tests {
     fn a_device_list_that_never_matches_stops_being_retried() {
         let mut a = App::new();
         a.now_ms = 1_000;
-        a.set_state(&on_device("Other", "remote"));
+        a.set_state(&on_device("cueferry-soloist", "soloist"));
         a.handle_key(key('4'));
+        a.set_state(&on_device("Other", "remote"));
         let mut loads = 0;
         for i in 0..30 {
             a.on_devices(devices());
