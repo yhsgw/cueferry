@@ -9,11 +9,11 @@ cueferry is an unofficial tool. It is not affiliated with, endorsed by, or spons
 ## Scope
 - Audience: a single user, within Spotify's Development Mode limits. Each user registers their own Spotify app and uses their own Client ID.
 - Platform: Linux (an environment with PipeWire and a Secret Service keyring).
-- What it does: playback control, search, queue add and view, playlist and library operations, a TUI, and script-friendly subcommands (`--json`, exit codes).
+- What it does: playback control, choosing where to play (Connect devices), search, queue add and view, browsing (artists, albums, recent plays), favorites, playlist and library operations, a TUI, and script-friendly subcommands (`--json`, `--format`, exit codes).
 - What it does not do: downloading or recording tracks, multiple users, commercial use.
 
 ## Status
-M0–M4 and most of M6 (completions, diagnostics, Soloist supervision, systemd) are implemented. See `DESIGN.md` for the design.
+Everything under Usage is implemented. Not implemented: a librespot-based backend (see `DESIGN.md`), and removing or reordering queue items and choosing the audio quality (the APIs do not allow them). See `DESIGN.md` for the design.
 
 ## Architecture
 - `cueferryd`: the only token holder. Web API access, state aggregation, supervision of Soloist (the playback backend), and IPC over a Unix socket.
@@ -46,6 +46,7 @@ M0–M4 and most of M6 (completions, diagnostics, Soloist supervision, systemd) 
 
 ## Usage
 ```
+cueferry login | logout | status        # log in (approve in the browser), log out and delete the stored tokens, show the login state
 cueferry doctor                         # diagnose cueferryd, login, the playback backend, and the Soloist expiry
 cueferry tui                            # terminal UI
 cueferry play [uri | --name <text> [--kind track|album|artist|playlist]] | pause | next | prev | seek <seconds> | vol <0-100> | shuffle on|off | repeat off|context|track

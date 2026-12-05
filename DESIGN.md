@@ -29,7 +29,7 @@ Language: Rust. See `README.md` for the purpose, scope, and usage.
 
 - `cueferryd`: the only token holder. It makes Web API calls, controls the rate, aggregates state, starts and supervises backends, and delivers events.
 - `cueferry`: display and input only. It holds no tokens and talks only to `cueferryd`.
-- Cargo workspace and dependency direction: `cueferry-proto` (IPC types only) ← `cueferry`. `cueferry-core` (auth, API client, backends) ← `cueferryd`. `cueferry` does not depend on `cueferry-core`.
+- Cargo workspace and dependency direction: `cueferry-proto` (IPC types only) ← `cueferry`. `cueferry-core` (auth, API client, backends) ← `cueferryd`. `cueferry` does not depend on `cueferry-core`. `cueferry-i18n` (display language, no other dependencies) is shared by all of them.
 
 ### Active-device model
 
@@ -51,7 +51,7 @@ In Connect, only one device plays at a time. Because Soloist and the official de
 - Each authorization attempt generates its own cryptographically random `state` and `code_verifier`, and uses `S256`.
 - Callback acceptance: bind to the loopback first, then verify the path, method, deadline, and `state`. A valid response is consumed once. The attempt ends on success, denial, or expiry. The listener is open only during an authorization attempt.
 - Headless: SSH port forwarding is assumed first. Pasting the URL by hand is also supported, and the `state` tied to the attempt is verified in that case too. The URL is taken from terminal input and never appears in argv, history, or logs.
-- Scopes: user-read-playback-state, user-modify-playback-state, user-read-currently-playing, user-read-recently-played, playlist-read-private, playlist-read-collaborative, playlist-modify-public, playlist-modify-private, user-library-read, user-library-modify. Keep them minimal by checking against the official scope list.
+- Scopes: user-read-playback-state, user-modify-playback-state, user-read-currently-playing, user-read-recently-played, user-follow-read (followed artists), playlist-read-private, playlist-read-collaborative, playlist-modify-public, playlist-modify-private, user-library-read, user-library-modify. Adding a scope needs a new login. Keep them minimal by checking against the official scope list.
 - Refresh: collapse to one refresh per authorization generation; concurrent requests share the result. A stale 401 is retried once with the new token, if there is one. The generation is checked again when persisting, so an old result is not written back after a logout or re-authorization. If the response has a new refresh token, replace the old one; otherwise keep the existing value. `invalid_grant` (current generation) prompts a new login and is kept distinct from network or storage failures.
 - A refresh token lives for 6 months from authorization and refreshing does not extend it (official). `cueferry status` shows an approximate expiry.
 - Storage: Secret Service first. On a lock or a transient failure, do not move to a plaintext file automatically. File storage is enabled only by explicit setting. The file lives in a 0700 directory outside the repository, is created with 0600, rejects symbolic links, and is replaced atomically.
@@ -69,11 +69,13 @@ In Connect, only one device plays at a time. Because Soloist and the official de
 
 ## 4. CLI behavior
 
-- TUI: four panes (Now Playing / Search / Queue / Library). Updated by event subscription. When the connection drops, the display makes clear that it is stale.
+- TUI: a Now Playing area and four tabs (Search / Queue / Library / Devices). Updated by event subscription. When the connection drops, the display makes clear that it is stale. Single-character keys can be rebound with `~/.config/cueferry/keys.conf`, and the display language can be switched in the TUI. The key list is in `README.md`.
 - Search: incremental (debounced), with kind tabs. One fetch returns at most 10 results per kind, so paging is per kind. A stale response that arrives after the input changed is discarded.
-- Queue: add and view only. There is no API to remove or reorder. Soloist's `add_to_queue` accepts tracks only, and its queue events carry up to 10 items.
+- Queue: add and view only. There is no API to remove or reorder. Soloist's `add_to_queue` accepts tracks only, and its queue events carry up to 10 items. The queue of another device is read with `GET /me/player/queue`, only when the track changes and right after an operation (to save the quota).
+- Browsing: artist → albums → tracks, saved albums, followed artists, and recent plays, from the CLI and from the TUI Library tab.
 - Playlists: ones you own or collaborate on can be read, added to, removed from, and reordered. The contents of someone else's playlist you follow cannot be read (the UI says so). After a change, sync with `snapshot_id` and a re-fetch. The visibility is explicit when creating. Playing works by URI even when the contents cannot be read.
-- Subcommands: `cueferry play|pause|next|vol|search|queue add|device list|use|playlist ...`, with `--json` and meaningful exit codes.
+- Subcommands: playback, search, queue, devices, playlists, library, browsing, `now` / `watch`, `doctor`, `login` / `logout` / `status`, and `completions`. The full list is in the Usage section of `README.md`.
+- Script contract: `--json` (one JSON object per line for `watch`), `--format` templates, and exit codes by error kind (`ErrorCode` in `cueferry-proto`). Irreversible operations need `--yes`. Names that come from Spotify are printed with control characters replaced by spaces, because other users can set them.
 
 ## 5. Playback backend
 
@@ -142,15 +144,10 @@ Sources: Spotify's official changelogs (February, March, and July 2026), the mig
   2. Fake Spotify server: 401, 204, 429 (normal and `QUOTA_EXCEEDED`), `invalid_grant`, 403, connection drops.
   3. OAuth: `state` mismatch, double callback, expiry.
   4. Fake Soloist (WebSocket): events, `command_result`, `error`, disconnects, reading `ws.port`.
-  5. Integration: a fake backend, `cueferryd`, and `cueferry` connected over real sockets.
+  5. Integration: a fake backend, `cueferryd`, and `cueferry` connected over real sockets. It checks that concurrent refreshes collapse into one, that a stale result does not overwrite during re-authorization, recovery from a restart, a gap, and a slow subscriber, and that a mutation is not sent twice after a lost response.
   6. TUI: ratatui's TestBackend and snapshots.
-  7. Manual end-to-end (outside CI): a checklist against a real account.
-
-### Milestones
-
-- **M0 spike (throwaway)**: PKCE login and restoring credentials after a restart; starting Soloist, pairing, playing, pausing, and receiving WebSocket events; headless sound output (PipeWire); whether Soloist appears in the Web API device list and coexists with the official desktop; a minimal search and queue add.
-- **M1 daemon skeleton**: over a real socket, concurrent refreshes collapse into one; a stale result does not overwrite during re-authorization; recovery from a restart, a gap, and a slow subscriber; no double send of a mutation after a lost response.
-- **M2** search and queue add (subcommands, `--json`). **M3** a minimal TUI. **M4** library and playlist editing with permissions checked. **M5** a librespot-based backend. Not implemented by default. The Developer Terms forbid reverse engineering the Platform and say nothing about unofficial clients, so only if Soloist becomes unusable, re-check the terms and the current situation first. **M6** polish (completions, MPRIS, error messages, documentation).
+  7. Manual end-to-end (outside CI): a checklist against a real account. It covers login and restoring credentials after a restart, starting and pairing Soloist, headless sound output, coexistence with the official desktop, and anything that writes to the account (use a temporary playlist).
+- Behavior that only shows on a real machine is recorded in §10 and §11 (for example, the zbus runtime clash and Soloist's `device_changed` event).
 
 ## 9. Risks and unknowns
 
@@ -160,13 +157,13 @@ Sources: Spotify's official changelogs (February, March, and July 2026), the mig
 | Soloist expires after 90 days | An expiry warning and documented update steps |
 | Soloist's WebSocket has no authentication | Bind to `127.0.0.1` only; data directory at 0700 |
 | API key storage (`setup-api-key` is outside the official documentation; the argument fallback is visible in the process list) | Store via standard input. Accept an argument only if that is unavailable. Never log it; revoke and regenerate on suspicion of a leak |
-| Terms status and broken authentication of librespot-based clients | Keep the alternative role; read the original text and the current situation before adopting |
-| Soloist and the official desktop coexisting | Confirmed in M0 (they coexist as separate devices and can be switched both ways with transfer). Handled by the active-device model |
+| Terms status and broken authentication of librespot-based clients | Not implemented. Consider it only if Soloist becomes unusable, and read the original text and the current situation first (the Developer Terms forbid reverse engineering the Platform and say nothing about unofficial clients) |
+| Soloist and the official desktop coexisting | Confirmed on a real machine, §10 (they coexist as separate devices and can be switched both ways with transfer). Handled by the active-device model |
 | Web API churn | Keep the API layer thin; note the date of the last changelog check in this document |
 | Refresh token expires after 6 months | Show the expiry and offer a path to log in again |
 | The dashboard's URI validation is stricter than the official text | Registered with a fixed port; re-register if it changes |
 
-## 10. M0 measurements
+## 10. Measurements on a real account
 
 - PKCE login (fixed port 8888), keyring storage, and reading it back in another process: succeeded. The first attempt failed because the approval did not arrive in time (cause not identified); after adding diagnostics, it succeeded.
 - Token refresh: succeeded. On this account the refresh token was not rotated (the implementation replaces and saves it if it is). `authorized_at` is carried over.
@@ -175,23 +172,23 @@ Sources: Spotify's official changelogs (February, March, and July 2026), the mig
 - Search: `limit=10` returned 200 and `limit=11` returned 400 (`Invalid limit`). Queue add (`POST /me/player/queue`) returned 200 and appeared at the front of Soloist's queue.
 - Not confirmed: behavior after expiry, the MSRV and features, the argument format of each WebSocket command, and `add_to_queue` over the WebSocket.
 
-## 11. Results for M4–M6 and differences from the design
+## 11. Implementation notes
 
-- **M4 (library and playlists)**: reading, and writing with a temporary playlist (create, add, move forward and back, remove a track, delete the playlist), were confirmed on a real account.
+- **Library and playlists**: reading, and writing with a temporary playlist (create, add, move forward and back, remove a track, delete the playlist), were confirmed on a real account.
   - Checked against the official documentation: `/playlists/{id}/items`, `POST /me/playlists`, `GET /me/tracks` (list), `PUT/DELETE /me/library?uris=` (40 per call). Deleting a playlist passes its URI to `DELETE /me/library` (confirmed to work on a real account).
   - The contents of someone else's playlist return 403 (confirmed; as designed).
   - **Handling**: a 403 whose message does not contain `scope` becomes the dedicated error `content_unavailable` (exit code 77). A missing permission (`scope`) stays `forbidden` and tells the user to log in again. `playlist.list` adds `readable` to each item (true if the owner is you or you collaborate, false for someone else's, null if your own ID could not be obtained). Your ID comes from `GET /me` and is kept only on success. The TUI library marks `readable=false` as `[play only]` and `Enter` plays it (`P` plays any).
   - For reordering, the user's position is the "position after the move" and is converted into the API's `insert_before`. Each item in the contents keeps its original `position`, so position-based edits do not drift when some items were skipped.
   - Safety: deletes need `--yes`; creating requires an explicit visibility; IDs, URIs, and counts are validated before sending.
-- **M5 (librespot-based)**: not implemented. Only if Soloist becomes unusable, re-check the terms first (policy unchanged).
-- **M6 (polish)**:
-  - Completions (`cueferry completions`), diagnostics (`cueferry doctor` and the IPC `system.status`), the systemd user service (`contrib/systemd/cueferryd.service`), and the README.
+- **Operations**:
+  - Completions (`cueferry completions`), diagnostics (`cueferry doctor` and the IPC `system.status`), and the systemd user service (`contrib/systemd/cueferryd.service`). The unit does not use sandboxing options such as `ProtectSystem`: where AppArmor restricts unprivileged user namespaces (the default on recent Ubuntu), they make the service fail with `218/CAPABILITIES`. `NoNewPrivileges`, `RestrictSUIDSGID`, and `LockPersonality` remain.
+  - `scripts/install.sh` (build, install, and optionally the service and the Soloist drop-in; a running `cueferryd` is restarted only with `--restart`, because a restart also stops Soloist and playback) and `scripts/uninstall.sh` (keeps the login and settings unless `--purge`).
   - Soloist supervision: if the `CUEFERRY_SOLOIST_BIN` environment variable is set, `cueferryd` starts it as a child process and restarts it with exponential backoff when it dies. Exit code 10 (build expired) is not restarted. The child's output is discarded (so no account name is kept).
   - Preventing a second instance: Soloist holds an exclusive lock on `.lock` in its data directory (confirmed on a real machine). If the lock cannot be taken, `cueferryd` assumes another Soloist (started by hand, or left over by a crashed `cueferryd`) is in use, does not start one, and uses that one.
   - Expiry: `build <UNIX seconds>` in the version line plus 90 days is the exact expiry time (otherwise the `(YYYYMMDD)` date plus 90 days). Warn when 14 days or fewer remain.
   - Diagnostics distinguish "not logged in" from "cannot tell" (a network or keyring failure).
   - Shutdown: remove the socket first, then release the lock (so a restarted new `cueferryd`'s socket is not removed).
-- **The rest of M6**:
+- **Search, play, and MPRIS**:
   - TUI search: kind tabs (tracks/albums/artists/playlists; `[` `]`, or `Tab` while typing) and incremental search (search when typing pauses for 400 ms; do not resend the same content; retry with Enter after a failure). Stale results are discarded by sequence number.
   - `playback.play` accepts context URIs (album/artist/playlist/show) in addition to tracks and episodes. Soloist's WebSocket accepts `play` with a context URI (confirmed on a real machine).
   - MPRIS (`cueferryd/src/mpris.rs`): bus name `org.mpris.MediaPlayer2.cueferry`. State comes from the Hub subscription, and only changed properties are announced with `PropertiesChanged`. Operations go to the same handler as IPC (`playback.*`). `Stop` is treated as pause because the backend has no stop. `Position` is not announced (per the specification) and is interpolated each time it is read. `Seeked` is emitted when the position deviates from the prediction by more than 2 seconds.
@@ -200,5 +197,13 @@ Sources: Spotify's official changelogs (February, March, and July 2026), the mig
   - Operation routing (`DaemonHandler::use_remote`): if Soloist's own state (before merging) is `is_active`, use the WebSocket as before. Otherwise, check `GET /me/player` for a non-Soloist active device, and if there is one, use the Web API (`player_*`). If it cannot be decided (network failure, no active device), use Soloist as before, so visible behavior does not change.
   - State merging (`remote::spawn_mux`): merge Soloist's private Hub and the other device's state (`watch`) into the Hub that screens read. The output adds the operation target `control` (`soloist`/`remote`). The same content is not sent twice in a row.
   - Polling (`remote::spawn_poller`): every 3 seconds, only while the screen Hub has more subscribers than the always-present one (MPRIS). On a `refresh` request (right after an operation or a switch), immediately. On failure, keep the previous state and wait 10 seconds.
-  - Not supported: the queue of other devices (empty) and periodic polling when only MPRIS is connected.
-- **Review findings deferred**: concurrent handling of requests within one connection (the CLI sends one at a time); cloning the whole of `PlaybackState::apply` (events are rare and the impact is small); and Soloist being stopped with SIGKILL when `cueferryd` stops (`ws.port` becomes stale, but it is refreshed on the next start and absorbed by connection retries).
+  - The queue of another device is fetched with `GET /me/player/queue` when the track changes and right after an operation. Not supported: periodic polling when only MPRIS is connected.
+- **Switching the playback target** (`device.use`, and `Enter` in the Devices tab). To match the official app, it reads `GET /me/player` first and passes `is_playing` to `transfer_playback`: if music is playing it keeps playing on the new device, if paused it stays paused, and if the state cannot be read it switches without sound.
+  - Soloist reports a change of target with `device_changed` (`is_active`, `device_name`), about 2 seconds after the switch. `PlaybackState::apply` handles it; without it a paused switch left `cueferry now` and the TUI showing the old device (found on a real machine; while playing, another event updated the state by chance).
+  - The Devices tab starts reloading the list when it is opened and drops it when left. It reloads when the target (`device_name` / `control`) or `is_active` changes, and while the `*` disagrees with the playback state it retries up to 5 times (500 ms apart), because Spotify can return a stale list right after a switch.
+- **Volume**: the TUI's `+` / `-` send `playback.volume` with `delta` (-100 to 100), not an absolute value. The base is the real volume of the target device at the moment of the operation (`GET /me/player` for other devices, the state for Soloist); if it is unknown, the operation is refused. Right after a switch the screen still showed Soloist's 100, and an absolute "screen volume + 5" was loud on the new speaker. `delta` and `volume` together, or out of range, are `BadRequest`.
+- **Browsing and the library from the TUI**: `o` opens an album (tracks) or an artist (albums); `A` / `R` / `H` show saved albums, followed artists, and recent plays; `Esc` returns to the Library tab. `f` / `F` toggle a favorite (the current state comes from `library.contains`, asked once per track, and an answer for another track is never used), and `c` / `C` add a track to a playlist chosen from the ones you own or collaborate on (`readable != false`). Followed artists and recent plays need `user-follow-read` and `user-read-recently-played`; `cueferry doctor` lists missing scopes.
+- **Display language**: Japanese and English. `Request` carries an optional `lang`, and `cueferryd` switches the language only while it handles the request (a task-local value), so error messages come out in the caller's language. Old clients that omit `lang` still work. Tasks that are started on their own (the login listener) and `cueferryd`'s logs use the process language. The order of precedence is in `README.md`.
+- **Printed names**: names that other users can set (playlist names, track titles) are printed with control characters replaced by spaces (`plain()`), so ESC sequences and newlines cannot reach the terminal or split a line; `--json` is escaped already, and ratatui strips them when drawing. `web_url` accepts only an ASCII alphanumeric ID of at most 40 characters.
+- **Not implemented, because the APIs do not allow it**: removing or reordering queue items (no public API), and choosing the audio quality (neither Soloist's WebSocket and command line nor the Web API has a setting, and nothing shows the quality being streamed). Revisit these when Soloist or the API changes.
+- **Review findings deferred**: concurrent handling of requests within one connection (the CLI sends one at a time); cloning the whole of `PlaybackState::apply` (events are rare and the impact is small); Soloist being stopped with SIGKILL when `cueferryd` stops (`ws.port` becomes stale, but it is refreshed on the next start and absorbed by connection retries); no sound when the playback state cannot be read before a switch (intended); the Devices tab's retry timer running one tick late; and a duplicated `device_changed` (the format was checked against real events).
