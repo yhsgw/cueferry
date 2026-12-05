@@ -5,19 +5,21 @@
 #   scripts/install.sh --service            + install and enable the systemd user service
 #   scripts/install.sh --service --restart  + restart a running cueferryd (playback pauses briefly)
 #   scripts/install.sh --soloist /path      + set the Soloist path in the service (needs --service)
+#   scripts/install.sh --setup-config       + ask for the Client ID and save it (mode 600) if there is none
 #   scripts/install.sh --dry-run            only print what would run; change nothing
 set -eu
 
 usage() {
-  sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
 }
 
-service=0 restart=0 dry=0 soloist=""
+service=0 restart=0 dry=0 setup_config=0 soloist=""
 while [ $# -gt 0 ]; do
   case $1 in
     --service) service=1 ;;
     --restart) restart=1 ;;
     --dry-run) dry=1 ;;
+    --setup-config) setup_config=1 ;;
     --soloist)
       [ $# -ge 2 ] || { echo "error: --soloist needs a path" >&2; exit 2; }
       soloist=$2; shift ;;
@@ -95,6 +97,40 @@ if [ "$service" -eq 1 ]; then
     else
       echo "note: cueferryd is running. Restart it to use the new binary (playback pauses briefly):"
       echo "  systemctl --user restart cueferryd    (or run this script again with --restart)"
+    fi
+  fi
+fi
+
+# Save the Client ID from a prompt. The value is never echoed or printed.
+if [ "$setup_config" -eq 1 ]; then
+  cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}/cueferry"
+  cfg_file="$cfg_dir/client_id.txt"
+  if [ -f "$cfg_file" ]; then
+    echo "note: $cfg_file already exists; leaving it as it is"
+  elif [ "$dry" -eq 1 ]; then
+    echo "+ ask for the Client ID and write $cfg_file (mode 600, directory 700)"
+  elif [ ! -t 0 ]; then
+    echo "note: no terminal to ask for the Client ID. Put it in $cfg_file (mode 600) or set CUEFERRY_CLIENT_ID,"
+    echo "      or run this script again from a terminal with --setup-config"
+  else
+    printf 'Spotify Client ID (input is hidden; empty to skip): '
+    IFS= read -r -s client_id || client_id=""
+    echo
+    client_id=$(printf '%s' "$client_id" | tr -d '[:space:]')
+    if [ -z "$client_id" ]; then
+      echo "note: no Client ID entered; nothing was written"
+    else
+      case $client_id in
+        *[!0-9a-fA-F]*) echo "warning: this does not look like a Client ID (32 hexadecimal digits); saved anyway" ;;
+        *) [ "${#client_id}" -eq 32 ] || echo "warning: this does not look like a Client ID (32 hexadecimal digits); saved anyway" ;;
+      esac
+      (
+        umask 077
+        mkdir -p "$cfg_dir"
+        chmod 700 "$cfg_dir"
+        printf '%s\n' "$client_id" > "$cfg_file"
+      )
+      echo "saved: $cfg_file"
     fi
   fi
 fi

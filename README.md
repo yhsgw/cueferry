@@ -33,6 +33,7 @@ Everything under Usage is implemented. Not implemented: a librespot-based backen
    ```
    scripts/install.sh             # build and install cueferryd and cueferry into ~/.cargo/bin
    scripts/install.sh --service   # + install and enable the systemd user service (see "Running as a service")
+   scripts/install.sh --setup-config   # + ask for the Client ID (hidden input) and save it to ~/.config/cueferry/client_id.txt (mode 600) if it is not there yet
    scripts/install.sh --help      # all options; --dry-run only prints what would run
    scripts/uninstall.sh           # stop and remove the service and the binaries (keeps your login and settings)
    scripts/uninstall.sh --purge   # + log out and delete ~/.config/cueferry (asks first; --yes skips the question)
@@ -48,7 +49,7 @@ Everything under Usage is implemented. Not implemented: a librespot-based backen
 ## Usage
 ```
 cueferry login | logout | status        # log in (approve in the browser), log out and delete the stored tokens, show the login state
-cueferry doctor                         # diagnose cueferryd, login, the playback backend, and the Soloist expiry
+cueferry doctor                         # diagnose the settings (Client ID, file modes), cueferryd, login, the playback backend, and the Soloist expiry
 cueferry tui                            # terminal UI
 cueferry play [uri | --name <text> [--kind track|album|artist|playlist]] | pause | next | prev | seek <seconds> | vol <0-100> | shuffle on|off | repeat off|context|track
 cueferry search <terms> [--kind track|album|artist|playlist] [--limit 1-10] [--offset N]
