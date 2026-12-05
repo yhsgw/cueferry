@@ -5,7 +5,7 @@ use cueferry_core::api::{API_BASE, ApiClient};
 use cueferry_core::auth::TokenManager;
 use cueferry_core::store::KeyringStore;
 use cueferry_core::token::{TOKEN_ENDPOINT, http_client, unix_now};
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use cueferryd::daemon::DaemonHandler;
 use cueferryd::hub::Hub;
 use cueferryd::login::{LoginConfig, LoginController};
@@ -61,8 +61,7 @@ fn soloist_data_dir() -> Result<PathBuf, String> {
     {
         return Ok(PathBuf::from(x).join("soloist"));
     }
-    let home = std::env::var("HOME")
-        .map_err(|_| tr("HOME が未設定です", "HOME is not set").to_string())?;
+    let home = std::env::var("HOME").map_err(|_| ts!("d-home-is-not-set").to_string())?;
     Ok(PathBuf::from(home).join(".local/share/soloist"))
 }
 
@@ -70,17 +69,13 @@ fn soloist_data_dir() -> Result<PathBuf, String> {
 fn client_id() -> Result<String, String> {
     use cueferry_proto::config::{ClientIdError, client_id};
     client_id().map(|(id, _)| id).map_err(|e| match e {
-        ClientIdError::NoConfigDir => tr(
-            "HOME が未設定です(CUEFERRY_CLIENT_ID でも渡せます)",
-            "HOME is not set (CUEFERRY_CLIENT_ID also works)",
-        )
-        .to_string(),
-        ClientIdError::Unreadable { path, reason } => tr!(
-            "{} を読めません: {reason}(`cueferry doctor` で手順を確認できます)",
-            "Cannot read {}: {reason} (`cueferry doctor` shows how to set it up)",
-            path.display()
+        ClientIdError::NoConfigDir => ts!("d-home-is-not-set-cueferry-client").to_string(),
+        ClientIdError::Unreadable { path, reason } => t!(
+            "d-cannot-read-reason-cueferry-doctor-shows",
+            path = path.display(),
+            reason = reason
         ),
-        ClientIdError::Empty(path) => tr!("{} が空です", "{} is empty", path.display()),
+        ClientIdError::Empty(path) => t!("d-is-empty", path = path.display()),
     })
 }
 
@@ -93,13 +88,7 @@ async fn start_mpris(
         std::env::var("CUEFERRY_MPRIS").as_deref(),
         Ok("0" | "off" | "false")
     ) {
-        eprintln!(
-            "{}",
-            tr(
-                "cueferryd: MPRIS は無効です(CUEFERRY_MPRIS)",
-                "cueferryd: MPRIS is disabled (CUEFERRY_MPRIS)"
-            )
-        );
+        eprintln!("{}", ts!("d-cueferryd-mpris-is-disabled-cueferry-mpris"));
         return None;
     }
     let h = handler.clone();
@@ -122,10 +111,9 @@ async fn start_mpris(
         Ok(Ok(m)) => {
             eprintln!(
                 "{}",
-                tr!(
-                    "cueferryd: MPRIS を開始しました({})",
-                    "cueferryd: MPRIS started ({})",
-                    cueferryd::mpris::BUS_NAME
+                t!(
+                    "d-cueferryd-mpris-started",
+                    mpris = cueferryd::mpris::BUS_NAME
                 )
             );
             Some(m)
@@ -133,21 +121,12 @@ async fn start_mpris(
         Ok(Err(e)) => {
             eprintln!(
                 "{}",
-                tr!(
-                    "cueferryd: MPRIS を開始できません(続行します): {e}",
-                    "cueferryd: cannot start MPRIS (continuing): {e}"
-                )
+                t!("d-cueferryd-cannot-start-mpris-continuing-e", e = e)
             );
             None
         }
         Err(_) => {
-            eprintln!(
-                "{}",
-                tr(
-                    "cueferryd: MPRIS の開始が時間切れです(続行します)",
-                    "cueferryd: MPRIS startup timed out (continuing)"
-                )
-            );
+            eprintln!("{}", ts!("d-cueferryd-mpris-startup-timed-out-continuing"));
             None
         }
     }
@@ -155,9 +134,8 @@ async fn start_mpris(
 
 async fn run() -> Result<(), String> {
     let client_id = client_id()?;
-    let runtime_base = std::env::var("XDG_RUNTIME_DIR").map_err(|_| {
-        tr("XDG_RUNTIME_DIR が未設定です", "XDG_RUNTIME_DIR is not set").to_string()
-    })?;
+    let runtime_base = std::env::var("XDG_RUNTIME_DIR")
+        .map_err(|_| ts!("cli-xdg-runtime-dir-is-not-set").to_string())?;
     let dir =
         prepare_runtime_dir(std::path::Path::new(&runtime_base)).map_err(|e| e.to_string())?;
     let lock = acquire_lock(&dir).map_err(|e| e.to_string())?;
@@ -253,9 +231,9 @@ async fn run() -> Result<(), String> {
 
     eprintln!(
         "{}",
-        tr!(
-            "cueferryd: 起動しました(世代 {generation})",
-            "cueferryd: started (generation {generation})"
+        t!(
+            "d-cueferryd-started-generation-generation",
+            generation = generation
         )
     );
     let server = serve(listener, handler, hub, own_uid(), Duration::from_secs(30));
@@ -271,14 +249,14 @@ async fn run() -> Result<(), String> {
     if let Some(sup) = &supervisor {
         sup.stop().await;
     }
-    eprintln!("{}", tr("cueferryd: 終了しました", "cueferryd: stopped"));
+    eprintln!("{}", ts!("d-cueferryd-stopped"));
     Ok(())
 }
 
 #[tokio::main]
 async fn main() {
     if let Err(e) = run().await {
-        eprintln!("{}", tr!("cueferryd: エラー: {e}", "cueferryd: error: {e}"));
+        eprintln!("{}", t!("d-cueferryd-error-e", e = e));
         std::process::exit(1);
     }
 }

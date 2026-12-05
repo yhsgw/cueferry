@@ -6,7 +6,7 @@
 
 use crate::store::{StoreError, TokenStore};
 use crate::token::{AuthError, Tokens, refresh_tokens};
-use cueferry_i18n::tr;
+use cueferry_i18n::ts;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -29,7 +29,7 @@ pub enum TokenError {
 impl std::fmt::Display for TokenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NeedsLogin => write!(f, "{}", tr("ログインが必要です", "Login required")),
+            Self::NeedsLogin => write!(f, "{}", ts!("core-login-required")),
             Self::Auth(e) => write!(f, "{e}"),
             Self::Store(e) => write!(f, "{e}"),
         }
@@ -227,11 +227,7 @@ impl<S: TokenStore + Send + Sync + 'static> TokenManager<S> {
             .await
             .unwrap_or_else(|_| {
                 Err(TokenError::Auth(AuthError::Network(
-                    tr(
-                        "更新タスクが中断されました",
-                        "The refresh task was interrupted",
-                    )
-                    .into(),
+                    ts!("core-refresh-task-was-interrupted").into(),
                 )))
             })
     }
@@ -254,11 +250,7 @@ impl<S: TokenStore + Send + Sync + 'static> TokenManager<S> {
         {
             Ok(r) => r,
             Err(_) => Err(AuthError::Network(
-                tr(
-                    "更新が期限内に終わりませんでした",
-                    "The refresh did not finish in time",
-                )
-                .into(),
+                ts!("core-refresh-did-not-finish-in-time").into(),
             )),
         };
 

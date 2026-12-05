@@ -1,7 +1,7 @@
 //! The settings part of `cueferry doctor`: where the Client ID comes from and whether the files are safe.
 //! It looks only at this shell's view (the environment and `~/.config/cueferry`), and never shows a value.
 
-use cueferry_i18n::tr;
+use cueferry_i18n::t;
 use cueferry_proto::config::{
     CLIENT_ID_ENV, CLIENT_ID_FILE, ClientIdStatus, LEFTOVER_API_KEY_FILE, Note, Report,
 };
@@ -17,58 +17,33 @@ pub fn lines(report: &Report, daemon_up: bool) -> Vec<(bool, String)> {
     match &report.client_id {
         ClientIdStatus::Env => v.push((
             true,
-            tr!(
-                "Client ID: 設定済み(環境変数 {})",
-                "Client ID: set (environment variable {})",
-                CLIENT_ID_ENV
+            t!(
+                "cli-client-id-set-environment-variable",
+                arg0 = CLIENT_ID_ENV
             ),
         )),
-        ClientIdStatus::File(p) => v.push((
-            true,
-            tr!(
-                "Client ID: 設定済み({})",
-                "Client ID: set ({})",
-                p.display()
-            ),
-        )),
+        ClientIdStatus::File(p) => v.push((true, t!("cli-client-id-set", p = p.display()))),
         _ if daemon_up => {}
         ClientIdStatus::Missing(Some(p)) => {
             let dir = p.parent().unwrap_or(Path::new("."));
             v.push((
                 false,
-                tr!(
-                    "Client ID: 未設定。{0} に入れる(権限 600)か、環境変数 {1} で渡してください。作成例: (umask 077; mkdir -p {2}; read -rs ID && printf '%s\\n' \"$ID\" > {0})",
-                    "Client ID: not set. Put it in {0} (mode 600) or set the environment variable {1}. To create the file: (umask 077; mkdir -p {2}; read -rs ID && printf '%s\\n' \"$ID\" > {0})",
-                    p.display(),
-                    CLIENT_ID_ENV,
-                    dir.display()
+                t!(
+                    "cli-client-id-not-set-put-it",
+                    p = p.display(),
+                    arg1 = CLIENT_ID_ENV,
+                    dir = dir.display()
                 ),
             ));
         }
         ClientIdStatus::Missing(None) => v.push((
             false,
-            tr!(
-                "Client ID: 未設定。HOME が未設定のため設定ファイルの場所が決まりません。環境変数 {} で渡してください",
-                "Client ID: not set. HOME is not set, so the settings file cannot be located. Set the environment variable {}",
-                CLIENT_ID_ENV
-            ),
+            t!("cli-client-id-not-set-home-is", arg0 = CLIENT_ID_ENV),
         )),
-        ClientIdStatus::Empty(p) => v.push((
-            false,
-            tr!(
-                "Client ID: {} が空です",
-                "Client ID: {} is empty",
-                p.display()
-            ),
-        )),
-        ClientIdStatus::Unreadable(p) => v.push((
-            false,
-            tr!(
-                "Client ID: {} を読めません",
-                "Client ID: cannot read {}",
-                p.display()
-            ),
-        )),
+        ClientIdStatus::Empty(p) => v.push((false, t!("cli-client-id-is-empty", p = p.display()))),
+        ClientIdStatus::Unreadable(p) => {
+            v.push((false, t!("cli-client-id-cannot-read", p = p.display())))
+        }
     }
     for note in &report.notes {
         match note {
@@ -76,22 +51,17 @@ pub fn lines(report: &Report, daemon_up: bool) -> Vec<(bool, String)> {
                 let want = if path.is_dir() { "700" } else { "600" };
                 v.push((
                     true,
-                    tr!(
-                        "設定: 警告: {0} は他のユーザーも読み書きできます(権限 {1:o})。`chmod {2} {0}` を実行してください",
-                        "Settings: warning: {0} is accessible to other users (mode {1:o}). Run `chmod {2} {0}`",
-                        path.display(),
-                        mode,
-                        want
+                    t!(
+                        "cli-settings-warning-0-is-accessible-to",
+                        path = path.display(),
+                        arg1 = format!("{mode:o}"),
+                        want = want
                     ),
                 ));
             }
             Note::LeftoverApiKey(p) => v.push((
                 true,
-                tr!(
-                    "設定: {} は使われません(Soloist の API キーは Soloist が保管します)。削除してかまいません",
-                    "Settings: {} is no longer used (Soloist keeps its API key itself); it can be deleted",
-                    p.display()
-                ),
+                t!("cli-settings-is-no-longer-used-soloist", p = p.display()),
             )),
         }
     }

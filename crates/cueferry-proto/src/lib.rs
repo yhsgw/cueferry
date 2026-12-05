@@ -2,7 +2,7 @@
 //!
 //! Format: one JSON message per line (newline-delimited). Three kinds: request, response, event.
 
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub mod client;
@@ -215,17 +215,9 @@ pub enum FrameError {
 impl std::fmt::Display for FrameError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::TooLarge => write!(
-                f,
-                "{}",
-                tr("フレームが大きすぎます", "The frame is too large")
-            ),
-            Self::Truncated => write!(
-                f,
-                "{}",
-                tr("フレームが途中で切れました", "The frame was cut off")
-            ),
-            Self::Io(m) => write!(f, "{}", tr!("入出力エラー: {m}", "I/O error: {m}")),
+            Self::TooLarge => write!(f, "{}", ts!("proto-frame-is-too-large")),
+            Self::Truncated => write!(f, "{}", ts!("proto-frame-was-cut-off")),
+            Self::Io(m) => write!(f, "{}", t!("core-i-o-error-m", m = m)),
         }
     }
 }

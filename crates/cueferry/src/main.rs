@@ -34,13 +34,7 @@ fn open_browser(url: &str) -> bool {
 #[tokio::main]
 async fn main() {
     let Some(socket) = socket_path() else {
-        eprintln!(
-            "{}",
-            cueferry_i18n::tr(
-                "エラー: XDG_RUNTIME_DIR が未設定です(CUEFERRY_SOCKET でソケットを指定できます)",
-                "Error: XDG_RUNTIME_DIR is not set (you can set the socket with CUEFERRY_SOCKET)"
-            )
-        );
+        eprintln!("{}", cueferry_i18n::ts!("cli-error-xdg-runtime-dir-is-not"));
         std::process::exit(1);
     };
     let args: Vec<String> = std::env::args().collect();

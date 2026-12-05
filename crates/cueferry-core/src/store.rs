@@ -2,7 +2,7 @@
 //! On failure, it does not move to a plaintext file automatically.
 
 use crate::token::Tokens;
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use std::sync::Mutex;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -16,19 +16,8 @@ pub enum StoreError {
 impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unavailable(m) => write!(
-                f,
-                "{}",
-                tr!("キーリングを使えません: {m}", "Cannot use the keyring: {m}")
-            ),
-            Self::Corrupt(m) => write!(
-                f,
-                "{}",
-                tr!(
-                    "保存されたトークンを読めません: {m}",
-                    "Cannot read the saved tokens: {m}"
-                )
-            ),
+            Self::Unavailable(m) => write!(f, "{}", t!("core-cannot-use-keyring-m", m = m)),
+            Self::Corrupt(m) => write!(f, "{}", t!("core-cannot-read-saved-tokens-m", m = m)),
         }
     }
 }
@@ -67,9 +56,7 @@ pub fn interpret_keyring_read(
         Ok(json) => serde_json::from_str::<Tokens>(&json)
             .map(Some)
             // A serde error message can contain part of the value. Use fixed wording so the token does not leak.
-            .map_err(|_| {
-                StoreError::Corrupt(tr("JSON の形式が不正です", "Invalid JSON format").into())
-            }),
+            .map_err(|_| StoreError::Corrupt(ts!("core-invalid-json-format").into())),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(StoreError::Unavailable(e.to_string())),
     }

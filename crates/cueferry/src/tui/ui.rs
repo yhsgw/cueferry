@@ -1,7 +1,7 @@
 //! TUI drawing. It only reads the state (`App`) and does not change it.
 
 use super::app::{App, Kind, Link, Mode, Tab};
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -51,24 +51,13 @@ fn draw_picker(f: &mut Frame, app: &App, area: Rect) {
         height,
     };
     f.render_widget(Clear, rect);
-    let block = Block::default().borders(Borders::ALL).title(tr!(
-        " 「{}」を追加するプレイリスト ",
-        " Add \"{}\" to a playlist ",
-        pick.title
-    ));
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(t!("cli-add-to-playlist", title = pick.title));
     let inner = block.inner(rect);
     f.render_widget(block, rect);
     let selected = pick.selected.min(names.len().saturating_sub(1));
-    render_list(
-        f,
-        inner,
-        names,
-        selected,
-        tr(
-            "追加できるプレイリストがありません",
-            "No playlist to add to",
-        ),
-    );
+    render_list(f, inner, names, selected, ts!("cli-no-playlist-to-add-to"));
 }
 
 /// Key hints (key name, description), two lines. Put higher-priority ones first (when the width is short, the later ones are dropped).
@@ -76,62 +65,59 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
     if app.mode == Mode::Input {
         return [
             vec![
-                ("Enter", tr("確定", "Search")),
-                ("Esc", tr("取消", "Cancel")),
-                ("Tab", tr("種別", "Kind")),
-                ("↑↓", tr("選択", "Select")),
+                ("Enter", ts!("cli-search")),
+                ("Esc", ts!("cli-cancel")),
+                ("Tab", ts!("cli-kind")),
+                ("↑↓", ts!("cli-select")),
             ],
-            vec![("Ctrl-C", tr("終了", "Quit"))],
+            vec![("Ctrl-C", ts!("cli-quit"))],
         ];
     }
     if app.mode == Mode::Pick {
         return [
             vec![
-                ("Enter", tr("追加", "Add")),
-                ("Esc", tr("取消", "Cancel")),
-                ("↑↓", tr("選択", "Select")),
+                ("Enter", ts!("cli-add")),
+                ("Esc", ts!("cli-cancel")),
+                ("↑↓", ts!("cli-select")),
             ],
-            vec![("Ctrl-C", tr("終了", "Quit"))],
+            vec![("Ctrl-C", ts!("cli-quit"))],
         ];
     }
-    let mut second = vec![("q", tr("終了", "Quit")), ("/", tr("検索", "Search"))];
+    let mut second = vec![("q", ts!("cli-quit")), ("/", ts!("cli-search-2"))];
     if app.back_to_library && app.tab == Tab::Search {
-        second.push(("Esc", tr("戻る", "Back")));
+        second.push(("Esc", ts!("cli-back")));
     }
     match app.tab {
         Tab::Search => second.extend([
-            ("[ ]", tr("種別", "Kind")),
-            ("Enter", tr("再生", "Play")),
-            ("a", tr("キュー追加", "Queue")),
-            ("o", tr("開く(プレイリスト/アルバム/アーティスト)", "Open")),
+            ("[ ]", ts!("cli-kind")),
+            ("Enter", ts!("cli-play")),
+            ("a", ts!("cli-queue")),
+            ("o", ts!("cli-open")),
         ]),
         Tab::Library => second.extend([
-            ("Enter", tr("開く/再生", "Open/Play")),
-            ("P", tr("再生", "Play")),
-            (
-                "A/R/H",
-                tr("アルバム/アーティスト/履歴", "Albums/Artists/History"),
-            ),
+            ("Enter", ts!("cli-open-play")),
+            ("P", ts!("cli-play")),
+            ("A/R/H", ts!("cli-albums-artists-history")),
         ]),
-        Tab::Devices => second.push(("Enter", tr("この機器で再生", "Play here"))),
-        Tab::Queue => second.push(("Enter", tr("この曲まで進めて再生", "Skip to this"))),
+        Tab::Devices => second.push(("Enter", ts!("cli-play-here"))),
+        Tab::Queue => second.push(("Enter", ts!("cli-skip-to-this"))),
     }
     second.extend([
-        ("f/F", tr("お気に入り", "Favorite")),
-        ("c/C", tr("プレイリストへ", "To playlist")),
-        ("Tab", tr("タブ切替", "Tabs")),
-        ("j/k", tr("移動", "Move")),
-        ("L", tr("言語", "Language")),
+        ("f/F", ts!("cli-favorite")),
+        ("c/C", ts!("cli-to-playlist")),
+        ("Tab", ts!("cli-tabs")),
+        ("j/k", ts!("cli-move")),
+        ("L", ts!("cli-language")),
     ]);
     [
         vec![
-            ("space", tr("再生/停止", "Play/Pause")),
-            ("n", tr("次の曲", "Next")),
-            ("p", tr("前の曲", "Prev")),
-            ("+/-", tr("音量", "Volume")),
-            ("←/→", tr("シーク", "Seek")),
-            ("s", tr("シャッフル", "Shuffle")),
-            ("r", tr("リピート", "Repeat")),
+            ("space", ts!("cli-play-pause")),
+            ("n", ts!("cli-next")),
+            ("p", ts!("cli-prev")),
+            ("+/-", ts!("cli-volume")),
+            ("←/→", ts!("cli-seek")),
+            ("s", ts!("cli-shuffle-2")),
+            ("r", ts!("cli-repeat-2")),
         ],
         second,
     ]
@@ -202,10 +188,7 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
             };
             (format!("{heart}{}", t.name), s)
         }
-        None => (
-            tr("(再生していません)", "(not playing)").to_string(),
-            String::new(),
-        ),
+        None => (ts!("cli-not-playing").to_string(), String::new()),
     };
     f.render_widget(
         Paragraph::new(Span::styled(
@@ -238,30 +221,32 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
         _ => "■",
     };
     let repeat = match v.repeat.as_str() {
-        "context" => tr("リピート:コンテキスト", "Repeat: context"),
-        "track" => tr("リピート:1曲", "Repeat: track"),
-        _ => tr("リピート:なし", "Repeat: off"),
+        "context" => ts!("cli-repeat-context"),
+        "track" => ts!("cli-repeat-track"),
+        _ => ts!("cli-repeat-off"),
     };
     let active = if v.is_active {
         ""
     } else {
-        tr(" (非アクティブ)", " (inactive)")
+        ts!("cli-inactive-2")
     };
     f.render_widget(
-        Paragraph::new(tr!(
-            "{icon} 音量 {}%  シャッフル:{}  {repeat}  [{}]{active}",
-            "{icon} Volume {}%  Shuffle: {}  {repeat}  [{}]{active}",
-            v.volume,
-            if v.shuffle {
-                tr("オン", "on")
+        Paragraph::new(t!(
+            "cli-icon-volume-shuffle-repeat-active",
+            icon = icon,
+            volume = v.volume,
+            tr = if v.shuffle {
+                ts!("cli-on")
             } else {
-                tr("オフ", "off")
+                ts!("cli-off")
             },
-            if v.device_name.is_empty() {
+            repeat = repeat,
+            device_name = if v.device_name.is_empty() {
                 "-"
             } else {
                 &v.device_name
             },
+            active = active
         )),
         lines[3],
     );
@@ -278,10 +263,10 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
     };
     f.render_widget(
         Paragraph::new(Line::from(vec![
-            tab(tr("1 検索", "1 Search"), Tab::Search),
-            tab(tr("2 キュー", "2 Queue"), Tab::Queue),
-            tab(tr("3 ライブラリ", "3 Library"), Tab::Library),
-            tab(tr("4 デバイス", "4 Devices"), Tab::Devices),
+            tab(ts!("cli-1-search"), Tab::Search),
+            tab(ts!("cli-2-queue"), Tab::Queue),
+            tab(ts!("cli-3-library"), Tab::Library),
+            tab(ts!("cli-4-devices"), Tab::Devices),
         ])),
         area,
     );
@@ -308,13 +293,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                     ListItem::new(s)
                 })
                 .collect();
-            render_list(
-                f,
-                area,
-                items,
-                app.selected,
-                tr("`/` で検索します", "Press `/` to search"),
-            );
+            render_list(f, area, items, app.selected, ts!("cli-press-to-search"));
         }
         Tab::Devices => {
             let items: Vec<ListItem> = app
@@ -324,20 +303,14 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                     let mark = if d.is_active { "*" } else { " " };
                     let vol = d.volume.map_or(String::new(), |v| format!(" {v}%"));
                     let locked = if d.is_restricted {
-                        tr("  [制限あり]", "  [restricted]")
+                        ts!("cli-restricted")
                     } else {
                         ""
                     };
                     ListItem::new(format!("{mark} {} ({}){vol}{locked}", d.name, d.kind))
                 })
                 .collect();
-            render_list(
-                f,
-                area,
-                items,
-                app.selected,
-                tr("デバイスがありません", "No devices"),
-            );
+            render_list(f, area, items, app.selected, ts!("cli-no-devices-2"));
         }
         Tab::Queue => {
             let items: Vec<ListItem> = app
@@ -355,12 +328,9 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                 .collect();
             // While another device is playing, the queue is not fetched (it is not empty).
             let empty = if app.view.control == "remote" {
-                tr(
-                    "他のデバイスで再生中は、キューを表示できません",
-                    "The queue cannot be shown while playing on another device",
-                )
+                ts!("cli-queue-cannot-be-shown-while-playing")
             } else {
-                tr("キューは空です", "The queue is empty")
+                ts!("cli-queue-is-empty-2")
             };
             render_list(f, area, items, app.selected, empty);
         }
@@ -370,23 +340,17 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                 .iter()
                 .map(|p| {
                     let mut s = match p.total_items {
-                        Some(n) => tr!("{} ({n} 曲)", "{} ({n} tracks)", p.name),
+                        Some(n) => t!("cli-n-tracks", name = p.name, n = n),
                         None => p.name.clone(),
                     };
                     // The contents cannot be fetched (someone else's). Enter plays without opening it.
                     if p.readable == Some(false) {
-                        s.push_str(tr("  [再生のみ]", "  [play only]"));
+                        s.push_str(ts!("cli-play-only"));
                     }
                     ListItem::new(s)
                 })
                 .collect();
-            render_list(
-                f,
-                area,
-                items,
-                app.selected,
-                tr("プレイリストがありません", "No playlists"),
-            );
+            render_list(f, area, items, app.selected, ts!("cli-no-playlists-2"));
         }
     }
 }
@@ -403,7 +367,7 @@ fn draw_kinds(f: &mut Frame, app: &App, area: Rect) {
         spans.push(Span::styled(format!(" {} ", k.label()), style));
     }
     spans.push(Span::styled(
-        tr("  [ ] で種別を切り替え", "  [ ] switches the kind"),
+        ts!("cli-switches-kind"),
         Style::default().fg(Color::DarkGray),
     ));
     f.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -433,15 +397,12 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let mut spans: Vec<Span> = Vec::new();
     if app.link == Link::Disconnected {
         spans.push(Span::styled(
-            tr(
-                "[切断] cueferryd に接続できません。表示は古い情報です ",
-                "[Disconnected] Cannot connect to cueferryd. The display may be stale ",
-            ),
+            ts!("cli-disconnected-cannot-connect-to-cueferryd-display"),
             Style::default().fg(Color::Red),
         ));
     } else if !app.view.backend_connected {
         spans.push(Span::styled(
-            tr("[Soloist 未接続] ", "[Soloist not connected] "),
+            ts!("cli-soloist-not-connected"),
             Style::default().fg(Color::Yellow),
         ));
     }

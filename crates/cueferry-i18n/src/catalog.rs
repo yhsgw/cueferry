@@ -12,6 +12,75 @@ use unic_langid::LanguageIdentifier;
 
 pub use fluent_bundle::{FluentArgs, FluentValue};
 
+/// A value usable as a message argument (`t!("key", name = value)`). Numbers stay numbers so that plural rules work.
+pub trait ToArg {
+    fn to_arg(&self) -> FluentValue<'static>;
+}
+
+macro_rules! num_arg {
+    ($($t:ty),*) => {$(
+        impl ToArg for $t {
+            fn to_arg(&self) -> FluentValue<'static> {
+                FluentValue::from(*self)
+            }
+        }
+    )*};
+}
+num_arg!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64);
+
+impl ToArg for str {
+    fn to_arg(&self) -> FluentValue<'static> {
+        FluentValue::from(self.to_string())
+    }
+}
+impl ToArg for String {
+    fn to_arg(&self) -> FluentValue<'static> {
+        FluentValue::from(self.clone())
+    }
+}
+impl ToArg for char {
+    fn to_arg(&self) -> FluentValue<'static> {
+        FluentValue::from(self.to_string())
+    }
+}
+impl ToArg for std::borrow::Cow<'_, str> {
+    fn to_arg(&self) -> FluentValue<'static> {
+        FluentValue::from(self.to_string())
+    }
+}
+impl ToArg for std::path::Display<'_> {
+    fn to_arg(&self) -> FluentValue<'static> {
+        FluentValue::from(self.to_string())
+    }
+}
+impl<T: ToArg + ?Sized> ToArg for &T {
+    fn to_arg(&self) -> FluentValue<'static> {
+        (**self).to_arg()
+    }
+}
+
+/// Argument conversion used by `t!`: `ToArg` types keep their kind (numbers stay numbers); anything else that is `Display` becomes a string.
+/// (Autoref specialization: the `ToArg` impl is found first.)
+pub struct Wrap<'a, T: ?Sized>(pub &'a T);
+
+pub trait ViaToArg {
+    fn via(&self) -> FluentValue<'static>;
+}
+impl<T: ToArg + ?Sized> ViaToArg for Wrap<'_, T> {
+    fn via(&self) -> FluentValue<'static> {
+        self.0.to_arg()
+    }
+}
+
+pub trait ViaDisplay {
+    fn via(&self) -> FluentValue<'static>;
+}
+impl<T: std::fmt::Display + ?Sized> ViaDisplay for &Wrap<'_, T> {
+    fn via(&self) -> FluentValue<'static> {
+        FluentValue::from(self.0.to_string())
+    }
+}
+
 /// A problem found by `Catalogs::problems` (missing keys are not problems: they fall back to English).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
@@ -180,6 +249,14 @@ impl Catalogs {
         code.and_then(|c| self.try_format(&c, key, args))
             .or_else(|| self.try_format("en", key, args))
             .unwrap_or_else(|| key.to_string())
+    }
+
+    /// All keys of a language (sorted).
+    pub fn keys(&self, code: &str) -> Vec<String> {
+        self.langs
+            .get(code)
+            .map(|e| e.vars.keys().cloned().collect())
+            .unwrap_or_default()
     }
 
     /// Keys English has that the language lacks (translation progress; not an error).

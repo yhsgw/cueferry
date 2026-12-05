@@ -3,7 +3,7 @@
 //! Connections are handled one at a time (a simple M0 implementation). Each connection's read has a deadline.
 
 use crate::callback::{CallbackError, parse_callback};
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -22,23 +22,9 @@ pub enum LoginError {
 impl std::fmt::Display for LoginError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Timeout => write!(
-                f,
-                "{}",
-                tr(
-                    "期限内に認可が完了しませんでした",
-                    "Authorization did not complete in time"
-                )
-            ),
-            Self::Denied(e) => write!(
-                f,
-                "{}",
-                tr!(
-                    "認可が拒否されました({e})",
-                    "Authorization was denied ({e})"
-                )
-            ),
-            Self::Io(m) => write!(f, "{}", tr!("入出力エラー: {m}", "I/O error: {m}")),
+            Self::Timeout => write!(f, "{}", ts!("core-authorization-did-not-complete-in-time")),
+            Self::Denied(e) => write!(f, "{}", t!("core-authorization-was-denied-e", e = e)),
+            Self::Io(m) => write!(f, "{}", t!("core-i-o-error-m", m = m)),
         }
     }
 }
@@ -89,10 +75,7 @@ pub async fn wait_for_callback_observed(
         let line = match tokio::time::timeout_at(per_conn, read_request_line(&mut stream)).await {
             Ok(Ok(line)) => line,
             _ => {
-                observe(tr(
-                    "要求を読み取れませんでした(空の接続、または期限切れ)",
-                    "Could not read the request (empty connection or timeout)",
-                ));
+                observe(ts!("core-could-not-read-request-empty-connection"));
                 let _ = respond(&mut stream, 400, "Bad Request", PAGE_BAD).await;
                 continue;
             }
@@ -104,28 +87,24 @@ pub async fn wait_for_callback_observed(
                 return Ok(code);
             }
             Err(CallbackError::Denied(e)) => {
-                observe(&tr!("{}: 拒否 ({e})", "{}: denied ({e})", describe(&line)));
+                observe(&t!("core-denied-e", line = describe(&line), e = e));
                 let _ = respond(&mut stream, 400, "Bad Request", PAGE_DENIED).await;
                 return Err(LoginError::Denied(e));
             }
             Err(CallbackError::WrongPath) => {
-                observe(&tr!("{}: パスが違う", "{}: wrong path", describe(&line)));
+                observe(&t!("core-wrong-path", line = describe(&line)));
                 let _ = respond(&mut stream, 404, "Not Found", PAGE_NOT_FOUND).await;
             }
             Err(CallbackError::WrongMethod) => {
-                observe(&tr!(
-                    "{}: メソッドが違う",
-                    "{}: wrong method",
-                    describe(&line)
-                ));
+                observe(&t!("core-wrong-method", line = describe(&line)));
                 let _ = respond(&mut stream, 405, "Method Not Allowed", PAGE_BAD).await;
             }
             Err(e) => {
                 let why = match e {
-                    CallbackError::StateMismatch => tr("state が一致しない", "state mismatch"),
-                    CallbackError::MissingState => tr("state がない", "missing state"),
-                    CallbackError::MissingCode => tr("code がない", "missing code"),
-                    _ => tr("形式が不正", "malformed"),
+                    CallbackError::StateMismatch => ts!("core-state-mismatch"),
+                    CallbackError::MissingState => ts!("core-missing-state"),
+                    CallbackError::MissingCode => ts!("core-missing-code"),
+                    _ => ts!("core-malformed"),
                 };
                 observe(&format!("{}: {why}", describe(&line)));
                 let _ = respond(&mut stream, 400, "Bad Request", PAGE_BAD).await;
@@ -169,10 +148,7 @@ async fn read_request_line(stream: &mut TcpStream) -> std::io::Result<String> {
             break;
         }
         if buf.len() > MAX_LINE {
-            return Err(std::io::Error::other(tr(
-                "リクエスト行が長すぎます",
-                "The request line is too long",
-            )));
+            return Err(std::io::Error::other(ts!("core-request-line-is-too-long")));
         }
     }
     let end = buf.iter().position(|&b| b == b'\n').unwrap_or(buf.len());

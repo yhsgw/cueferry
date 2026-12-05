@@ -10,7 +10,7 @@
 //! The position (`Position`) does not announce changes, per the standard; it is interpolated and returned each time it is read.
 
 use crate::hub::Hub;
-use cueferry_i18n::tr;
+use cueferry_i18n::t;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::future::Future;
@@ -268,10 +268,7 @@ impl Player {
         let _abort = AbortOnDrop(handle.abort_handle());
         match handle.await {
             Ok(r) => r.map_err(failed),
-            Err(e) => Err(failed(tr!(
-                "操作が中断されました: {e}",
-                "The operation was interrupted: {e}"
-            ))),
+            Err(e) => Err(failed(t!("d-operation-was-interrupted-e", e = e))),
         }
     }
 }

@@ -8,7 +8,7 @@ pub mod ui;
 
 use app::{App, Cmd, Device, Item, Kind, Link, Playlist};
 use crossterm::event::{Event, EventStream, KeyEventKind};
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use cueferry_proto::client::{Client, Subscriber};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -148,7 +148,7 @@ async fn is_saved(client: &mut Client, uri: &str) -> Result<bool, String> {
         .map_err(|e| e.to_string())?;
     v["saved"][0]
         .as_bool()
-        .ok_or_else(|| tr("応答が読めません", "Unreadable reply").to_string())
+        .ok_or_else(|| ts!("cli-unreadable-reply").to_string())
 }
 
 /// Fetch the list of playback targets (Connect devices) (a read).
@@ -244,29 +244,12 @@ fn switch_language_with(
     save: impl Fn(cueferry_i18n::Lang) -> std::io::Result<()>,
     cueferry_lang_set: bool,
 ) -> String {
-    use cueferry_i18n::tr_in;
+    use cueferry_i18n::t_in;
     let name = next.native_name();
     match save(next) {
-        Err(e) => tr_in(
-            next,
-            &format!("言語: {name}(設定を保存できませんでした: {e})"),
-            &format!("Language: {name} (could not save the setting: {e})"),
-        )
-        .to_string(),
-        Ok(()) if cueferry_lang_set => tr_in(
-            next,
-            &format!(
-                "言語: {name}(環境変数 CUEFERRY_LANG があるため、次回の起動では CUEFERRY_LANG が優先されます)"
-            ),
-            &format!("Language: {name} (the CUEFERRY_LANG variable takes precedence on the next start)"),
-        )
-        .to_string(),
-        Ok(()) => tr_in(
-            next,
-            &format!("言語: {name}(保存しました)"),
-            &format!("Language: {name} (saved)"),
-        )
-        .to_string(),
+        Err(e) => t_in!(next, "tui-language-save-failed", name = name, e = e),
+        Ok(()) if cueferry_lang_set => t_in!(next, "tui-language-env-wins", name = name),
+        Ok(()) => t_in!(next, "tui-language-saved", name = name),
     }
 }
 
@@ -306,13 +289,7 @@ fn dispatch(
         cmd => {
             // When the queue is full, ask the user to press again (do not silently drop it).
             if cmd_tx.try_send(cmd).is_err() {
-                app.message = Some(
-                    tr(
-                        "操作が混み合っています。少し待ってください",
-                        "Too many operations in flight. Wait a moment",
-                    )
-                    .into(),
-                );
+                app.message = Some(ts!("cli-too-many-operations-in-flight-wait").into());
             }
         }
     }
@@ -328,12 +305,7 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             let r = client
                 .mutate("device.use", json!({"name": name}))
                 .await
-                .map(|_| {
-                    tr!(
-                        "再生先を {name} に切り替えました",
-                        "Switched the playback device to {name}"
-                    )
-                })
+                .map(|_| t!("cli-switched-playback-device-to-name-2", name = name))
                 .map_err(|e| e.to_string());
             let ok = r.is_ok();
             if tx.send(Msg::Done(r)).await.is_err() {
@@ -350,9 +322,9 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             let (done, liked) = match r {
                 Ok(now) => (
                     Ok(if now {
-                        tr("お気に入りに追加しました", "Added to your favorites")
+                        ts!("cli-added-to-your-favorites")
                     } else {
-                        tr("お気に入りから外しました", "Removed from your favorites")
+                        ts!("cli-removed-from-your-favorites")
                     }
                     .to_string()),
                     Some(now),
@@ -391,7 +363,7 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
                 "playback.skip_to",
                 json!({"index": index, "uri": uri}),
                 // Replaces the "Skipping ahead…" message shown when the key was pressed.
-                tr("選んだ曲を再生しています", "Playing the chosen track"),
+                ts!("cli-playing-chosen-track"),
             ),
             Cmd::SeekMs(ms) => ("playback.seek", json!({"position_ms": ms}), ""),
             Cmd::VolumeDelta(d) => ("playback.volume", json!({"delta": d}), ""),
@@ -401,18 +373,14 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
                 let r = client
                     .mutate("playlist.add", json!({"id": id, "uris": [uri]}))
                     .await
-                    .map(|_| tr!("「{name}」に追加しました", "Added to \"{name}\""))
+                    .map(|_| t!("cli-added-to-name", name = name))
                     .map_err(|e| e.to_string());
                 if tx.send(Msg::Done(r)).await.is_err() {
                     return;
                 }
                 continue;
             }
-            Cmd::QueueAdd(uri) => (
-                "queue.add",
-                json!({"uri": uri}),
-                tr("キューに追加しました", "Added to the queue"),
-            ),
+            Cmd::QueueAdd(uri) => ("queue.add", json!({"uri": uri}), ts!("cli-added-to-queue")),
         };
         let r = client
             .mutate(method, params)
@@ -474,12 +442,7 @@ pub async fn run(socket: &Path) -> i32 {
     match load_keymap() {
         Ok(Some(m)) => app.keymap = m,
         Ok(None) => {}
-        Err(e) => {
-            app.message = Some(tr!(
-                "keys.conf を使えません(初期のキーを使います): {e}",
-                "Cannot use keys.conf (using the default keys): {e}"
-            ))
-        }
+        Err(e) => app.message = Some(t!("cli-cannot-use-keys-conf-using-default", e = e)),
     }
 
     let code = loop {

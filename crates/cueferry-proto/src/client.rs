@@ -5,7 +5,7 @@
 //! - For simple request/response use. Subscription events are discarded while waiting for a response.
 
 use crate::{ErrorBody, PROTOCOL_VERSION, Request, encode_line, read_frame};
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -30,28 +30,16 @@ pub enum ClientError {
 impl std::fmt::Display for ClientError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unavailable(m) => write!(
-                f,
-                "{}",
-                tr!(
-                    "cueferryd に接続できません: {m}",
-                    "Cannot connect to cueferryd: {m}"
-                )
-            ),
-            Self::OutcomeUnknown => write!(
-                f,
-                "{}",
-                tr(
-                    "結果が不明です(実行された可能性があります)",
-                    "The outcome is unknown (it may have been executed)"
-                )
-            ),
-            Self::Io(m) => write!(f, "{}", tr!("通信エラー: {m}", "Communication error: {m}")),
+            Self::Unavailable(m) => {
+                write!(f, "{}", t!("proto-cannot-connect-to-cueferryd-m", m = m))
+            }
+            Self::OutcomeUnknown => write!(f, "{}", ts!("core-outcome-is-unknown-it-may-have")),
+            Self::Io(m) => write!(f, "{}", t!("proto-communication-error-m", m = m)),
             Self::Server(b) => write!(f, "{}", b.message),
             Self::Protocol(m) => {
-                write!(f, "{}", tr!("プロトコルエラー: {m}", "Protocol error: {m}"))
+                write!(f, "{}", t!("proto-protocol-error-m", m = m))
             }
-            Self::Usage => write!(f, "{}", tr("使い方が正しくありません", "Invalid usage")),
+            Self::Usage => write!(f, "{}", ts!("proto-invalid-usage")),
         }
     }
 }
@@ -89,14 +77,12 @@ impl Client {
     }
 
     pub async fn read(&mut self, method: &str, params: Value) -> Result<Value, ClientError> {
-        let mut last = ClientError::Io(tr("不明", "unknown").into());
+        let mut last = ClientError::Io(ts!("proto-unknown").into());
         for _ in 0..2 {
             match self.attempt(method, &params).await {
                 Attempt::Done(r) => return r,
                 Attempt::NotSent(e) => last = e,
-                Attempt::Lost => {
-                    last = ClientError::Io(tr("接続が切れました", "The connection was lost").into())
-                }
+                Attempt::Lost => last = ClientError::Io(ts!("proto-connection-was-lost").into()),
             }
         }
         Err(last)
@@ -136,7 +122,7 @@ impl Client {
         let req = Request::new(id, method, params.clone());
         let Ok(bytes) = encode_line(&req) else {
             return Attempt::Done(Err(ClientError::Protocol(
-                tr("要求が大きすぎます", "The request is too large").into(),
+                ts!("proto-request-is-too-large").into(),
             )));
         };
         let timeout = self.reply_timeout;
@@ -172,24 +158,20 @@ impl Client {
 fn parse_response(v: Value) -> Result<Value, ClientError> {
     if v.get("v").and_then(Value::as_u64) != Some(u64::from(PROTOCOL_VERSION)) {
         return Err(ClientError::Protocol(
-            tr("プロトコル版が違います", "Protocol version mismatch").into(),
+            ts!("proto-protocol-version-mismatch").into(),
         ));
     }
     if let Some(e) = v.get("error") {
         return match serde_json::from_value::<ErrorBody>(e.clone()) {
             Ok(b) => Err(ClientError::Server(b)),
             Err(_) => Err(ClientError::Protocol(
-                tr(
-                    "エラー応答を解釈できません",
-                    "Cannot parse the error response",
-                )
-                .into(),
+                ts!("proto-cannot-parse-error-response").into(),
             )),
         };
     }
     v.get("result")
         .cloned()
-        .ok_or_else(|| ClientError::Protocol(tr("result がありません", "Missing result").into()))
+        .ok_or_else(|| ClientError::Protocol(ts!("proto-missing-result").into()))
 }
 
 /// A state subscriber. It holds a snapshot and receives updates with sequence numbers.
@@ -242,15 +224,9 @@ impl Subscriber {
                 let line = read_frame(&mut conn)
                     .await
                     .map_err(|e| ClientError::Io(e.to_string()))?
-                    .ok_or_else(|| {
-                        ClientError::Io(
-                            tr("接続が閉じられました", "The connection was closed").into(),
-                        )
-                    })?;
+                    .ok_or_else(|| ClientError::Io(ts!("proto-connection-was-closed").into()))?;
                 let v: Value = serde_json::from_slice(&line).map_err(|_| {
-                    ClientError::Protocol(
-                        tr("応答を解釈できません", "Cannot parse the response").into(),
-                    )
+                    ClientError::Protocol(ts!("proto-cannot-parse-response").into())
                 })?;
                 if v.get("event").is_none() {
                     return Ok::<Value, ClientError>(v);
@@ -258,9 +234,7 @@ impl Subscriber {
             }
         })
         .await
-        .map_err(|_| {
-            ClientError::Io(tr("購読の応答がありません", "No response to the subscription").into())
-        })??;
+        .map_err(|_| ClientError::Io(ts!("proto-no-response-to-subscription").into()))??;
         let result = parse_response(resp)?;
         let (g, q) = (
             result["generation"].as_u64().unwrap_or(0),
@@ -277,18 +251,14 @@ impl Subscriber {
     pub async fn next_update(&mut self) -> Result<(), ClientError> {
         loop {
             let Some(conn) = self.conn.as_mut() else {
-                return Err(ClientError::Unavailable(
-                    tr("接続していません", "Not connected").into(),
-                ));
+                return Err(ClientError::Unavailable(ts!("proto-not-connected").into()));
             };
             let frame = read_frame(conn).await;
             let line = match frame {
                 Ok(Some(l)) => l,
                 _ => {
                     self.conn = None;
-                    return Err(ClientError::Io(
-                        tr("接続が切れました", "The connection was lost").into(),
-                    ));
+                    return Err(ClientError::Io(ts!("proto-connection-was-lost").into()));
                 }
             };
             let Ok(ev) = serde_json::from_slice::<crate::Event>(&line) else {

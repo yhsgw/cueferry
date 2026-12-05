@@ -1,7 +1,7 @@
 //! TUI state and key handling. Independent of the terminal (unit-testable).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,10 +36,10 @@ impl Kind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Track => tr("曲", "Tracks"),
-            Kind::Album => tr("アルバム", "Albums"),
-            Kind::Artist => tr("アーティスト", "Artists"),
-            Kind::Playlist => tr("プレイリスト", "Playlists"),
+            Kind::Track => ts!("cli-tracks"),
+            Kind::Album => ts!("cli-albums"),
+            Kind::Artist => ts!("cli-artists"),
+            Kind::Playlist => ts!("cli-playlists"),
         }
     }
 
@@ -371,7 +371,7 @@ impl App {
         match r {
             Ok(t) if t.is_empty() => {}
             Ok(t) => self.message = Some(t),
-            Err(e) => self.message = Some(tr!("エラー: {e}", "Error: {e}")),
+            Err(e) => self.message = Some(t!("cli-error-e", e = e)),
         }
     }
 
@@ -403,23 +403,17 @@ impl App {
     }
 
     pub fn on_devices_error(&mut self, e: String) {
-        self.message = Some(tr!(
-            "デバイスを取得できません: {e}",
-            "Cannot get the devices: {e}"
-        ));
+        self.message = Some(t!("cli-cannot-get-devices-e", e = e));
     }
 
     pub fn on_playlists_error(&mut self, e: String) {
-        self.message = Some(tr!(
-            "プレイリストを取得できません: {e}",
-            "Cannot get the playlists: {e}"
-        ));
+        self.message = Some(t!("cli-cannot-get-playlists-e", e = e));
     }
 
     /// Put the opened playlist's contents into the results list (the Search tab). Playing and queueing tracks then work as they are.
     /// A result whose `token` is not the latest (another search or action came later) is discarded.
     pub fn on_playlist_items(&mut self, token: u64, name: &str, r: Result<Vec<Item>, String>) {
-        let message = tr!("プレイリスト: {name}", "Playlist: {name}");
+        let message = t!("cli-playlist-name", name = name);
         self.on_opened(token, message, r);
     }
 
@@ -432,13 +426,11 @@ impl App {
         r: Result<Vec<Item>, String>,
     ) {
         let message = match kind {
-            Browse::Album => tr!("アルバム: {name}", "Album: {name}"),
-            Browse::Artist => tr!("アーティスト: {name}", "Artist: {name}"),
-            Browse::SavedAlbums => tr("保存したアルバム", "Saved albums").to_string(),
-            Browse::FollowedArtists => {
-                tr("フォロー中のアーティスト", "Followed artists").to_string()
-            }
-            Browse::Recent => tr("最近再生した曲", "Recently played").to_string(),
+            Browse::Album => t!("cli-album-name", name = name),
+            Browse::Artist => t!("cli-artist-name", name = name),
+            Browse::SavedAlbums => ts!("cli-saved-albums").to_string(),
+            Browse::FollowedArtists => ts!("cli-followed-artists").to_string(),
+            Browse::Recent => ts!("cli-recently-played").to_string(),
         };
         self.on_opened(token, message, r);
     }
@@ -462,7 +454,7 @@ impl App {
                     Tab::Queue | Tab::Devices => {}
                 }
             }
-            Err(e) => self.message = Some(tr!("エラー: {e}", "Error: {e}")),
+            Err(e) => self.message = Some(t!("cli-error-e", e = e)),
         }
     }
 
@@ -523,20 +515,14 @@ impl App {
         match found {
             Some((uri, name)) if is_track(&uri) => Some((uri, name)),
             Some(_) => {
-                self.message = Some(
-                    tr(
-                        "対象にできるのは、曲のみです",
-                        "Only tracks can be used here",
-                    )
-                    .into(),
-                );
+                self.message = Some(ts!("cli-only-tracks-can-be-used-here").into());
                 None
             }
             None => {
                 self.message = Some(if selected {
-                    tr("曲を選んでいません", "No track is selected").into()
+                    ts!("cli-no-track-is-selected").into()
                 } else {
-                    tr("再生中の曲がありません", "Nothing is playing").into()
+                    ts!("cli-nothing-is-playing-2").into()
                 });
                 None
             }
@@ -573,13 +559,7 @@ impl App {
                     .map(|p| (p.id.clone(), p.name.clone()))
                 else {
                     // The list has not arrived yet, or there is nothing to add to.
-                    self.message = Some(
-                        tr(
-                            "追加できるプレイリストがありません(取得中かもしれません)",
-                            "No playlist to add to (it may still be loading)",
-                        )
-                        .into(),
-                    );
+                    self.message = Some(ts!("cli-no-playlist-to-add-to-it").into());
                     return None;
                 };
                 self.picker = None;
@@ -605,7 +585,7 @@ impl App {
             self.selected = 0;
         }
         self.message = if self.results.is_empty() {
-            Some(tr("見つかりませんでした", "No results").into())
+            Some(ts!("cli-no-results-2").into())
         } else {
             None
         };
@@ -617,7 +597,7 @@ impl App {
             return;
         }
         self.sent = None;
-        self.message = Some(tr!("検索に失敗しました: {e}", "Search failed: {e}"));
+        self.message = Some(t!("cli-search-failed-e", e = e));
     }
 
     /// Receive the passing of time. When typing has paused for `DEBOUNCE_MS`, send the search.
@@ -656,7 +636,7 @@ impl App {
             return None;
         }
         self.last_search_id += 1;
-        self.message = Some(tr("検索中…", "Searching…").into());
+        self.message = Some(ts!("cli-searching").into());
         self.sent = Some((self.kind, query.clone()));
         Some(Cmd::Search {
             id: self.last_search_id,
@@ -881,43 +861,26 @@ impl App {
             KeyCode::Enter if self.tab == Tab::Devices => {
                 let d = self.devices.get(self.selected)?;
                 if d.is_active {
-                    self.message = Some(tr!(
-                        "{} は、すでに再生先です",
-                        "{} is already the playback device",
-                        d.name
-                    ));
+                    self.message = Some(t!("cli-is-already-playback-device", name = d.name));
                     return None;
                 }
                 if d.is_restricted {
-                    self.message = Some(tr!(
-                        "{} は制御できません(制限あり)",
-                        "{} cannot be controlled (restricted)",
-                        d.name
-                    ));
+                    self.message = Some(t!("cli-cannot-be-controlled-restricted", name = d.name));
                     return None;
                 }
-                self.message = Some(tr!(
-                    "再生先を {} に切り替えます…",
-                    "Switching the playback device to {}…",
-                    d.name
-                ));
+                self.message = Some(t!("cli-switching-playback-device-to", name = d.name));
                 Some(Cmd::UseDevice(d.name.clone()))
             }
             KeyCode::Enter if self.tab == Tab::Queue => {
                 let t = self.view.queue.get(self.selected)?;
                 if self.selected >= cueferry_proto::SKIP_TO_MAX_ROWS {
-                    self.message = Some(tr!(
-                        "先頭から {} 曲目までしか選べません。`n` で進めてください",
-                        "Only the first {} rows can be chosen. Press `n` to move on",
-                        cueferry_proto::SKIP_TO_MAX_ROWS
+                    self.message = Some(t!(
+                        "cli-only-first-rows-can-be-chosen",
+                        cueferry_proto = cueferry_proto::SKIP_TO_MAX_ROWS
                     ));
                     return None;
                 }
-                self.message = Some(tr!(
-                    "「{}」まで進みます…",
-                    "Skipping ahead to \"{}\"…",
-                    t.name
-                ));
+                self.message = Some(t!("cli-skipping-ahead-to", name = t.name));
                 Some(Cmd::SkipTo {
                     index: self.selected,
                     uri: t.uri.clone(),
@@ -928,13 +891,7 @@ impl App {
                 let p = self.playlists.get(self.selected)?;
                 // The contents of someone else's playlist cannot be fetched because of a Spotify rule. Play it without opening it.
                 if p.readable == Some(false) {
-                    self.message = Some(
-                        tr(
-                            "このプレイリストは中身は読めません(他人のもの)。再生します",
-                            "This playlist's contents are not readable (not yours). Playing it",
-                        )
-                        .into(),
-                    );
+                    self.message = Some(ts!("cli-this-playlist-s-contents-are-not").into());
                     return Some(Cmd::Play(Some(format!("spotify:playlist:{}", p.id))));
                 }
                 let (id, name) = (p.id.clone(), p.name.clone());
@@ -952,8 +909,7 @@ impl App {
                 if is_playable(&it.uri) || is_context(&it.uri) {
                     Some(Cmd::Play(Some(it.uri.clone())))
                 } else {
-                    self.message =
-                        Some(tr("この種類は、再生できません", "This kind cannot be played").into());
+                    self.message = Some(ts!("cli-this-kind-cannot-be-played").into());
                     None
                 }
             }
@@ -962,13 +918,7 @@ impl App {
                 if is_playable(&it.uri) {
                     Some(Cmd::QueueAdd(it.uri.clone()))
                 } else {
-                    self.message = Some(
-                        tr(
-                            "キューに追加できるのは、曲のみです",
-                            "Only tracks can be added to the queue",
-                        )
-                        .into(),
-                    );
+                    self.message = Some(ts!("cli-only-tracks-can-be-added-to").into());
                     None
                 }
             }

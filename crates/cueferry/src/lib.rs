@@ -8,7 +8,7 @@ mod help_en;
 pub mod tui;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use cueferry_proto::ErrorCode;
 use cueferry_proto::client::{Client, ClientError};
 use serde_json::{Value, json};
@@ -443,22 +443,14 @@ pub async fn run_with_env(
             };
         }
         Cmd::Login => login(&mut client, &opener, json, out, err).await,
-        Cmd::Logout => client.mutate("auth.logout", json!({})).await.map(|_| {
-            render(
-                json,
-                out,
-                json!({"ok": true}),
-                tr("ログアウトしました。", "Logged out."),
-            )
-        }),
-        Cmd::Status => client.read("auth.status", json!({})).await.map(|_| {
-            render(
-                json,
-                out,
-                json!({"logged_in": true}),
-                tr("ログイン済みです。", "Logged in."),
-            )
-        }),
+        Cmd::Logout => client
+            .mutate("auth.logout", json!({}))
+            .await
+            .map(|_| render(json, out, json!({"ok": true}), ts!("cli-logged-out"))),
+        Cmd::Status => client
+            .read("auth.status", json!({}))
+            .await
+            .map(|_| render(json, out, json!({"logged_in": true}), ts!("cli-logged-in"))),
         Cmd::Search {
             query,
             kind,
@@ -513,7 +505,7 @@ pub async fn run_with_env(
                     json,
                     out,
                     json!({"ok": true, "uri": uri}),
-                    &tr!("キューに追加しました: {uri}", "Added to the queue: {uri}"),
+                    &t!("cli-added-to-queue-uri", uri = uri),
                 )
             }),
         Cmd::Play {
@@ -523,14 +515,10 @@ pub async fn run_with_env(
         } => play_by_name(&mut client, &name, kind, json, out).await,
         Cmd::Play { uri, .. } => {
             let params = uri.map_or_else(|| json!({}), |u| json!({"uri": u}));
-            client.mutate("playback.play", params).await.map(|_| {
-                render(
-                    json,
-                    out,
-                    json!({"ok": true}),
-                    tr("再生します。", "Playing."),
-                )
-            })
+            client
+                .mutate("playback.play", params)
+                .await
+                .map(|_| render(json, out, json!({"ok": true}), ts!("cli-playing")))
         }
         Cmd::Pause => {
             simple(
@@ -539,7 +527,7 @@ pub async fn run_with_env(
                 json!({}),
                 json,
                 out,
-                tr("一時停止しました。", "Paused."),
+                ts!("cli-paused"),
             )
             .await
         }
@@ -550,7 +538,7 @@ pub async fn run_with_env(
                 json!({}),
                 json,
                 out,
-                tr("次の曲へ移りました。", "Skipped to the next track."),
+                ts!("cli-skipped-to-next-track"),
             )
             .await
         }
@@ -561,7 +549,7 @@ pub async fn run_with_env(
                 json!({}),
                 json,
                 out,
-                tr("前の曲へ移りました。", "Went back to the previous track."),
+                ts!("cli-went-back-to-previous-track"),
             )
             .await
         }
@@ -572,7 +560,7 @@ pub async fn run_with_env(
                 json!({"position_ms": seconds.saturating_mul(1000)}),
                 json,
                 out,
-                &tr!("{seconds} 秒へ移動しました。", "Seeked to {seconds} s."),
+                &t!("cli-seeked-to-seconds-s", seconds = seconds),
             )
             .await
         }
@@ -583,7 +571,7 @@ pub async fn run_with_env(
                 json!({"volume": volume}),
                 json,
                 out,
-                &tr!("音量を {volume}% にしました。", "Volume set to {volume}%."),
+                &t!("cli-volume-set-to-volume", volume = volume),
             )
             .await
         }
@@ -596,9 +584,9 @@ pub async fn run_with_env(
                 json,
                 out,
                 if on {
-                    tr("シャッフルをオンにしました。", "Shuffle is on.")
+                    ts!("cli-shuffle-is-on")
                 } else {
-                    tr("シャッフルをオフにしました。", "Shuffle is off.")
+                    ts!("cli-shuffle-is-off")
                 },
             )
             .await
@@ -610,11 +598,7 @@ pub async fn run_with_env(
                 json!({"mode": mode.as_str()}),
                 json,
                 out,
-                &tr!(
-                    "リピートを {} にしました。",
-                    "Repeat set to {}.",
-                    mode.as_str()
-                ),
+                &t!("cli-repeat-set-to", mode = mode.as_str()),
             )
             .await
         }
@@ -629,10 +613,7 @@ pub async fn run_with_env(
                 json!({"name": name}),
                 json,
                 out,
-                &tr!(
-                    "再生先を {name} に切り替えました。",
-                    "Switched the playback device to {name}."
-                ),
+                &t!("cli-switched-playback-device-to-name", name = name),
             )
             .await
         }
@@ -681,36 +662,30 @@ fn doctor_report(
     line(
         out,
         true,
-        tr!(
-            "cueferryd: 接続できました(バージョン {}、世代 {})",
-            "cueferryd: connected (version {}, generation {})",
-            v["cueferryd_version"].as_str().unwrap_or("?"),
-            v["generation"]
+        t!(
+            "cli-cueferryd-connected-version-generation",
+            v = v["cueferryd_version"].as_str().unwrap_or("?"),
+            v2 = v["generation"]
         ),
     );
     for (ok, text) in config_check::lines(settings, true) {
         line(out, ok, text);
     }
     match logged_in {
-        Some(true) => line(out, true, tr("ログイン: 済み", "Login: OK").into()),
+        Some(true) => line(out, true, ts!("cli-login-ok").into()),
         Some(false) => line(
             out,
             false,
-            tr(
-                "ログイン: 未ログイン(`cueferry login` を実行してください)",
-                "Login: not logged in (run `cueferry login`)",
-            )
-            .into(),
+            ts!("cli-login-not-logged-in-run-cueferry").into(),
         ),
         None => line(
             out,
             false,
-            tr!(
-                "ログイン: 状態を確認できません: {}",
-                "Login: cannot determine the state: {}",
-                v["auth_problem"]
+            t!(
+                "cli-login-cannot-determine-state",
+                tr = v["auth_problem"]
                     .as_str()
-                    .unwrap_or(tr("原因不明", "unknown cause"))
+                    .unwrap_or(ts!("cli-unknown-cause"))
             ),
         ),
     }
@@ -718,10 +693,9 @@ fn doctor_report(
         line(
             out,
             false,
-            tr!(
-                "権限: 足りないものがあります({})。`cueferry login` をやり直してください",
-                "Permissions: some are missing ({}). Run `cueferry login` again",
-                missing.join(", ")
+            t!(
+                "cli-permissions-some-are-missing-run-cueferry",
+                missing = missing.join(", ")
             ),
         );
     }
@@ -730,45 +704,34 @@ fn doctor_report(
         let inactive = if v["backend"]["is_active"].as_bool().unwrap_or(false) {
             ""
         } else {
-            tr("(非アクティブ)", " (inactive)")
+            ts!("cli-inactive")
         };
         line(
             out,
             true,
-            tr!(
-                "再生バックエンド: 接続中 [{device}]{inactive}",
-                "Playback backend: connected [{device}]{inactive}"
+            t!(
+                "cli-playback-backend-connected-device-inactive",
+                device = device,
+                inactive = inactive
             ),
         );
     } else {
         line(
             out,
             false,
-            tr(
-                "再生バックエンド: 未接続(Soloist を起動してください)",
-                "Playback backend: not connected (start Soloist)",
-            )
-            .into(),
+            ts!("cli-playback-backend-not-connected-start-soloist").into(),
         );
     }
     match supervisor {
         Some("running") => line(
             out,
             true,
-            tr(
-                "Soloist プロセス: cueferryd が管理しています(実行中)",
-                "Soloist process: managed by cueferryd (running)",
-            )
-            .into(),
+            ts!("cli-soloist-process-managed-by-cueferryd-running").into(),
         ),
         Some("external") => line(
             out,
             true,
-            tr(
-                "Soloist プロセス: 別に起動された Soloist が、同じデータディレクトリを使っています(それを利用します)",
-                "Soloist process: another Soloist is using the same data directory (it will be used)",
-            )
-            .into(),
+            ts!("cli-soloist-process-another-soloist-is-using").into(),
         ),
         Some("restarting") => {
             let reason = v["supervisor_error"]
@@ -778,20 +741,16 @@ fn doctor_report(
             line(
                 out,
                 false,
-                tr!(
-                    "Soloist プロセス: 落ちたため再起動を待っています{reason}",
-                    "Soloist process: crashed, waiting to restart{reason}"
+                t!(
+                    "cli-soloist-process-crashed-waiting-to-restart",
+                    reason = reason
                 ),
             );
         }
         Some("expired") => line(
             out,
             false,
-            tr(
-                "Soloist プロセス: ビルドが失効して終了しました(終了コード 10)。新しいビルドに更新してください",
-                "Soloist process: exited because the build expired (exit code 10). Update to a new build",
-            )
-            .into(),
+            ts!("cli-soloist-process-exited-because-build-expired").into(),
         ),
         _ => {}
     }
@@ -803,25 +762,24 @@ fn doctor_report(
                 "expired" => line(
                     out,
                     false,
-                    tr!(
-                        "Soloist: ビルドが失効しています(期限 {exp})。新しいビルドに更新してください",
-                        "Soloist: the build has expired (expired {exp}). Update to a new build"
-                    ),
+                    t!("cli-soloist-build-has-expired-expired-exp", exp = exp),
                 ),
                 "soon" => line(
                     out,
                     true,
-                    tr!(
-                        "Soloist: 警告: 期限まで あと {days} 日(期限 {exp})。早めに新しいビルドへ更新してください",
-                        "Soloist: warning: {days} days left (expires {exp}). Update to a new build soon"
+                    t!(
+                        "cli-soloist-warning-days-days-left-expires",
+                        days = days,
+                        exp = exp
                     ),
                 ),
                 _ => line(
                     out,
                     true,
-                    tr!(
-                        "Soloist: 期限まで あと {days} 日(期限 {exp})",
-                        "Soloist: {days} days left (expires {exp})"
+                    t!(
+                        "cli-soloist-days-days-left-expires-exp",
+                        days = days,
+                        exp = exp
                     ),
                 ),
             }
@@ -830,10 +788,7 @@ fn doctor_report(
             let _ = writeln!(
                 out,
                 "    {}",
-                tr(
-                    "Soloist: バージョンを読めませんでした(期限は不明)",
-                    "Soloist: could not read the version (expiry unknown)"
-                )
+                ts!("cli-soloist-could-not-read-version-expiry")
             );
         }
         _ => {}
@@ -843,10 +798,7 @@ fn doctor_report(
 
 /// When an operation needs confirmation and `--yes` is absent, do nothing and end as a usage error.
 fn need_yes(json: bool, out: Out<'_>, err: Out<'_>, what: &str) {
-    let message = tr!(
-        "{what}には --yes が必要です(元に戻せない操作のため)。",
-        "{what} requires --yes (the operation cannot be undone)."
-    );
+    let message = t!("cli-what-requires-yes-operation-cannot-be", what = what);
     if json {
         // With --json, errors also go to standard output as JSON (so scripts can read them).
         let _ = writeln!(
@@ -855,7 +807,7 @@ fn need_yes(json: bool, out: Out<'_>, err: Out<'_>, what: &str) {
             json!({"error": {"code": ErrorCode::BadRequest, "message": message}})
         );
     } else {
-        let _ = writeln!(err, "{}{message}", tr("エラー: ", "Error: "));
+        let _ = writeln!(err, "{}{message}", ts!("cli-error"));
     }
 }
 
@@ -895,7 +847,7 @@ async fn playlist_cmd(
             client
                 .mutate("playlist.add", p)
                 .await
-                .map(|v| render(json, out, v, tr("追加しました。", "Added.")))
+                .map(|v| render(json, out, v, ts!("cli-added")))
         }
         PlaylistCmd::Remove {
             playlist,
@@ -908,7 +860,7 @@ async fn playlist_cmd(
                     json,
                     out,
                     err,
-                    tr("プレイリストからの削除", "Removing from a playlist"),
+                    ts!("cli-removing-from-playlist"),
                 ));
             }
             let mut p = json!({"id": playlist, "uris": uris});
@@ -918,7 +870,7 @@ async fn playlist_cmd(
             client
                 .mutate("playlist.remove", p)
                 .await
-                .map(|v| render(json, out, v, tr("削除しました。", "Removed.")))
+                .map(|v| render(json, out, v, ts!("cli-removed")))
         }
         PlaylistCmd::Move {
             playlist,
@@ -934,28 +886,16 @@ async fn playlist_cmd(
             client
                 .mutate("playlist.move", p)
                 .await
-                .map(|v| render(json, out, v, tr("移動しました。", "Moved.")))
+                .map(|v| render(json, out, v, ts!("cli-moved")))
         }
         PlaylistCmd::Delete { playlist, yes } => {
             if !yes {
-                return Err(usage_error(
-                    json,
-                    out,
-                    err,
-                    tr("プレイリストの削除", "Deleting a playlist"),
-                ));
+                return Err(usage_error(json, out, err, ts!("cli-deleting-playlist")));
             }
             client
                 .mutate("playlist.delete", json!({"id": playlist}))
                 .await
-                .map(|v| {
-                    render(
-                        json,
-                        out,
-                        v,
-                        tr("プレイリストを削除しました。", "Playlist deleted."),
-                    )
-                })
+                .map(|v| render(json, out, v, ts!("cli-playlist-deleted")))
         }
         PlaylistCmd::Create {
             name,
@@ -969,15 +909,15 @@ async fn playlist_cmd(
             }
             client.mutate("playlist.create", p).await.map(|v| {
                 let vis = if v["public"].as_bool().unwrap_or(public) {
-                    tr("公開", "public")
+                    ts!("cli-public")
                 } else {
-                    tr("非公開", "private")
+                    ts!("cli-private")
                 };
-                let text = tr!(
-                    "作成しました: {} ({vis}) {}",
-                    "Created: {} ({vis}) {}",
-                    v["name"].as_str().unwrap_or(""),
-                    v["uri"].as_str().unwrap_or("")
+                let text = t!(
+                    "cli-created-vis",
+                    v = v["name"].as_str().unwrap_or(""),
+                    vis = vis,
+                    v2 = v["uri"].as_str().unwrap_or("")
                 );
                 render(json, out, v, &text)
             })
@@ -1021,11 +961,7 @@ async fn library_cmd(
                 let next = v["after"].as_str().map(str::to_string);
                 print_page_items(json, fmt, out, v, 0);
                 if let (false, None, Some(a)) = (json, fmt, next) {
-                    let _ = writeln!(
-                        out,
-                        "{}",
-                        tr!("続き: --after {a}", "Next page: --after {a}")
-                    );
+                    let _ = writeln!(out, "{}", t!("cli-next-page-after", a = a));
                 }
             })
         }
@@ -1037,7 +973,7 @@ async fn library_cmd(
                     json,
                     out,
                     json!({"ok": true}),
-                    tr("ライブラリに保存しました。", "Saved to your library."),
+                    ts!("cli-saved-to-your-library"),
                 )
             }),
         LibraryCmd::Remove { uris, yes } => {
@@ -1046,7 +982,7 @@ async fn library_cmd(
                     json,
                     out,
                     err,
-                    tr("ライブラリからの削除", "Removing from the library"),
+                    ts!("cli-removing-from-library"),
                 ));
             }
             client
@@ -1057,7 +993,7 @@ async fn library_cmd(
                         json,
                         out,
                         json!({"ok": true}),
-                        tr("ライブラリから外しました。", "Removed from your library."),
+                        ts!("cli-removed-from-your-library"),
                     )
                 })
         }
@@ -1071,13 +1007,13 @@ fn print_playlists(json: bool, out: Out<'_>, v: Value, offset: u32) {
     }
     let items = v["items"].as_array().cloned().unwrap_or_default();
     if items.is_empty() {
-        let _ = writeln!(out, "{}", tr("プレイリストがありません。", "No playlists."));
+        let _ = writeln!(out, "{}", ts!("cli-no-playlists"));
     }
     for (i, p) in items.iter().enumerate() {
         let vis = match p["public"].as_bool() {
-            Some(true) => tr("公開", "public"),
-            Some(false) => tr("非公開", "private"),
-            None => tr("公開設定不明", "visibility unknown"),
+            Some(true) => ts!("cli-public"),
+            Some(false) => ts!("cli-private"),
+            None => ts!("cli-visibility-unknown"),
         };
         let count = p["total_items"]
             .as_u64()
@@ -1085,33 +1021,24 @@ fn print_playlists(json: bool, out: Out<'_>, v: Value, offset: u32) {
         let _ = writeln!(
             out,
             "{}",
-            tr!(
-                "{}. {} ({count} 曲, {vis}{}{}) id={}",
-                "{}. {} ({count} tracks, {vis}{}{}) id={}",
-                offset as usize + i + 1,
-                plain(p["name"].as_str().unwrap_or("?")),
-                if p["collaborative"].as_bool().unwrap_or(false) {
-                    tr(", 共同編集", ", collaborative")
+            t!("cli-count-tracks-vis-id", i = offset as usize + i + 1, p = plain(p["name"].as_str().unwrap_or("?")), count = count, vis = vis, else = if p["collaborative"].as_bool().unwrap_or(false) {
+                    ts!("cli-collaborative")
                 } else {
                     ""
-                },
-                // Someone else's playlist can be played but its contents cannot be fetched (a Spotify rule).
+                }, else2 = // Someone else's playlist can be played but its contents cannot be fetched (a Spotify rule).
                 if p["readable"].as_bool() == Some(false) {
-                    tr(", 中身は読めません", ", contents not readable")
+                    ts!("cli-contents-not-readable")
                 } else {
                     ""
-                },
-                plain(p["id"].as_str().unwrap_or("?")),
-            )
+                }, p2 = plain(p["id"].as_str().unwrap_or("?")))
         );
     }
     let _ = writeln!(
         out,
         "{}",
-        tr!(
-            "全 {} 件",
-            "{} in total",
-            v["total"].as_u64().unwrap_or(items.len() as u64)
+        t!(
+            "cli-in-total",
+            u64 = v["total"].as_u64().unwrap_or(items.len() as u64)
         )
     );
 }
@@ -1130,7 +1057,7 @@ fn print_entries(json: bool, fmt: Option<&str>, out: Out<'_>, v: Value) {
         let _ = writeln!(
             out,
             "{}",
-            tr!("全 {} 件", "{} in total", v["total"].as_u64().unwrap_or(0))
+            t!("cli-in-total-2", as_u64 = v["total"].as_u64().unwrap_or(0))
         );
     }
 }
@@ -1153,10 +1080,10 @@ fn print_page_items(json: bool, fmt: Option<&str>, out: Out<'_>, v: Value, offse
         let _ = writeln!(
             out,
             "{}",
-            tr!(
-                "全 {} 件(開始位置 {offset})",
-                "{} in total (offset {offset})",
-                v["total"].as_u64().unwrap_or(0)
+            t!(
+                "cli-in-total-offset-offset",
+                as_u64 = v["total"].as_u64().unwrap_or(0),
+                offset = offset
             )
         );
     }
@@ -1267,10 +1194,7 @@ async fn play_by_name(
     let Some(item) = found["items"].as_array().and_then(|a| a.first()).cloned() else {
         return Err(ClientError::Server(cueferry_proto::ErrorBody {
             code: ErrorCode::NotFound,
-            message: tr!(
-                "「{name}」に一致するものがありません。",
-                "Nothing matches \"{name}\"."
-            ),
+            message: t!("cli-nothing-matches-name", name = name),
         }));
     };
     let Some(uri) = item["uri"]
@@ -1280,11 +1204,7 @@ async fn play_by_name(
     else {
         return Err(ClientError::Server(cueferry_proto::ErrorBody {
             code: ErrorCode::Internal,
-            message: tr(
-                "検索結果に URI がありません",
-                "The search result has no URI",
-            )
-            .to_string(),
+            message: ts!("cli-search-result-has-no-uri").to_string(),
         }));
     };
     client
@@ -1293,8 +1213,8 @@ async fn play_by_name(
         .map(|_| {
             let title = item["name"].as_str().unwrap_or("?");
             let text = match item["detail"].as_str() {
-                Some(d) => tr!("再生します: {title} — {d}", "Playing: {title} — {d}"),
-                None => tr!("再生します: {title}", "Playing: {title}"),
+                Some(d) => t!("cli-playing-title-d", title = title, d = d),
+                None => t!("cli-playing-title", title = title),
             };
             render(
                 json,
@@ -1347,7 +1267,7 @@ fn track_line(view: &tui::app::View) -> String {
         _ => "■",
     };
     match &view.track {
-        None => format!("{icon} {}", tr("再生していません。", "Nothing is playing.")),
+        None => format!("{icon} {}", ts!("cli-nothing-is-playing")),
         Some(t) => {
             let mut s = format!("{icon} {}", plain(&t.name));
             if !t.artists.is_empty() {
@@ -1364,8 +1284,8 @@ fn track_line(view: &tui::app::View) -> String {
 /// The second line: position, device, volume, shuffle, repeat.
 fn detail_line(view: &tui::app::View, elapsed_ms: u64) -> String {
     let dur = view.track.as_ref().map_or(0, |t| t.duration_ms);
-    let on = tr("オン", "on");
-    let off = tr("オフ", "off");
+    let on = ts!("cli-on");
+    let off = ts!("cli-off");
     let device = if view.device_name.is_empty() {
         "-".to_string()
     } else {
@@ -1376,10 +1296,10 @@ fn detail_line(view: &tui::app::View, elapsed_ms: u64) -> String {
         mmss(elapsed_ms),
         mmss(dur),
         device,
-        tr!("音量 {}%", "vol {}%", view.volume),
-        tr("シャッフル", "shuffle"),
+        t!("cli-vol", volume = view.volume),
+        ts!("cli-shuffle"),
         if view.shuffle { on } else { off },
-        tr("リピート", "repeat"),
+        ts!("cli-repeat"),
         view.repeat,
     )
 }
@@ -1452,7 +1372,7 @@ async fn observe(
                 let _ = writeln!(out, "{}", json!({"items": items}));
             } else if view.queue.is_empty() {
                 if fmt.is_none() {
-                    let _ = writeln!(out, "{}", tr("キューは空です。", "The queue is empty."));
+                    let _ = writeln!(out, "{}", ts!("cli-queue-is-empty"));
                 }
             } else {
                 for (i, t) in view.queue.iter().enumerate() {
@@ -1545,7 +1465,7 @@ fn print_search(json: bool, fmt: Option<&str>, out: Out<'_>, v: Value, offset: u
     }
     let items = v["items"].as_array().cloned().unwrap_or_default();
     if items.is_empty() && fmt.is_none() {
-        let _ = writeln!(out, "{}", tr("見つかりませんでした。", "No results."));
+        let _ = writeln!(out, "{}", ts!("cli-no-results"));
     }
     for (i, it) in items.iter().enumerate() {
         print_item_line(out, fmt, u64::from(offset) + i as u64 + 1, it);
@@ -1559,7 +1479,7 @@ fn print_devices(json: bool, out: Out<'_>, v: Value) {
     }
     let devices = v["devices"].as_array().cloned().unwrap_or_default();
     if devices.is_empty() {
-        let _ = writeln!(out, "{}", tr("デバイスがありません。", "No devices."));
+        let _ = writeln!(out, "{}", ts!("cli-no-devices"));
     }
     for d in devices {
         let mark = if d["is_active"].as_bool().unwrap_or(false) {
@@ -1569,7 +1489,7 @@ fn print_devices(json: bool, out: Out<'_>, v: Value) {
         };
         let vol = match d["volume_percent"].as_u64() {
             Some(p) => format!("{p}%"),
-            None => tr("音量なし", "no volume control").to_string(),
+            None => ts!("cli-no-volume-control").to_string(),
         };
         let _ = writeln!(
             out,
@@ -1589,19 +1509,11 @@ fn fail(json: bool, out: Out<'_>, err: Out<'_>, e: ClientError) -> i32 {
         ClientError::Server(b) => (b.code, b.message),
         ClientError::Unavailable(_) => (
             ErrorCode::Unavailable,
-            tr(
-                "cueferryd に接続できません。cueferryd を起動してください。",
-                "Cannot connect to cueferryd. Start cueferryd.",
-            )
-            .to_string(),
+            ts!("cli-cannot-connect-to-cueferryd-start-cueferryd").to_string(),
         ),
         ClientError::OutcomeUnknown => (
             ErrorCode::OutcomeUnknown,
-            tr(
-                "結果が不明です。実行された可能性があるため、状態を確認してから再実行してください。",
-                "The outcome is unknown. It may have been executed; check the state before retrying.",
-            )
-            .to_string(),
+            ts!("cli-outcome-is-unknown-it-may-have").to_string(),
         ),
         ClientError::Io(m) | ClientError::Protocol(m) => (ErrorCode::Internal, m),
         ClientError::Usage => return 1,
@@ -1610,26 +1522,12 @@ fn fail(json: bool, out: Out<'_>, err: Out<'_>, e: ClientError) -> i32 {
         let c = serde_json::to_value(code).unwrap_or(Value::Null);
         let _ = writeln!(out, "{}", json!({"error": {"code": c, "message": message}}));
     } else {
-        let _ = writeln!(err, "{}{message}", tr("エラー: ", "Error: "));
+        let _ = writeln!(err, "{}{message}", ts!("cli-error"));
         if code == ErrorCode::Unauthenticated {
-            let _ = writeln!(
-                err,
-                "{}",
-                tr(
-                    "`cueferry login` でログインしてください。",
-                    "Log in with `cueferry login`."
-                )
-            );
+            let _ = writeln!(err, "{}", ts!("cli-log-in-with-cueferry-login"));
         }
         if code == ErrorCode::Forbidden {
-            let _ = writeln!(
-                err,
-                "{}",
-                tr(
-                    "権限(スコープ)が足りない場合は、`cueferry login` をやり直すと、必要な権限を再度承認できます。",
-                    "If a permission (scope) is missing, run `cueferry login` again to approve the required permissions."
-                )
-            );
+            let _ = writeln!(err, "{}", ts!("cli-if-permission-scope-is-missing-run"));
         }
     }
     code.exit_code()
@@ -1652,40 +1550,22 @@ async fn login(
         let _ = writeln!(
             note,
             "{}",
-            tr(
-                "ブラウザを開きました。Spotify で承認してください。",
-                "Opened the browser. Approve the request on Spotify."
-            )
+            ts!("cli-opened-browser-approve-request-on-spotify")
         );
     } else {
         // To keep the Client ID off the screen, the URL is written to a file only the user can read.
         let dir = std::env::var("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
         match dir
-            .map_err(|_| {
-                std::io::Error::other(tr(
-                    "XDG_RUNTIME_DIR が未設定です",
-                    "XDG_RUNTIME_DIR is not set",
-                ))
-            })
+            .map_err(|_| std::io::Error::other(ts!("cli-xdg-runtime-dir-is-not-set")))
             .and_then(|d| write_url_file(&d, &url))
         {
             Ok(p) => {
                 url_file = Some(p.clone());
-                let _ = writeln!(
-                    note,
-                    "{}",
-                    tr(
-                        "ブラウザを開けませんでした。次のファイルの URL をブラウザで開いてください:",
-                        "Could not open the browser. Open the URL in this file with a browser:"
-                    )
-                );
+                let _ = writeln!(note, "{}", ts!("cli-could-not-open-browser-open-url"));
                 let _ = writeln!(note, "  {}", p.display());
             }
             Err(e) => {
-                return Err(ClientError::Io(tr!(
-                    "URL を渡せません: {e}",
-                    "Cannot hand over the URL: {e}"
-                )));
+                return Err(ClientError::Io(t!("cli-cannot-hand-over-url-e", e = e)));
             }
         }
     }
@@ -1698,18 +1578,13 @@ async fn login(
         };
         match s["state"].as_str() {
             Some("done") => {
-                render(
-                    json,
-                    out,
-                    json!({"ok": true}),
-                    tr("ログインしました。", "Logged in."),
-                );
+                render(json, out, json!({"ok": true}), ts!("cli-logged-in-2"));
                 break Ok(());
             }
             Some("failed") => {
                 let m = s["error"]
                     .as_str()
-                    .unwrap_or(tr("ログインに失敗しました", "Login failed"))
+                    .unwrap_or(ts!("cli-login-failed"))
                     .to_string();
                 break Err(ClientError::Server(cueferry_proto::ErrorBody {
                     code: ErrorCode::Unauthenticated,
@@ -1721,21 +1596,13 @@ async fn login(
             _ => {
                 break Err(ClientError::Server(cueferry_proto::ErrorBody {
                     code: ErrorCode::Unavailable,
-                    message: tr(
-                        "ログインの試行が失われました(cueferryd が再起動した可能性があります)。もう一度 `cueferry login` を実行してください。",
-                        "The login attempt was lost (cueferryd may have restarted). Run `cueferry login` again.",
-                    )
-                    .into(),
+                    message: ts!("cli-login-attempt-was-lost-cueferryd-may").into(),
                 }));
             }
         }
         if tokio::time::Instant::now() >= deadline {
             break Err(ClientError::Io(
-                tr(
-                    "ログインの完了を待ちきれませんでした",
-                    "Timed out waiting for the login to finish",
-                )
-                .into(),
+                ts!("cli-timed-out-waiting-for-login-to").into(),
             ));
         }
         tokio::time::sleep(Duration::from_millis(300)).await;

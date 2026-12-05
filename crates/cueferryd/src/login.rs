@@ -6,7 +6,7 @@ use cueferry_core::loopback::{LoginError, wait_for_callback};
 use cueferry_core::pkce;
 use cueferry_core::store::TokenStore;
 use cueferry_core::token::{AuthError, exchange_code, unix_now};
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -113,17 +113,14 @@ impl<S: TokenStore + Send + Sync + 'static> LoginController<S> {
                 )
                 .await
                 .map_err(auth_message)?;
-                tokens.replace_tokens(t).await.map_err(|_| {
-                    tr("トークンを保存できません", "Cannot save the tokens").to_string()
-                })
+                tokens
+                    .replace_tokens(t)
+                    .await
+                    .map_err(|_| ts!("d-cannot-save-tokens").to_string())
             });
             let outcome = match inner.await {
                 Ok(r) => r,
-                Err(_) => Err(tr(
-                    "ログイン処理が異常終了しました",
-                    "The login process ended abnormally",
-                )
-                .to_string()),
+                Err(_) => Err(ts!("d-login-process-ended-abnormally").to_string()),
             };
             *state.lock().unwrap_or_else(|e| e.into_inner()) = match outcome {
                 Ok(()) => LoginState::Done,
@@ -145,49 +142,20 @@ fn safe_code(c: &str) -> String {
 
 fn login_message(e: LoginError) -> String {
     match e {
-        LoginError::Timeout => tr(
-            "期限内に認可が完了しませんでした",
-            "Authorization did not complete in time",
-        )
-        .into(),
-        LoginError::Denied(c) => tr!(
-            "認可が拒否されました({})",
-            "Authorization was denied ({})",
-            safe_code(&c)
-        ),
-        LoginError::Io(_) => tr(
-            "ログインの待ち受けに失敗しました",
-            "Failed to listen for the login",
-        )
-        .into(),
+        LoginError::Timeout => ts!("core-authorization-did-not-complete-in-time").into(),
+        LoginError::Denied(c) => t!("d-authorization-was-denied", c = safe_code(&c)),
+        LoginError::Io(_) => ts!("d-failed-to-listen-for-login").into(),
     }
 }
 
 fn auth_message(e: AuthError) -> String {
     match e {
-        AuthError::InvalidGrant(_) => tr(
-            "認可コードが無効です(invalid_grant)",
-            "The authorization code is invalid (invalid_grant)",
-        )
-        .into(),
+        AuthError::InvalidGrant(_) => ts!("d-authorization-code-is-invalid-invalid-grant").into(),
         AuthError::Rejected { error, .. } => {
-            tr!(
-                "トークンの交換が拒否されました({})",
-                "The token exchange was rejected ({})",
-                safe_code(&error)
-            )
+            t!("d-token-exchange-was-rejected", error = safe_code(&error))
         }
-        AuthError::Server(s) => tr!(
-            "Spotify のサーバーエラー(HTTP {s})",
-            "Spotify server error (HTTP {s})"
-        ),
-        AuthError::Network(_) => {
-            tr("認証サーバーに届きません", "Cannot reach the auth server").into()
-        }
-        AuthError::BadResponse(_) => tr(
-            "認証サーバーの応答が想定外です",
-            "Unexpected response from the auth server",
-        )
-        .into(),
+        AuthError::Server(s) => t!("core-spotify-server-error-http-s", s = s),
+        AuthError::Network(_) => ts!("d-cannot-reach-auth-server").into(),
+        AuthError::BadResponse(_) => ts!("d-unexpected-response-from-auth-server").into(),
     }
 }

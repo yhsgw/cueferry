@@ -7,7 +7,7 @@ use crate::soloist::{CommandError, SoloistHandle};
 use cueferry_core::api::{ApiClient, ApiError, SearchKind};
 use cueferry_core::auth::{TokenError, TokenManager};
 use cueferry_core::store::TokenStore;
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use cueferry_proto::{ErrorCode, Request};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -155,23 +155,18 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             .as_u64()
             .filter(|i| *i < cueferry_proto::SKIP_TO_MAX_ROWS as u64)
             .ok_or_else(|| {
-                bad(&tr!(
-                    "index は 0〜{} の整数で指定してください",
-                    "index must be an integer from 0 to {}",
-                    cueferry_proto::SKIP_TO_MAX_ROWS as u64 - 1
+                bad(&t!(
+                    "d-index-must-be-integer-from-0",
+                    u64 = cueferry_proto::SKIP_TO_MAX_ROWS as u64 - 1
                 ))
             })?;
         let uri = p["uri"]
             .as_str()
-            .ok_or_else(|| bad(tr("uri は文字列で指定してください", "uri must be a string")))?;
+            .ok_or_else(|| bad(ts!("d-uri-must-be-string")))?;
         let hub = self.hub.as_ref().ok_or_else(|| {
             (
                 ErrorCode::Unavailable,
-                tr(
-                    "再生状態を取得できないため、キューの曲を確認できません",
-                    "The playback state is not available, so the queue cannot be checked",
-                )
-                .into(),
+                ts!("d-playback-state-is-not-available-so").into(),
             )
         })?;
         let _one_at_a_time = self.skip_lock.lock().await;
@@ -182,11 +177,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         if !queue_row_is(&state, remote, index as usize, uri) {
             return Err((
                 ErrorCode::NotFound,
-                tr(
-                    "キューが更新されたか、まだ読み込まれていません。もう一度選んでください",
-                    "The queue has changed or is not loaded yet. Choose again",
-                )
-                .into(),
+                ts!("d-queue-has-changed-or-is-not").into(),
             ));
         }
         let total = index + 1;
@@ -199,9 +190,11 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             };
             if let Err((code, msg)) = r {
                 let msg = if done > 0 {
-                    tr!(
-                        "{msg}({done} / {total} 曲分で止まりました。途中までです。状態を確認してください)",
-                        "{msg} (stopped after {done} of {total} skips; check the state)"
+                    t!(
+                        "d-msg-stopped-after-done-of-total",
+                        msg = msg,
+                        done = done,
+                        total = total
                     )
                 } else {
                     msg
@@ -220,11 +213,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         let b = self.backend.as_ref().ok_or_else(|| {
             (
                 ErrorCode::Unavailable,
-                tr(
-                    "再生バックエンドが未構成です",
-                    "The playback backend is not configured",
-                )
-                .into(),
+                ts!("d-playback-backend-is-not-configured").into(),
             )
         })?;
         b.command(command, params).await.map_err(map_command_error)
@@ -237,17 +226,11 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             Err(TokenError::NeedsLogin) => (json!(false), Value::Null),
             Err(TokenError::Auth(_)) => (
                 Value::Null,
-                json!(tr(
-                    "Spotify の認証サーバーに届きません(通信を確認してください)",
-                    "Cannot reach the Spotify auth server (check the network)"
-                )),
+                json!(ts!("d-cannot-reach-spotify-auth-server-check")),
             ),
             Err(TokenError::Store(_)) => (
                 Value::Null,
-                json!(tr(
-                    "トークンの保存先(キーリング)を使えません(ロックを確認してください)",
-                    "Cannot use the token store (keyring); check that it is unlocked"
-                )),
+                json!(ts!("d-cannot-use-token-store-keyring-check")),
             ),
         };
         // Permissions added by an upgrade are missing from a login made before it.
@@ -314,11 +297,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         self.api.as_deref().ok_or_else(|| {
             (
                 ErrorCode::Unavailable,
-                tr(
-                    "API クライアントが未構成です",
-                    "The API client is not configured",
-                )
-                .into(),
+                ts!("d-api-client-is-not-configured").into(),
             )
         })
     }
@@ -331,20 +310,13 @@ fn map_token_error(e: TokenError) -> HandlerError {
     match e {
         TokenError::NeedsLogin => (
             ErrorCode::Unauthenticated,
-            tr("ログインが必要です", "Login required").into(),
+            ts!("core-login-required").into(),
         ),
         TokenError::Auth(_) => (
             ErrorCode::Unavailable,
-            tr(
-                "Spotify の認証サーバーに届きません",
-                "Cannot reach the Spotify auth server",
-            )
-            .into(),
+            ts!("core-cannot-reach-spotify-auth-server").into(),
         ),
-        TokenError::Store(_) => (
-            ErrorCode::Internal,
-            tr("トークンの保存先を使えません", "Cannot use the token store").into(),
-        ),
+        TokenError::Store(_) => (ErrorCode::Internal, ts!("d-cannot-use-token-store").into()),
     }
 }
 
@@ -391,10 +363,10 @@ fn bad(msg: &str) -> HandlerError {
 }
 
 fn str_param<'a>(p: &'a Value, key: &str) -> Result<&'a str, HandlerError> {
-    p[key].as_str().filter(|s| !s.is_empty()).ok_or((
-        ErrorCode::BadRequest,
-        tr!("{key} が必要です", "{key} is required"),
-    ))
+    p[key]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or((ErrorCode::BadRequest, t!("d-key-is-required", key = key)))
 }
 
 /// A playlist specifier. Accepts an ID or `spotify:playlist:<id>` (the contents are validated in the API layer).
@@ -402,7 +374,7 @@ fn playlist_id(p: &Value) -> Result<String, HandlerError> {
     let raw = p["id"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| bad(tr("id が必要です", "id is required")))?;
+        .ok_or_else(|| bad(ts!("d-id-is-required")))?;
     Ok(raw
         .strip_prefix("spotify:playlist:")
         .unwrap_or(raw)
@@ -414,7 +386,7 @@ fn id_param(p: &Value, kind: &str) -> Result<String, HandlerError> {
     let raw = p["id"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| bad(tr("id が必要です", "id is required")))?;
+        .ok_or_else(|| bad(ts!("d-id-is-required")))?;
     Ok(raw
         .strip_prefix(&format!("spotify:{kind}:"))
         .unwrap_or(raw)
@@ -424,15 +396,12 @@ fn id_param(p: &Value, kind: &str) -> Result<String, HandlerError> {
 fn uris_param(p: &Value) -> Result<Vec<String>, HandlerError> {
     let a = p["uris"]
         .as_array()
-        .ok_or_else(|| bad(tr("uris が必要です(配列)", "uris is required (an array)")))?;
+        .ok_or_else(|| bad(ts!("d-uris-is-required-array")))?;
     a.iter()
         .map(|v| {
-            v.as_str().map(str::to_string).ok_or_else(|| {
-                bad(tr(
-                    "uris は文字列の配列です",
-                    "uris must be an array of strings",
-                ))
-            })
+            v.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| bad(ts!("d-uris-must-be-array-of-strings")))
         })
         .collect()
 }
@@ -449,12 +418,7 @@ fn opt_u32(p: &Value, key: &str) -> Result<Option<u32>, HandlerError> {
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
             .map(Some)
-            .ok_or_else(|| {
-                bad(&tr!(
-                    "{key} は 0 以上の整数にしてください",
-                    "{key} must be an integer of 0 or more"
-                ))
-            }),
+            .ok_or_else(|| bad(&t!("d-key-must-be-integer-of-0", key = key))),
     }
 }
 
@@ -462,12 +426,10 @@ fn opt_u32(p: &Value, key: &str) -> Result<Option<u32>, HandlerError> {
 fn opt_str<'a>(p: &'a Value, key: &str) -> Result<Option<&'a str>, HandlerError> {
     match p.get(key) {
         None => Ok(None),
-        Some(v) => v.as_str().map(Some).ok_or_else(|| {
-            bad(&tr!(
-                "{key} は文字列にしてください",
-                "{key} must be a string"
-            ))
-        }),
+        Some(v) => v
+            .as_str()
+            .map(Some)
+            .ok_or_else(|| bad(&t!("d-key-must-be-string", key = key))),
     }
 }
 
@@ -477,10 +439,7 @@ fn parse_kind(p: &Value) -> Result<SearchKind, HandlerError> {
         "album" => Ok(SearchKind::Album),
         "artist" => Ok(SearchKind::Artist),
         "playlist" => Ok(SearchKind::Playlist),
-        _ => Err((
-            ErrorCode::BadRequest,
-            tr("kind が不正です", "Invalid kind").into(),
-        )),
+        _ => Err((ErrorCode::BadRequest, ts!("d-invalid-kind").into())),
     }
 }
 
@@ -503,16 +462,13 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 let login = self.login.as_ref().ok_or_else(|| {
                     (
                         ErrorCode::Unavailable,
-                        tr("ログインが未構成です", "Login is not configured").into(),
+                        ts!("d-login-is-not-configured").into(),
                     )
                 })?;
                 let url = login.start().await.map_err(|e| match e {
                     LoginStartError::Bind(m) => (
                         ErrorCode::Unavailable,
-                        tr!(
-                            "ログインの待ち受けを開始できません(ポート使用中?): {m}",
-                            "Cannot start listening for the login (is the port in use?): {m}"
-                        ),
+                        t!("d-cannot-start-listening-for-login-is", m = m),
                     ),
                 })?;
                 Ok(json!({"url": url}))
@@ -521,7 +477,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 let login = self.login.as_ref().ok_or_else(|| {
                     (
                         ErrorCode::Unavailable,
-                        tr("ログインが未構成です", "Login is not configured").into(),
+                        ts!("d-login-is-not-configured").into(),
                     )
                 })?;
                 Ok(match login.status() {
@@ -555,10 +511,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             "playback.play" => {
                 // If `uri` is present, reject it unless it is a string (do not treat a mistake as a resume).
                 if p.get("uri").is_some() && !p["uri"].is_string() {
-                    return Err(bad(tr(
-                        "uri は文字列で指定してください",
-                        "uri must be a string",
-                    )));
+                    return Err(bad(ts!("d-uri-must-be-string")));
                 }
                 match p["uri"].as_str() {
                     Some(uri) => {
@@ -566,10 +519,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                         if !cueferry_core::api::valid_playable_uri(uri)
                             && !cueferry_core::api::valid_context_uri(uri)
                         {
-                            return Err(bad(tr(
-                                "uri は spotify:track|episode|album|artist|playlist|show:... にしてください",
-                                "uri must be spotify:track|episode|album|artist|playlist|show:...",
-                            )));
+                            return Err(bad(ts!("d-uri-must-be-spotify-track-episode")));
                         }
                         if self.use_remote().await {
                             return self.remote_op(Op::Play(Some(uri.to_string()))).await;
@@ -613,7 +563,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             "playback.seek" => {
                 let ms = p["position_ms"]
                     .as_u64()
-                    .ok_or_else(|| bad(tr("position_ms が必要です", "position_ms is required")))?;
+                    .ok_or_else(|| bad(ts!("d-position-ms-is-required")))?;
                 if self.use_remote().await {
                     return self.remote_op(Op::Seek(ms)).await;
                 }
@@ -628,17 +578,12 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                     (Some(_), None) => p["volume"]
                         .as_u64()
                         .filter(|v| *v <= 100)
-                        .ok_or_else(|| bad(tr("volume は 0〜100 です", "volume must be 0-100")))?,
+                        .ok_or_else(|| bad(ts!("d-volume-must-be-0-100")))?,
                     (None, Some(_)) => {
                         let d = p["delta"]
                             .as_i64()
                             .filter(|d| (-100..=100).contains(d))
-                            .ok_or_else(|| {
-                                bad(tr(
-                                    "delta は -100〜100 の整数です",
-                                    "delta must be an integer from -100 to 100",
-                                ))
-                            })?;
+                            .ok_or_else(|| bad(ts!("d-delta-must-be-integer-from-100")))?;
                         let base = match &remote {
                             Some(pl) => pl["device"]["volume_percent"].as_u64(),
                             None => self.hub.as_ref().and_then(|h| {
@@ -649,20 +594,13 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                         .ok_or_else(|| {
                             (
                                 ErrorCode::Unavailable,
-                                tr(
-                                    "現在の音量を取得できないため、音量を変えられません",
-                                    "The volume cannot be changed because the current volume is unknown",
-                                )
-                                .to_string(),
+                                ts!("d-volume-cannot-be-changed-because-current").to_string(),
                             )
                         })?;
                         (base as i64 + d).clamp(0, 100) as u64
                     }
                     _ => {
-                        return Err(bad(tr(
-                            "volume か delta のどちらか1つを指定してください",
-                            "Specify exactly one of volume and delta",
-                        )));
+                        return Err(bad(ts!("d-specify-exactly-one-of-volume-and")));
                     }
                 };
                 if remote.is_some() {
@@ -674,7 +612,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             "playback.shuffle" => {
                 let on = p["enabled"]
                     .as_bool()
-                    .ok_or_else(|| bad(tr("enabled が必要です", "enabled is required")))?;
+                    .ok_or_else(|| bad(ts!("d-enabled-is-required")))?;
                 if self.use_remote().await {
                     return self.remote_op(Op::Shuffle(on)).await;
                 }
@@ -689,10 +627,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                     Some("context") => (true, false),
                     Some("track") => (false, true),
                     _ => {
-                        return Err(bad(tr(
-                            "mode は off / context / track です",
-                            "mode must be off / context / track",
-                        )));
+                        return Err(bad(ts!("d-mode-must-be-off-context-track")));
                     }
                 };
                 if self.use_remote().await {
@@ -715,10 +650,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                     if let Err((code, msg)) = self.backend_cmd(cmd, json!({"enabled": en})).await {
                         // If the second fails, the first has already taken effect. Tell the user it is a partial state.
                         let msg = if i > 0 {
-                            tr!(
-                                "{msg}(リピートの切り替えが途中までです。状態を確認してください)",
-                                "{msg} (the repeat change is only partly applied; check the state)"
-                            )
+                            t!("d-msg-repeat-change-is-only-partly", msg = msg)
                         } else {
                             msg
                         };
@@ -735,7 +667,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 if named.is_empty() {
                     return Err((
                         ErrorCode::NotFound,
-                        tr("その名前のデバイスがありません", "No device with that name").into(),
+                        ts!("d-no-device-with-that-name").into(),
                     ));
                 }
                 // If devices share a name, choose one that can be controlled. If several can be controlled, it is ambiguous, so reject it.
@@ -744,27 +676,18 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                     [] => {
                         return Err((
                             ErrorCode::Forbidden,
-                            tr(
-                                "そのデバイスは制御できません(制限あり)",
-                                "That device cannot be controlled (restricted)",
-                            )
-                            .into(),
+                            ts!("d-that-device-cannot-be-controlled-restricted").into(),
                         ));
                     }
                     [one] => **one,
                     _ => {
-                        return Err(bad(tr(
-                            "同じ名前のデバイスが複数あります。名前を変えるか、片方を切断してください",
-                            "Multiple devices have the same name. Rename one or disconnect one",
-                        )));
+                        return Err(bad(ts!("d-multiple-devices-have-same-name-rename")));
                     }
                 };
-                let id = d.id.as_deref().ok_or_else(|| {
-                    (
-                        ErrorCode::NotFound,
-                        tr("デバイスの ID を取得できません", "Cannot get the device ID").into(),
-                    )
-                })?;
+                let id = d
+                    .id
+                    .as_deref()
+                    .ok_or_else(|| (ErrorCode::NotFound, ts!("d-cannot-get-device-id").into()))?;
                 // Like the official app: if something is playing now, keep playing on the new device
                 // (Spotify stops the old one). If paused or idle, `play: false` keeps it that way.
                 // If the state cannot be read, do not guess: switch without starting sound.
@@ -815,10 +738,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                         // (the contents of a playlist you neither own nor collaborate on cannot be fetched).
                         ApiError::Forbidden(m) if !m.to_lowercase().contains("scope") => (
                             ErrorCode::ContentUnavailable,
-                            tr!(
-                                "このプレイリストの中身は取得できません。Spotify の仕様で、自分が所有または共同編集するものだけ取得できます。再生はできます: cueferry play spotify:playlist:{id}",
-                                "This playlist's contents cannot be retrieved. By Spotify's design, only playlists you own or collaborate on can be read. You can still play it: cueferry play spotify:playlist:{id}"
-                            ),
+                            t!("d-this-playlist-s-contents-cannot-be", id = id),
                         ),
                         e => map_api_error(e),
                     })?;
@@ -847,22 +767,17 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             }
             "playlist.move" => {
                 let id = playlist_id(p)?;
-                let from = opt_u32(p, "from")?
-                    .ok_or_else(|| bad(tr("from が必要です", "from is required")))?;
-                let to =
-                    opt_u32(p, "to")?.ok_or_else(|| bad(tr("to が必要です", "to is required")))?;
+                let from = opt_u32(p, "from")?.ok_or_else(|| bad(ts!("d-from-is-required")))?;
+                let to = opt_u32(p, "to")?.ok_or_else(|| bad(ts!("d-to-is-required")))?;
                 let count = u32_param(p, "count", 1)?;
                 if count == 0 {
-                    return Err(bad(tr(
-                        "count は 1 以上にしてください",
-                        "count must be 1 or more",
-                    )));
+                    return Err(bad(ts!("d-count-must-be-1-or-more")));
                 }
                 // The user's value is the "position after the move". The API's `insert_before` is a position in the original order,
                 // so when moving later, shift it later by the number of items moved (reject a value that overflows).
                 let insert_before = if to > from {
                     to.checked_add(count)
-                        .ok_or_else(|| bad(tr("to が大きすぎます", "to is too large")))?
+                        .ok_or_else(|| bad(ts!("d-to-is-too-large")))?
                 } else {
                     to
                 };
@@ -884,12 +799,9 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             "playlist.create" => {
                 let name = str_param(p, "name")?;
                 // The visibility is required. Do not treat omission as public.
-                let public = p["public"].as_bool().ok_or_else(|| {
-                    bad(tr(
-                        "public(true か false)を明示してください",
-                        "Specify public explicitly (true or false)",
-                    ))
-                })?;
+                let public = p["public"]
+                    .as_bool()
+                    .ok_or_else(|| bad(ts!("d-specify-public-explicitly-true-or-false")))?;
                 let created = self
                     .api()?
                     .create_playlist(name, public, opt_str(p, "description")?)
@@ -976,10 +888,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                     .map_err(map_api_error)?;
                 Ok(json!({"saved": saved}))
             }
-            _ => Err((
-                ErrorCode::UnknownMethod,
-                tr("未対応のメソッドです", "Unsupported method").into(),
-            )),
+            _ => Err((ErrorCode::UnknownMethod, ts!("d-unsupported-method").into())),
         }
     }
 }

@@ -193,6 +193,31 @@ pub fn t(key: &str, args: Option<&catalog::FluentArgs>) -> String {
     catalog::embedded().format(lang().code(), key, args)
 }
 
+/// A message without arguments as a `&'static str` (for places that need `&str`, such as tuples of labels).
+/// Each (language, key) is formatted once and kept for the life of the process. Prefer the `ts!` macro.
+pub fn ts(key: &'static str) -> &'static str {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<(&'static str, &'static str), &'static str>>> =
+        OnceLock::new();
+    let code = lang().code();
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    cache
+        .entry((code, key))
+        .or_insert_with(|| Box::leak(t(key, None).into_boxed_str()))
+}
+
+/// `ts!("key")`: see `ts`.
+#[macro_export]
+macro_rules! ts {
+    ($key:literal) => {
+        $crate::ts($key)
+    };
+}
+
 /// `t!("greet", name = who)`: a catalog message in the current language.
 #[macro_export]
 macro_rules! t {
@@ -201,8 +226,34 @@ macro_rules! t {
     };
     ($key:literal, $($name:ident = $value:expr),+ $(,)?) => {{
         let mut args = $crate::catalog::FluentArgs::new();
-        $(args.set(stringify!($name), $value);)+
+        $(args.set(stringify!($name), {
+            #[allow(unused_imports)]
+            use $crate::catalog::{ViaDisplay, ViaToArg};
+            (&$crate::catalog::Wrap(&$value)).via()
+        });)+
         $crate::t($key, Some(&args))
+    }};
+}
+
+/// Like `t`, but in the given language (for example, to guide the user in the new language right after switching).
+pub fn t_in(lang: Lang, key: &str, args: Option<&catalog::FluentArgs>) -> String {
+    catalog::embedded().format(lang.code(), key, args)
+}
+
+/// `t_in!(lang, "key", name = value)`: see `t_in`.
+#[macro_export]
+macro_rules! t_in {
+    ($lang:expr, $key:literal) => {
+        $crate::t_in($lang, $key, None)
+    };
+    ($lang:expr, $key:literal, $($name:ident = $value:expr),+ $(,)?) => {{
+        let mut args = $crate::catalog::FluentArgs::new();
+        $(args.set(stringify!($name), {
+            #[allow(unused_imports)]
+            use $crate::catalog::{ViaDisplay, ViaToArg};
+            (&$crate::catalog::Wrap(&$value)).via()
+        });)+
+        $crate::t_in($lang, $key, Some(&args))
     }};
 }
 
@@ -374,6 +425,33 @@ mod tests {
         };
         assert_eq!(t!("lang-name"), want);
         assert_eq!(t!("no-such-key"), "no-such-key");
+    }
+
+    #[test]
+    fn t_args_accept_display_values_and_keep_numbers() {
+        // `lang-name` has no variables, so extra args are ignored; this checks that the conversions compile and run.
+        let err = std::io::Error::other("boom");
+        let path = std::path::Path::new("/x");
+        let _ = t!(
+            "lang-name",
+            e = err,
+            p = path.display(),
+            n = 3usize,
+            s = "x",
+            o = String::new()
+        );
+    }
+
+    #[test]
+    fn ts_returns_a_static_str_that_follows_the_language() {
+        let ja = with_lang(Lang::Ja, async { ts!("lang-name") });
+        let en = with_lang(Lang::En, async { ts!("lang-name") });
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (ja, en) = rt.block_on(async { (ja.await, en.await) });
+        assert_eq!((ja, en), ("日本語", "English"));
+        assert_eq!(ts!("no-such-key"), "no-such-key");
     }
 
     #[test]

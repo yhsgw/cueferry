@@ -6,7 +6,7 @@
 //! - The destination is `ws.addr` and `ws.port` in the data directory. It never connects to anything other than loopback.
 
 use crate::hub::Hub;
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -172,46 +172,19 @@ pub enum CommandError {
 impl std::fmt::Display for CommandError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotConnected => write!(
-                f,
-                "{}",
-                tr(
-                    "再生バックエンド(Soloist)に接続していません",
-                    "Not connected to the playback backend (Soloist)"
-                )
-            ),
-            Self::Rejected(m) => write!(
-                f,
-                "{}",
-                tr!(
-                    "再生バックエンドが拒否しました: {m}",
-                    "The playback backend rejected the command: {m}"
-                )
-            ),
-            Self::Timeout => write!(
-                f,
-                "{}",
-                tr(
-                    "再生バックエンドからの応答がありません(実行された可能性があります)",
-                    "No response from the playback backend (the command may have been executed)"
-                )
-            ),
+            Self::NotConnected => {
+                write!(f, "{}", ts!("d-not-connected-to-playback-backend-soloist"))
+            }
+            Self::Rejected(m) => {
+                write!(f, "{}", t!("d-playback-backend-rejected-command-m", m = m))
+            }
+            Self::Timeout => write!(f, "{}", ts!("d-no-response-from-playback-backend-command")),
             Self::Lost => write!(
                 f,
                 "{}",
-                tr(
-                    "再生バックエンドとの接続が切れました(実行された可能性があります)",
-                    "Lost the connection to the playback backend (the command may have been executed)"
-                )
+                ts!("d-lost-connection-to-playback-backend-command")
             ),
-            Self::Busy => write!(
-                f,
-                "{}",
-                tr(
-                    "再生バックエンドが前の操作で混み合っています(実行していません)",
-                    "The playback backend is busy with a previous operation (not executed)"
-                )
-            ),
+            Self::Busy => write!(f, "{}", ts!("d-playback-backend-is-busy-with-previous")),
         }
     }
 }
@@ -297,19 +270,15 @@ async fn connect(data_dir: &Path) -> Result<Ws, String> {
     let ip: IpAddr = addr
         .trim()
         .parse()
-        .map_err(|_| tr("ws.addr が不正です", "ws.addr is invalid").to_string())?;
+        .map_err(|_| ts!("d-ws-addr-is-invalid").to_string())?;
     // A WebSocket without authentication, so it never connects to anything other than loopback.
     if !ip.is_loopback() {
-        return Err(tr(
-            "ws.addr がループバックではありません",
-            "ws.addr is not a loopback address",
-        )
-        .into());
+        return Err(ts!("d-ws-addr-is-not-loopback-address").into());
     }
     let port: u16 = port
         .trim()
         .parse()
-        .map_err(|_| tr("ws.port が不正です", "ws.port is invalid").to_string())?;
+        .map_err(|_| ts!("d-ws-port-is-invalid").to_string())?;
     let url = format!("ws://{}", std::net::SocketAddr::new(ip, port));
     match tokio::time::timeout(
         Duration::from_secs(3),
@@ -319,7 +288,7 @@ async fn connect(data_dir: &Path) -> Result<Ws, String> {
     {
         Ok(Ok((ws, _))) => Ok(ws),
         Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err(tr("接続がタイムアウトしました", "The connection timed out").into()),
+        Err(_) => Err(ts!("d-connection-timed-out").into()),
     }
 }
 

@@ -7,7 +7,7 @@
 
 use crate::auth::{TokenError, TokenManager};
 use crate::store::TokenStore;
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::Arc;
@@ -144,116 +144,42 @@ pub enum ApiError {
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NeedsLogin => write!(f, "{}", tr("ログインが必要です", "Login required")),
-            Self::Unauthorized => write!(
-                f,
-                "{}",
-                tr(
-                    "認証に失敗しました。再ログインしてください",
-                    "Authentication failed. Log in again"
-                )
-            ),
-            Self::Forbidden(m) => write!(
-                f,
-                "{}",
-                tr!("許可されていません(403): {m}", "Not allowed (403): {m}")
-            ),
-            Self::NoActiveDevice => write!(
-                f,
-                "{}",
-                tr(
-                    "アクティブな再生デバイスがありません",
-                    "No active playback device"
-                )
-            ),
-            Self::NotFound => write!(f, "{}", tr("見つかりません(404)", "Not found (404)")),
-            Self::InvalidInput => write!(
-                f,
-                "{}",
-                tr(
-                    "入力の形式が正しくありません",
-                    "The input format is invalid"
-                )
-            ),
+            Self::NeedsLogin => write!(f, "{}", ts!("core-login-required")),
+            Self::Unauthorized => write!(f, "{}", ts!("core-authentication-failed-log-in-again")),
+            Self::Forbidden(m) => write!(f, "{}", t!("core-not-allowed-403-m", m = m)),
+            Self::NoActiveDevice => write!(f, "{}", ts!("core-no-active-playback-device")),
+            Self::NotFound => write!(f, "{}", ts!("core-not-found-404")),
+            Self::InvalidInput => write!(f, "{}", ts!("core-input-format-is-invalid")),
             Self::RateLimited {
                 retry_after_secs,
                 quota_exceeded,
             } => {
                 if *quota_exceeded {
-                    write!(
-                        f,
-                        "{}",
-                        tr(
-                            "アプリの利用枠を超えました(QUOTA_EXCEEDED)。時間をおいてください",
-                            "The app's quota is exceeded (QUOTA_EXCEEDED). Wait a while"
-                        )
-                    )
+                    write!(f, "{}", ts!("core-app-s-quota-is-exceeded-quota"))
                 } else if let Some(s) = retry_after_secs {
-                    write!(
-                        f,
-                        "{}",
-                        tr!(
-                            "リクエストが多すぎます。{s} 秒後に再試行してください",
-                            "Too many requests. Retry in {s} s"
-                        )
-                    )
+                    write!(f, "{}", t!("core-too-many-requests-retry-in-s", s = s))
                 } else {
-                    write!(
-                        f,
-                        "{}",
-                        tr(
-                            "リクエストが多すぎます。しばらくしてください",
-                            "Too many requests. Wait a while"
-                        )
-                    )
+                    write!(f, "{}", ts!("core-too-many-requests-wait-while"))
                 }
             }
-            Self::Server(s) => write!(
-                f,
-                "{}",
-                tr!(
-                    "Spotify のサーバーエラー(HTTP {s})",
-                    "Spotify server error (HTTP {s})"
-                )
-            ),
-            Self::Network(m) => write!(
-                f,
-                "{}",
-                tr!("通信に失敗しました: {m}", "Communication failed: {m}")
-            ),
-            Self::OutcomeUnknown => write!(
-                f,
-                "{}",
-                tr(
-                    "結果が不明です(実行された可能性があります)",
-                    "The outcome is unknown (it may have been executed)"
-                )
-            ),
-            Self::BadResponse(m) => write!(
-                f,
-                "{}",
-                tr!("想定外の応答です: {m}", "Unexpected response: {m}")
-            ),
+            Self::Server(s) => write!(f, "{}", t!("core-spotify-server-error-http-s", s = s)),
+            Self::Network(m) => write!(f, "{}", t!("core-communication-failed-m", m = m)),
+            Self::OutcomeUnknown => write!(f, "{}", ts!("core-outcome-is-unknown-it-may-have")),
+            Self::BadResponse(m) => write!(f, "{}", t!("core-unexpected-response-m", m = m)),
             Self::Rejected { status, message } => {
                 write!(
                     f,
                     "{}",
-                    tr!(
-                        "拒否されました(HTTP {status}): {message}",
-                        "Rejected (HTTP {status}): {message}"
+                    t!(
+                        "core-rejected-http-status-message",
+                        status = status,
+                        message = message
                     )
                 )
             }
             Self::TokenUnavailable(m) => write!(f, "{m}"),
             Self::TokenStoreUnavailable => {
-                write!(
-                    f,
-                    "{}",
-                    tr(
-                        "トークンの保存先(キーリング)を使えません",
-                        "Cannot use the token store (keyring)"
-                    )
-                )
+                write!(f, "{}", ts!("core-cannot-use-token-store-keyring"))
             }
         }
     }
@@ -264,13 +190,9 @@ impl std::error::Error for ApiError {}
 fn map_token_error(e: TokenError) -> ApiError {
     match e {
         TokenError::NeedsLogin => ApiError::NeedsLogin,
-        TokenError::Auth(_) => ApiError::TokenUnavailable(
-            tr(
-                "Spotify の認証サーバーに届きません",
-                "Cannot reach the Spotify auth server",
-            )
-            .into(),
-        ),
+        TokenError::Auth(_) => {
+            ApiError::TokenUnavailable(ts!("core-cannot-reach-spotify-auth-server").into())
+        }
         TokenError::Store(_) => ApiError::TokenStoreUnavailable,
     }
 }
@@ -309,11 +231,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
                     .as_str()
                     .filter(|s| !s.is_empty())
                     .map(str::to_string)
-                    .ok_or_else(|| {
-                        ApiError::BadResponse(
-                            tr("ユーザー ID がありません", "Missing user ID").into(),
-                        )
-                    })
+                    .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-user-id").into()))
             })
             .await
             .cloned()
@@ -438,9 +356,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         let reply = self.send(reqwest::Method::GET, url, false).await?;
         let items = reply.body[kind.list_key()]["items"]
             .as_array()
-            .ok_or_else(|| {
-                ApiError::BadResponse(tr("items がありません", "Missing items").into())
-            })?;
+            .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-items").into()))?;
         Ok(items.iter().filter_map(|v| parse_item(kind, v)).collect())
     }
 
@@ -646,9 +562,9 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         let (l, o) = (limit.clamp(1, MAX_PAGE).to_string(), offset.to_string());
         let url = self.url("me/playlists", &[("limit", &l), ("offset", &o)])?;
         let reply = self.send(reqwest::Method::GET, url, false).await?;
-        let items = reply.body["items"].as_array().ok_or_else(|| {
-            ApiError::BadResponse(tr("items がありません", "Missing items").into())
-        })?;
+        let items = reply.body["items"]
+            .as_array()
+            .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-items").into()))?;
         Ok(Page {
             total: reply.body["total"].as_u64().unwrap_or(items.len() as u64) as u32,
             items: items.iter().filter_map(parse_playlist).collect(),
@@ -673,9 +589,9 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
             ],
         )?;
         let reply = self.send(reqwest::Method::GET, url, false).await?;
-        let items = reply.body["items"].as_array().ok_or_else(|| {
-            ApiError::BadResponse(tr("items がありません", "Missing items").into())
-        })?;
+        let items = reply.body["items"]
+            .as_array()
+            .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-items").into()))?;
         // Prefer the new `item` and also read the old `track`. Skip nulls (for example unavailable tracks).
         let parsed = items
             .iter()
@@ -779,9 +695,8 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         }
         let url = self.url("me/playlists", &[])?;
         let reply = self.send_json(reqwest::Method::POST, url, &body).await?;
-        parse_playlist(&reply.body).ok_or_else(|| {
-            ApiError::BadResponse(tr("プレイリストを読めません", "Cannot read the playlist").into())
-        })
+        parse_playlist(&reply.body)
+            .ok_or_else(|| ApiError::BadResponse(ts!("core-cannot-read-playlist").into()))
     }
 
     /// Delete a playlist (remove it from the library; for your own playlist, unfollowing deletes it).
@@ -802,9 +717,9 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         let (l, o) = (limit.clamp(1, MAX_PAGE).to_string(), offset.to_string());
         let url = self.url("me/tracks", &[("limit", &l), ("offset", &o)])?;
         let reply = self.send(reqwest::Method::GET, url, false).await?;
-        let items = reply.body["items"].as_array().ok_or_else(|| {
-            ApiError::BadResponse(tr("items がありません", "Missing items").into())
-        })?;
+        let items = reply.body["items"]
+            .as_array()
+            .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-items").into()))?;
         Ok(Page {
             total: reply.body["total"].as_u64().unwrap_or(items.len() as u64) as u32,
             items: items
@@ -839,15 +754,15 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
             .body
             .as_array()
             .map(|a| a.iter().map(|b| b.as_bool().unwrap_or(false)).collect())
-            .ok_or_else(|| ApiError::BadResponse(tr("配列ではありません", "Not an array").into()))
+            .ok_or_else(|| ApiError::BadResponse(ts!("core-not-array").into()))
     }
 
     pub async fn devices(&self) -> Result<Vec<Device>, ApiError> {
         let url = self.url("me/player/devices", &[])?;
         let reply = self.send(reqwest::Method::GET, url, false).await?;
-        let list = reply.body["devices"].as_array().ok_or_else(|| {
-            ApiError::BadResponse(tr("devices がありません", "Missing devices").into())
-        })?;
+        let list = reply.body["devices"]
+            .as_array()
+            .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-devices").into()))?;
         Ok(list.iter().filter_map(parse_device).collect())
     }
 }
@@ -943,9 +858,7 @@ fn snapshot_of(r: &Reply) -> Result<String, ApiError> {
     r.body["snapshot_id"]
         .as_str()
         .map(str::to_string)
-        .ok_or_else(|| {
-            ApiError::BadResponse(tr("snapshot_id がありません", "Missing snapshot_id").into())
-        })
+        .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-snapshot-id").into()))
 }
 
 fn parse_playlist(v: &Value) -> Option<PlaylistSummary> {
@@ -990,7 +903,7 @@ fn page_of(
 ) -> Result<Page<SearchItem>, ApiError> {
     let items = body["items"]
         .as_array()
-        .ok_or_else(|| ApiError::BadResponse(tr("items がありません", "Missing items").into()))?;
+        .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-items").into()))?;
     Ok(Page {
         total: body["total"].as_u64().unwrap_or(items.len() as u64) as u32,
         items: items.iter().filter_map(parse).collect(),

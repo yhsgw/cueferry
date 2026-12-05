@@ -5,7 +5,7 @@
 //! - When stopping (the handle is dropped, or `stop`), stop the child process too.
 //! - The child's standard output and standard error are discarded (so account names and the like do not stay in logs).
 
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -175,17 +175,11 @@ async fn run(
         match spawned {
             Err(e) => {
                 let msg = match e.kind() {
-                    std::io::ErrorKind::NotFound => tr(
-                        "実行ファイルが見つかりません",
-                        "The executable was not found",
-                    )
-                    .to_string(),
-                    std::io::ErrorKind::PermissionDenied => tr(
-                        "実行ファイルを実行できません(権限)",
-                        "Cannot run the executable (permission)",
-                    )
-                    .to_string(),
-                    k => tr!("起動に失敗しました({k})", "Failed to start ({k})"),
+                    std::io::ErrorKind::NotFound => ts!("d-executable-was-not-found").to_string(),
+                    std::io::ErrorKind::PermissionDenied => {
+                        ts!("d-cannot-run-executable-permission").to_string()
+                    }
+                    k => t!("d-failed-to-start-k", k = k),
                 };
                 *last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg);
                 attempts += 1;

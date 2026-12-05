@@ -1,6 +1,6 @@
 //! Token types, and exchanging an authorization code for tokens.
 
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use serde::{Deserialize, Serialize};
 
 pub const TOKEN_ENDPOINT: &str = "https://accounts.spotify.com/api/token";
@@ -46,39 +46,22 @@ impl std::fmt::Display for AuthError {
             Self::InvalidGrant(d) => write!(
                 f,
                 "{}",
-                tr!(
-                    "認可が無効です(invalid_grant): {d}",
-                    "The authorization is invalid (invalid_grant): {d}"
-                )
+                t!("core-authorization-is-invalid-invalid-grant-d", d = d)
             ),
             Self::Rejected { error, description } => {
                 write!(
                     f,
                     "{}",
-                    tr!(
-                        "拒否されました({error}): {description}",
-                        "Rejected ({error}): {description}"
+                    t!(
+                        "core-rejected-error-description",
+                        error = error,
+                        description = description
                     )
                 )
             }
-            Self::Server(s) => write!(
-                f,
-                "{}",
-                tr!(
-                    "Spotify のサーバーエラー(HTTP {s})",
-                    "Spotify server error (HTTP {s})"
-                )
-            ),
-            Self::Network(m) => write!(
-                f,
-                "{}",
-                tr!("通信に失敗しました: {m}", "Communication failed: {m}")
-            ),
-            Self::BadResponse(m) => write!(
-                f,
-                "{}",
-                tr!("想定外の応答です: {m}", "Unexpected response: {m}")
-            ),
+            Self::Server(s) => write!(f, "{}", t!("core-spotify-server-error-http-s", s = s)),
+            Self::Network(m) => write!(f, "{}", t!("core-communication-failed-m", m = m)),
+            Self::BadResponse(m) => write!(f, "{}", t!("core-unexpected-response-m", m = m)),
         }
     }
 }
@@ -200,7 +183,7 @@ pub async fn refresh_tokens(
 ) -> Result<Tokens, AuthError> {
     let Some(rt) = old.refresh_token.as_deref() else {
         return Err(AuthError::InvalidGrant(
-            tr("refresh token がありません", "No refresh token").to_string(),
+            ts!("core-no-refresh-token").to_string(),
         ));
     };
     let parsed = post_token(http, endpoint, &refresh_form(client_id, rt)).await?;

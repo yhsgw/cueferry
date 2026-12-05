@@ -2,7 +2,7 @@
 //!
 //! Order: verify the directory -> take the lock -> (only while holding the lock) reclaim a leftover socket and bind.
 
-use cueferry_i18n::tr;
+use cueferry_i18n::{t, ts};
 use std::fs::File;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -25,31 +25,12 @@ pub enum StartError {
 impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::UnsafeDirectory(m) => write!(
-                f,
-                "{}",
-                tr!(
-                    "実行時ディレクトリが安全ではありません: {m}",
-                    "The runtime directory is not safe: {m}"
-                )
-            ),
-            Self::UnsafeSocketPath(m) => write!(
-                f,
-                "{}",
-                tr!(
-                    "ソケットのパスが安全ではありません: {m}",
-                    "The socket path is not safe: {m}"
-                )
-            ),
-            Self::AlreadyRunning => write!(
-                f,
-                "{}",
-                tr(
-                    "cueferryd はすでに起動しています",
-                    "cueferryd is already running"
-                )
-            ),
-            Self::Io(m) => write!(f, "{}", tr!("入出力エラー: {m}", "I/O error: {m}")),
+            Self::UnsafeDirectory(m) => {
+                write!(f, "{}", t!("d-runtime-directory-is-not-safe-m", m = m))
+            }
+            Self::UnsafeSocketPath(m) => write!(f, "{}", t!("d-socket-path-is-not-safe-m", m = m)),
+            Self::AlreadyRunning => write!(f, "{}", ts!("d-cueferryd-is-already-running")),
+            Self::Io(m) => write!(f, "{}", t!("core-i-o-error-m", m = m)),
         }
     }
 }
@@ -85,21 +66,15 @@ pub fn prepare_runtime_dir(base: &Path) -> Result<PathBuf, StartError> {
     let m = std::fs::symlink_metadata(&dir).map_err(|e| StartError::Io(e.to_string()))?;
     if !m.file_type().is_dir() {
         return Err(StartError::UnsafeDirectory(
-            tr(
-                "ディレクトリではない(シンボリックリンクなど)",
-                "not a directory (e.g. a symbolic link)",
-            )
-            .into(),
+            ts!("d-not-directory-e-g-symbolic-link").into(),
         ));
     }
     if m.uid() != own_uid() {
-        return Err(StartError::UnsafeDirectory(
-            tr("所有者が違う", "wrong owner").into(),
-        ));
+        return Err(StartError::UnsafeDirectory(ts!("d-wrong-owner").into()));
     }
     if m.permissions().mode() & 0o777 != 0o700 {
         return Err(StartError::UnsafeDirectory(
-            tr("権限が 0700 ではない", "permissions are not 0700").into(),
+            ts!("d-permissions-are-not-0700").into(),
         ));
     }
     Ok(dir)
@@ -133,11 +108,7 @@ pub fn bind_socket(dir: &Path, _lock: &InstanceLock) -> Result<UnixListener, Sta
         }
         Ok(_) => {
             return Err(StartError::UnsafeSocketPath(
-                tr(
-                    "ソケットではない、または他人のファイルがある",
-                    "not a socket, or a file owned by someone else",
-                )
-                .into(),
+                ts!("d-not-socket-or-file-owned-by").into(),
             ));
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
