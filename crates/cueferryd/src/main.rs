@@ -47,17 +47,6 @@ impl Drop for SocketGuard {
     }
 }
 
-fn config_dir() -> Result<PathBuf, String> {
-    if let Ok(x) = std::env::var("XDG_CONFIG_HOME")
-        && !x.is_empty()
-    {
-        return Ok(PathBuf::from(x).join("cueferry"));
-    }
-    let home = std::env::var("HOME")
-        .map_err(|_| tr("HOME が未設定です", "HOME is not set").to_string())?;
-    Ok(PathBuf::from(home).join(".config/cueferry"))
-}
-
 /// Soloist's data directory (where `ws.addr` and `ws.port` are). It follows Soloist's default resolution order.
 fn soloist_data_dir() -> Result<PathBuf, String> {
     for var in ["CUEFERRY_SOLOIST_DATA_DIR", "STATE_DIRECTORY"] {
@@ -77,20 +66,22 @@ fn soloist_data_dir() -> Result<PathBuf, String> {
     Ok(PathBuf::from(home).join(".local/share/soloist"))
 }
 
+/// The Client ID: `CUEFERRY_CLIENT_ID`, otherwise `client_id.txt` in the config directory.
 fn client_id() -> Result<String, String> {
-    let path = config_dir()?.join("client_id.txt");
-    let raw = std::fs::read_to_string(&path).map_err(|e| {
-        tr!(
-            "{} を読めません: {e}",
-            "Cannot read {}: {e}",
-            path.display()
+    use cueferry_proto::config::{ClientIdError, client_id};
+    client_id().map(|(id, _)| id).map_err(|e| match e {
+        ClientIdError::NoConfigDir => tr(
+            "HOME が未設定です(CUEFERRY_CLIENT_ID でも渡せます)",
+            "HOME is not set (CUEFERRY_CLIENT_ID also works)",
         )
-    })?;
-    let id = raw.trim().to_string();
-    if id.is_empty() {
-        return Err(tr!("{} が空です", "{} is empty", path.display()));
-    }
-    Ok(id)
+        .to_string(),
+        ClientIdError::Unreadable { path, reason } => tr!(
+            "{} を読めません: {reason}(`cueferry doctor` で手順を確認できます)",
+            "Cannot read {}: {reason} (`cueferry doctor` shows how to set it up)",
+            path.display()
+        ),
+        ClientIdError::Empty(path) => tr!("{} が空です", "{} is empty", path.display()),
+    })
 }
 
 /// Start MPRIS. If it is disabled or the connection fails, show the reason and return `None`.

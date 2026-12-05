@@ -130,7 +130,8 @@ async fn cueferry_with_opener(
         .chain(args.iter().copied())
         .map(String::from)
         .collect();
-    let code = cueferry::run(argv, socket, opener, &mut out, &mut err).await;
+    // An empty environment: doctor must not look at the developer's real settings.
+    let code = cueferry::run_with_env(argv, socket, &|_| None, opener, &mut out, &mut err).await;
     Out {
         code,
         stdout: String::from_utf8(out).unwrap(),
@@ -832,6 +833,136 @@ async fn doctor_without_sptd_explains_how_to_start_it() {
     let o = cueferry(&dir.path().join("none.sock"), &["doctor"]).await;
     assert_eq!(o.code, cueferry_proto::ErrorCode::Unavailable.exit_code());
     assert!(o.stderr.contains("cueferryd"), "{}", o.stderr);
+}
+
+/// Run with a fixed environment (for the settings checks of `doctor`).
+async fn cueferry_env(socket: &std::path::Path, args: &[&str], env: &[(&str, &str)]) -> Out {
+    let env: std::collections::HashMap<String, String> = env
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let argv: Vec<String> = std::iter::once("cueferry")
+        .chain(args.iter().copied())
+        .map(String::from)
+        .collect();
+    let get = move |k: &str| env.get(k).cloned();
+    let code =
+        cueferry::run_with_env(argv, socket, &get, Box::new(|_| false), &mut out, &mut err).await;
+    Out {
+        code,
+        stdout: String::from_utf8(out).unwrap(),
+        stderr: String::from_utf8(err).unwrap(),
+    }
+}
+
+fn config_home(client_id: Option<(&str, u32)>, api_key: bool) -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("cueferry");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    if let Some((body, mode)) = client_id {
+        let f = d.join("client_id.txt");
+        std::fs::write(&f, body).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    if api_key {
+        std::fs::write(d.join("api_key.txt"), "dummy-key\n").unwrap();
+    }
+    t
+}
+
+#[tokio::test]
+async fn doctor_without_cueferryd_and_without_a_client_id_explains_how_to_set_it_up() {
+    let t = config_home(None, false);
+    let base = t.path().display().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let o = cueferry_env(
+        &dir.path().join("none.sock"),
+        &["doctor"],
+        &[("XDG_CONFIG_HOME", &base)],
+    )
+    .await;
+    // The exit code stays that of "cueferryd is not running".
+    assert_eq!(o.code, cueferry_proto::ErrorCode::Unavailable.exit_code());
+    assert!(o.stdout.contains("NG"), "{}", o.stdout);
+    assert!(o.stdout.contains("Client ID"), "{}", o.stdout);
+    assert!(o.stdout.contains("client_id.txt"), "{}", o.stdout);
+    assert!(o.stdout.contains("CUEFERRY_CLIENT_ID"), "{}", o.stdout);
+}
+
+#[tokio::test]
+async fn doctor_with_a_running_cueferryd_does_not_call_a_missing_client_id_a_problem() {
+    // The daemon may have been given the Client ID in an environment this shell does not have (a systemd drop-in).
+    let t = config_home(None, false);
+    let base = t.path().display().to_string();
+    let (_b, socket, _log, task) = recorder_with(status_json("ok", 80)).await;
+    let o = cueferry_env(&socket, &["doctor"], &[("XDG_CONFIG_HOME", &base)]).await;
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(!o.stdout.contains("NG  Client ID"), "{}", o.stdout);
+    task.abort();
+}
+
+#[tokio::test]
+async fn doctor_names_the_client_id_source_but_never_prints_the_value() {
+    let t = config_home(Some(("TOPSECRETVALUE\n", 0o600)), false);
+    let base = t.path().display().to_string();
+    let (_b, socket, _log, task) = recorder_with(status_json("ok", 80)).await;
+    let o = cueferry_env(&socket, &["doctor"], &[("XDG_CONFIG_HOME", &base)]).await;
+    assert_eq!(o.code, 0);
+    assert!(o.stdout.contains("OK  Client ID"), "{}", o.stdout);
+    assert!(o.stdout.contains("client_id.txt"), "{}", o.stdout);
+    assert!(!o.stdout.contains("TOPSECRET"), "{}", o.stdout);
+
+    let o = cueferry_env(
+        &socket,
+        &["doctor"],
+        &[
+            ("XDG_CONFIG_HOME", &base),
+            ("CUEFERRY_CLIENT_ID", "ENVSECRETVALUE"),
+        ],
+    )
+    .await;
+    assert!(o.stdout.contains("CUEFERRY_CLIENT_ID"), "{}", o.stdout);
+    assert!(!o.stdout.contains("ENVSECRET"), "{}", o.stdout);
+    task.abort();
+}
+
+#[tokio::test]
+async fn doctor_warns_about_loose_permissions_and_a_leftover_api_key_without_failing() {
+    let t = config_home(Some(("abc\n", 0o644)), true);
+    let base = t.path().display().to_string();
+    let (_b, socket, _log, task) = recorder_with(status_json("ok", 80)).await;
+    let o = cueferry_env(&socket, &["doctor"], &[("XDG_CONFIG_HOME", &base)]).await;
+    assert_eq!(o.code, 0, "{}", o.stdout);
+    assert!(o.stdout.contains("644"), "{}", o.stdout);
+    assert!(o.stdout.contains("chmod 600"), "{}", o.stdout);
+    assert!(o.stdout.contains("api_key.txt"), "{}", o.stdout);
+    assert!(o.stdout.contains("削除"), "{}", o.stdout);
+    assert!(!o.stdout.contains("dummy-key"), "{}", o.stdout);
+    task.abort();
+}
+
+#[tokio::test]
+async fn doctor_json_has_a_config_object_without_values() {
+    let t = config_home(Some(("TOPSECRETVALUE\n", 0o644)), true);
+    let base = t.path().display().to_string();
+    let (_b, socket, _log, task) = recorder_with(status_json("ok", 80)).await;
+    let o = cueferry_env(
+        &socket,
+        &["--json", "doctor"],
+        &[("XDG_CONFIG_HOME", &base)],
+    )
+    .await;
+    let v: Value = serde_json::from_str(&o.stdout).unwrap();
+    assert_eq!(v["generation"], 7);
+    assert_eq!(v["config"]["client_id"]["source"], "file");
+    assert_eq!(v["config"]["leftover_api_key"], true);
+    assert_eq!(v["config"]["loose_modes"].as_array().unwrap().len(), 1);
+    assert!(!o.stdout.contains("TOPSECRET"), "{}", o.stdout);
+    task.abort();
 }
 
 #[tokio::test]

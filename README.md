@@ -21,11 +21,12 @@ Everything under Usage is implemented. Not implemented: a librespot-based backen
 - Playback: Spotify Soloist (the official headless Connect client), started by `cueferryd` as a child process. It coexists with the official desktop app as a separate Connect device.
 
 ## Setup
-1. **Register a Spotify app** (developer dashboard). The redirect URI is `http://127.0.0.1:8888/callback`. Put the Client ID in `~/.config/cueferry/client_id.txt` (mode 600, directory 700). No Client Secret is needed (PKCE).
+1. **Register a Spotify app** (developer dashboard). The redirect URI is `http://127.0.0.1:8888/callback`. Put the Client ID in `~/.config/cueferry/client_id.txt` (mode 600, directory 700). The environment variable `CUEFERRY_CLIENT_ID` also works and takes precedence over the file (for example in a systemd drop-in). No Client Secret is needed (PKCE).
 2. **Get Soloist** (you accept its terms yourself; it is not redistributed here). Put the executable somewhere like `~/.local/bin/soloist`. A build expires after about 90 days.
-3. **Store the Soloist API key** (pass it on standard input so it does not appear in the arguments):
+3. **Store the Soloist API key** (pass it on standard input so it does not appear in the arguments, and do not save it to a file; Soloist keeps it in its own data directory):
    ```
-   soloist setup-api-key < ~/.config/cueferry/api_key.txt
+   read -rs KEY && printf %s "$KEY" | soloist setup-api-key; unset KEY
+   # or, from a password manager:  pass show soloist | soloist setup-api-key
    ```
 4. **Pair** (first time only). Run `soloist -n cueferry-soloist --pair`, then pick `cueferry-soloist` in the device list of a Spotify app.
 5. **Build and install** (from the repository root; if `cargo` is not on `PATH`, the script loads `~/.cargo/env` when it exists):

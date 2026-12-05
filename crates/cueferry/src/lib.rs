@@ -3,6 +3,7 @@
 //! Output: human-readable text goes to standard output and errors to standard error. With `--json`, both results and errors
 //! go to standard output as JSON. The exit code is `cueferry_proto::ErrorCode::exit_code` (0 success, 1 usage error).
 
+mod config_check;
 mod help_en;
 pub mod tui;
 
@@ -357,6 +358,26 @@ pub async fn run(
     out: Out<'_>,
     err: Out<'_>,
 ) -> i32 {
+    run_with_env(
+        args,
+        socket,
+        &cueferry_proto::config::process_env,
+        opener,
+        out,
+        err,
+    )
+    .await
+}
+
+/// `run` with an explicit environment (the settings that `doctor` looks at come from `env`).
+pub async fn run_with_env(
+    args: Vec<String>,
+    socket: &Path,
+    env: cueferry_proto::config::Get<'_>,
+    opener: Opener,
+    out: Out<'_>,
+    err: Out<'_>,
+) -> i32 {
     let cli = match localized_command()
         .try_get_matches_from(args)
         .and_then(|m| <Cli as clap::FromArgMatches>::from_arg_matches(&m))
@@ -402,9 +423,23 @@ pub async fn run(
             cmd: QueueCmd::Show,
         } => unreachable!("handled above"),
         Cmd::Doctor => {
+            let settings = cueferry_proto::config::inspect_with(env);
             return match client.read("system.status", json!({})).await {
-                Ok(v) => doctor_report(json, out, v),
-                Err(e) => fail(json, out, err, e),
+                Ok(mut v) => {
+                    if json {
+                        v["config"] = config_check::json(&settings);
+                    }
+                    doctor_report(json, out, v, &settings)
+                }
+                Err(e) => {
+                    // Without cueferryd, the settings are the likeliest reason: show them before the error.
+                    if !json {
+                        for (ok, text) in config_check::lines(&settings, false) {
+                            let _ = writeln!(out, "{}{text}", if ok { "OK  " } else { "NG  " });
+                        }
+                    }
+                    fail(json, out, err, e)
+                }
             };
         }
         Cmd::Login => login(&mut client, &opener, json, out, err).await,
@@ -615,7 +650,12 @@ pub async fn run(
 }
 
 /// Display the diagnosis. If there is a problem (not logged in, backend not connected, Soloist expired), exit code 1.
-fn doctor_report(json: bool, out: Out<'_>, v: Value) -> i32 {
+fn doctor_report(
+    json: bool,
+    out: Out<'_>,
+    v: Value,
+    settings: &cueferry_proto::config::Report,
+) -> i32 {
     // `logged_in` being null means a state that cannot be checked (a network or keyring failure). Distinguish it from not logged in.
     let logged_in = v["logged_in"].as_bool();
     let backend = v["backend"]["connected"].as_bool().unwrap_or(false);
@@ -648,6 +688,9 @@ fn doctor_report(json: bool, out: Out<'_>, v: Value) -> i32 {
             v["generation"]
         ),
     );
+    for (ok, text) in config_check::lines(settings, true) {
+        line(out, ok, text);
+    }
     match logged_in {
         Some(true) => line(out, true, tr("ログイン: 済み", "Login: OK").into()),
         Some(false) => line(

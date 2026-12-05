@@ -6,6 +6,7 @@ use cueferry_i18n::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub mod client;
+pub mod config;
 
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 

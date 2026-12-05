@@ -77,7 +77,7 @@ Observed with Soloist 1.4.0.23 and the public documentation. A later build may d
 
 ### OAuth (Authorization Code + PKCE)
 
-- No Client Secret; the user's own Client ID is read from `~/.config/cueferry/client_id.txt`.
+- No Client Secret; the user's own Client ID is read from the `CUEFERRY_CLIENT_ID` environment variable if it is set, otherwise from `~/.config/cueferry/client_id.txt`. The Soloist API key is never stored by cueferry; it is passed to `soloist setup-api-key` on standard input.
 - The redirect URI is `http://127.0.0.1:8888/callback`, fixed in the code. Spotify requires a loopback IP literal (not `localhost`) for such a redirect URI, and the dashboard did not accept one without a port, so a fixed port is used. The authorization request, the listener, and the token exchange all use exactly this string. If port 8888 is in use, login fails with an error that shows the cause.
 - Each attempt generates its own random `state` and `code_verifier` (`S256`). The listener binds to loopback first, then checks path, method, deadline, and `state`; a valid response is consumed once, and the listener is open only during an attempt.
 - `cueferry login` opens the authorization URL with `xdg-open`. Only if that fails, it writes the URL to a 0600 file, `$XDG_RUNTIME_DIR/cueferry-login-url`, shows the path, and deletes the file when the login ends. Logging in from another machine needs a port forward of 8888 (not specially supported).
