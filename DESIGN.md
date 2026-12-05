@@ -14,7 +14,7 @@ Language: Rust. See `README.md` for the purpose, scope, and usage.
 
 ```
 ┌─────────────┐  Unix socket   ┌───────────────────────────────────┐
-│ headspot (CLI)   │◄──────────────►│ headspotd (daemon)                     │
+│ cueferry (CLI)   │◄──────────────►│ cueferryd (daemon)                     │
 │ - TUI       │ JSON-RPC +     │ - auth / token management (sole   │
 │ - subcommands│ subscription  │   holder)                         │
 └─────────────┘                │ - Web API client                  │
@@ -27,16 +27,16 @@ Language: Rust. See `README.md` for the purpose, scope, and usage.
                               Connect device           (other Connect devices)
 ```
 
-- `headspotd`: the only token holder. It makes Web API calls, controls the rate, aggregates state, starts and supervises backends, and delivers events.
-- `headspot`: display and input only. It holds no tokens and talks only to `headspotd`.
-- Cargo workspace and dependency direction: `headspot-proto` (IPC types only) ← `headspot`. `headspot-core` (auth, API client, backends) ← `headspotd`. `headspot` does not depend on `headspot-core`.
+- `cueferryd`: the only token holder. It makes Web API calls, controls the rate, aggregates state, starts and supervises backends, and delivers events.
+- `cueferry`: display and input only. It holds no tokens and talks only to `cueferryd`.
+- Cargo workspace and dependency direction: `cueferry-proto` (IPC types only) ← `cueferry`. `cueferry-core` (auth, API client, backends) ← `cueferryd`. `cueferry` does not depend on `cueferry-core`.
 
 ### Active-device model
 
-In Connect, only one device plays at a time. Because Soloist and the official desktop coexist, `headspotd` tracks the "active device".
+In Connect, only one device plays at a time. Because Soloist and the official desktop coexist, `cueferryd` tracks the "active device".
 - When Soloist is active: control it over WebSocket and get state from its events.
 - When another device (such as the official desktop) is active: control it through the Web API Player and get state by polling.
-- Switching the playback target uses the Web API transfer playback (`headspot device use <name>`).
+- Switching the playback target uses the Web API transfer playback (`cueferry device use <name>`).
 - State distinguishes "no device", "no active device (204)", "cannot be controlled", and "volume unsupported". A device ID is not treated as a permanent identifier; it is resolved again by name.
 
 ## 2. Language and libraries (Rust)
@@ -53,14 +53,14 @@ In Connect, only one device plays at a time. Because Soloist and the official de
 - Headless: SSH port forwarding is assumed first. Pasting the URL by hand is also supported, and the `state` tied to the attempt is verified in that case too. The URL is taken from terminal input and never appears in argv, history, or logs.
 - Scopes: user-read-playback-state, user-modify-playback-state, user-read-currently-playing, user-read-recently-played, playlist-read-private, playlist-read-collaborative, playlist-modify-public, playlist-modify-private, user-library-read, user-library-modify. Keep them minimal by checking against the official scope list.
 - Refresh: collapse to one refresh per authorization generation; concurrent requests share the result. A stale 401 is retried once with the new token, if there is one. The generation is checked again when persisting, so an old result is not written back after a logout or re-authorization. If the response has a new refresh token, replace the old one; otherwise keep the existing value. `invalid_grant` (current generation) prompts a new login and is kept distinct from network or storage failures.
-- A refresh token lives for 6 months from authorization and refreshing does not extend it (official). `headspot status` shows an approximate expiry.
+- A refresh token lives for 6 months from authorization and refreshing does not extend it (official). `cueferry status` shows an approximate expiry.
 - Storage: Secret Service first. On a lock or a transient failure, do not move to a plaintext file automatically. File storage is enabled only by explicit setting. The file lives in a 0700 directory outside the repository, is created with 0600, rejects symbolic links, and is replaced atomically.
 - Socket: created in a 0700 runtime directory whose owner UID is verified, and the peer UID is checked with `peer_cred`.
 
 ### Policy: never commit secrets
 
 1. Never put the Client ID, the Soloist API key, access tokens, or refresh tokens in the repository.
-2. Settings are read from files under `~/.config/headspot/` or from environment variables. The repository holds only an example file with empty values.
+2. Settings are read from files under `~/.config/cueferry/` or from environment variables. The repository holds only an example file with empty values.
 3. `.gitignore` excludes settings files, `.env*`, token files, and data directories.
 4. A secret scan (gitleaks) runs in the pre-commit hook, and the same command can be run by hand or in CI for paths that bypass the hook.
 5. Tests use only a fake server and dummy values. No real tokens.
@@ -73,7 +73,7 @@ In Connect, only one device plays at a time. Because Soloist and the official de
 - Search: incremental (debounced), with kind tabs. One fetch returns at most 10 results per kind, so paging is per kind. A stale response that arrives after the input changed is discarded.
 - Queue: add and view only. There is no API to remove or reorder. Soloist's `add_to_queue` accepts tracks only, and its queue events carry up to 10 items.
 - Playlists: ones you own or collaborate on can be read, added to, removed from, and reordered. The contents of someone else's playlist you follow cannot be read (the UI says so). After a change, sync with `snapshot_id` and a re-fetch. The visibility is explicit when creating. Playing works by URI even when the contents cannot be read.
-- Subcommands: `headspot play|pause|next|vol|search|queue add|device list|use|playlist ...`, with `--json` and meaningful exit codes.
+- Subcommands: `cueferry play|pause|next|vol|search|queue add|device list|use|playlist ...`, with `--json` and meaningful exit codes.
 
 ## 5. Playback backend
 
@@ -90,18 +90,18 @@ The Web API does not stream audio. Playback means sending commands to a Connect 
 
 ### Running Soloist (confirmed in the official documentation)
 
-- `headspotd` manages it as a child process, using `--device-name` (a name different from the official desktop), `--api-key`, and `--ws 127.0.0.1:0`. The port is read from `ws.port` in the data directory.
+- `cueferryd` manages it as a child process, using `--device-name` (a name different from the official desktop), `--api-key`, and `--ws 127.0.0.1:0`. The port is read from `ws.port` in the data directory.
 - First-time pairing: choose the device from a Spotify app on the same network. The session is stored in the data directory (`~/.local/share/soloist` on Linux, or `$STATE_DIRECTORY`). Whether it is encrypted is not documented.
-- A build expires 90 days after it was built and exits with code 10. `headspotd` reads the build date from `soloist --version` and warns when it is close. Code 10 is treated as a dedicated error. Updating is manual; the README describes the steps.
+- A build expires 90 days after it was built and exits with code 10. `cueferryd` reads the build date from `soloist --version` and warns when it is close. Code 10 is treated as a dedicated error. Updating is manual; the README describes the steps.
 - The WebSocket has no authentication, TLS, or Origin check (stated officially). Bind to `127.0.0.1` only and keep the data directory at 0700. That another process on the same machine can control it is recorded as an accepted risk in a single-user environment.
 - Audio output prefers PipeWire and falls back to PulseAudio (ALSA is not mentioned). It reads no configuration file.
 - Passing the API key: the official documentation lists only the `-k, --api-key` argument, but **the real binary (1.4.0.23) has `soloist setup-api-key` (it reads standard input and stores the key)**. Use it so the key never appears in arguments. It is stored as `credentials/api_key` (0600) in Soloist's data directory.
-  - `setup-api-key` is not in the official documentation and may change in a future build, so `headspotd` checks at startup whether a stored key exists and explains if not. `--api-key` (an argument) remains as a fallback when `setup-api-key` is unavailable, with the accepted risk.
-  - If a leak is suspected, revoke the key in the dashboard and generate a new one. The key is never written to `headspotd`'s logs or diagnostics.
-- **Data directory permissions**: Soloist creates `~/.local/share/soloist` as 775. After pairing, run `chmod -R go-rwx` to make it 700/600. `headspotd` creates the directory as 0700 before starting Soloist and checks the permissions on every start.
+  - `setup-api-key` is not in the official documentation and may change in a future build, so `cueferryd` checks at startup whether a stored key exists and explains if not. `--api-key` (an argument) remains as a fallback when `setup-api-key` is unavailable, with the accepted risk.
+  - If a leak is suspected, revoke the key in the dashboard and generate a new one. The key is never written to `cueferryd`'s logs or diagnostics.
+- **Data directory permissions**: Soloist creates `~/.local/share/soloist` as 775. After pairing, run `chmod -R go-rwx` to make it 700/600. `cueferryd` creates the directory as 0700 before starting Soloist and checks the permissions on every start.
 - **WebSocket**: read `ws.addr` and `ws.port` from the data directory and connect. Right after connecting, snapshots of `auth_state` and `playback_state` arrive. Commands have the form `{"type":"command","command":"play|pause|skip_next|skip_prev|seek|set_volume|set_shuffle|set_repeat_context|set_repeat_track|get_queue|add_to_queue|activate|deactivate",...}`. Replies are `command_result`; state changes arrive as `playback_changed`, `playback_state`, `position_sync`, and `volume_changed`.
 - **Pairing**: `soloist -n <name> --pair` waits; when you choose the device in a Spotify app, it saves the credentials and exits. A normal start with `--ws` afterwards restores the previous playback state.
-- The official documentation has no systemd example. `headspotd` runs as a systemd user service and starts Soloist as its child process.
+- The official documentation has no systemd example. `cueferryd` runs as a systemd user service and starts Soloist as its child process.
 - How long a saved session stays valid is not documented. When the WebSocket's `auth_state` (`logged_in` is false) is detected, ask the user to pair again (`--pair`).
 - Availability: announced as "now available" in the official blog of 13 August 2026. The pages checked do not say beta or preview. The terms say the provider has no obligation to maintain or update it (Developer Terms IX.8.8).
 - Getting a build: an expired build does not start. After downloading, check the build date with `soloist --version` and make sure it is within 90 days.
@@ -129,7 +129,7 @@ Sources: Spotify's official changelogs (February, March, and July 2026), the mig
 ## 7. IPC contract
 
 - Format: newline-delimited, JSON-RPC-like. It defines the protocol version, request ID, error codes and exit codes, a frame size limit, and a per-request deadline.
-- Subscription: `subscribe` returns a snapshot, `headspotd`'s start generation, and a sequence number, all fixed at the same boundary, then delivers later updates with sequence numbers. Each subscriber has a bounded queue. On a gap, a queue overflow, or a reconnect, the client fetches a fresh snapshot.
+- Subscription: `subscribe` returns a snapshot, `cueferryd`'s start generation, and a sequence number, all fixed at the same boundary, then delivers later updates with sequence numbers. Each subscriber has a bounded queue. On a gap, a queue overflow, or a reconnect, the client fetches a fresh snapshot.
 - Startup: inspect and reclaim a leftover socket only after taking the single-instance lock.
 - Mutating operations: if the response is lost, return "outcome unknown". `next` and `queue add` are never resent automatically (to avoid doing them twice).
 - Ordering of operations on the target: Spotify does not guarantee the execution order of several Player API calls. To play after a transfer, check the target device's state with a deadline before moving on. On timeout, fetch again and report the result.
@@ -142,7 +142,7 @@ Sources: Spotify's official changelogs (February, March, and July 2026), the mig
   2. Fake Spotify server: 401, 204, 429 (normal and `QUOTA_EXCEEDED`), `invalid_grant`, 403, connection drops.
   3. OAuth: `state` mismatch, double callback, expiry.
   4. Fake Soloist (WebSocket): events, `command_result`, `error`, disconnects, reading `ws.port`.
-  5. Integration: a fake backend, `headspotd`, and `headspot` connected over real sockets.
+  5. Integration: a fake backend, `cueferryd`, and `cueferry` connected over real sockets.
   6. TUI: ratatui's TestBackend and snapshots.
   7. Manual end-to-end (outside CI): a checklist against a real account.
 
@@ -185,20 +185,20 @@ Sources: Spotify's official changelogs (February, March, and July 2026), the mig
   - Safety: deletes need `--yes`; creating requires an explicit visibility; IDs, URIs, and counts are validated before sending.
 - **M5 (librespot-based)**: not implemented. Only if Soloist becomes unusable, re-check the terms first (policy unchanged).
 - **M6 (polish)**:
-  - Completions (`headspot completions`), diagnostics (`headspot doctor` and the IPC `system.status`), the systemd user service (`contrib/systemd/headspotd.service`), and the README.
-  - Soloist supervision: if the `HEADSPOT_SOLOIST_BIN` environment variable is set, `headspotd` starts it as a child process and restarts it with exponential backoff when it dies. Exit code 10 (build expired) is not restarted. The child's output is discarded (so no account name is kept).
-  - Preventing a second instance: Soloist holds an exclusive lock on `.lock` in its data directory (confirmed on a real machine). If the lock cannot be taken, `headspotd` assumes another Soloist (started by hand, or left over by a crashed `headspotd`) is in use, does not start one, and uses that one.
+  - Completions (`cueferry completions`), diagnostics (`cueferry doctor` and the IPC `system.status`), the systemd user service (`contrib/systemd/cueferryd.service`), and the README.
+  - Soloist supervision: if the `CUEFERRY_SOLOIST_BIN` environment variable is set, `cueferryd` starts it as a child process and restarts it with exponential backoff when it dies. Exit code 10 (build expired) is not restarted. The child's output is discarded (so no account name is kept).
+  - Preventing a second instance: Soloist holds an exclusive lock on `.lock` in its data directory (confirmed on a real machine). If the lock cannot be taken, `cueferryd` assumes another Soloist (started by hand, or left over by a crashed `cueferryd`) is in use, does not start one, and uses that one.
   - Expiry: `build <UNIX seconds>` in the version line plus 90 days is the exact expiry time (otherwise the `(YYYYMMDD)` date plus 90 days). Warn when 14 days or fewer remain.
   - Diagnostics distinguish "not logged in" from "cannot tell" (a network or keyring failure).
-  - Shutdown: remove the socket first, then release the lock (so a restarted new `headspotd`'s socket is not removed).
+  - Shutdown: remove the socket first, then release the lock (so a restarted new `cueferryd`'s socket is not removed).
 - **The rest of M6**:
   - TUI search: kind tabs (tracks/albums/artists/playlists; `[` `]`, or `Tab` while typing) and incremental search (search when typing pauses for 400 ms; do not resend the same content; retry with Enter after a failure). Stale results are discarded by sequence number.
   - `playback.play` accepts context URIs (album/artist/playlist/show) in addition to tracks and episodes. Soloist's WebSocket accepts `play` with a context URI (confirmed on a real machine).
-  - MPRIS (`headspotd/src/mpris.rs`): bus name `org.mpris.MediaPlayer2.headspot`. State comes from the Hub subscription, and only changed properties are announced with `PropertiesChanged`. Operations go to the same handler as IPC (`playback.*`). `Stop` is treated as pause because the backend has no stop. `Position` is not announced (per the specification) and is interpolated each time it is read. `Seeked` is emitted when the position deviates from the prediction by more than 2 seconds.
+  - MPRIS (`cueferryd/src/mpris.rs`): bus name `org.mpris.MediaPlayer2.cueferry`. State comes from the Hub subscription, and only changed properties are announced with `PropertiesChanged`. Operations go to the same handler as IPC (`playback.*`). `Stop` is treated as pause because the backend has no stop. `Position` is not announced (per the specification) and is interpolated each time it is read. `Seeked` is emitted when the position deviates from the prediction by more than 2 seconds.
   - **zbus runtime**: do not use zbus's `tokio` feature. The keyring dependency uses `zbus::blocking`, and when the features are unified it calls `block_on` inside the tokio runtime and panics (found when reading the token broke on a real machine). D-Bus runs on the default async-io, and operations are bridged into the tokio runtime with `Player::run` (removing the bridge makes an integration test hang).
 - **Choosing the playback target**: implements the active-device model, "use Soloist (WebSocket) and other devices (Web API) as appropriate".
   - Operation routing (`DaemonHandler::use_remote`): if Soloist's own state (before merging) is `is_active`, use the WebSocket as before. Otherwise, check `GET /me/player` for a non-Soloist active device, and if there is one, use the Web API (`player_*`). If it cannot be decided (network failure, no active device), use Soloist as before, so visible behavior does not change.
   - State merging (`remote::spawn_mux`): merge Soloist's private Hub and the other device's state (`watch`) into the Hub that screens read. The output adds the operation target `control` (`soloist`/`remote`). The same content is not sent twice in a row.
   - Polling (`remote::spawn_poller`): every 3 seconds, only while the screen Hub has more subscribers than the always-present one (MPRIS). On a `refresh` request (right after an operation or a switch), immediately. On failure, keep the previous state and wait 10 seconds.
   - Not supported: the queue of other devices (empty) and periodic polling when only MPRIS is connected.
-- **Review findings deferred**: concurrent handling of requests within one connection (the CLI sends one at a time); cloning the whole of `PlaybackState::apply` (events are rare and the impact is small); and Soloist being stopped with SIGKILL when `headspotd` stops (`ws.port` becomes stale, but it is refreshed on the next start and absorbed by connection retries).
+- **Review findings deferred**: concurrent handling of requests within one connection (the CLI sends one at a time); cloning the whole of `PlaybackState::apply` (events are rare and the impact is small); and Soloist being stopped with SIGKILL when `cueferryd` stops (`ws.port` becomes stale, but it is refreshed on the next start and absorbed by connection retries).

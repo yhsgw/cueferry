@@ -1,0 +1,2158 @@
+//! TUI state and key handling. Independent of the terminal (unit-testable).
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use cueferry_i18n::tr;
+use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Search,
+    Queue,
+    Library,
+    Devices,
+}
+
+/// The kind of search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Track,
+    Album,
+    Artist,
+    Playlist,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 4] = [Kind::Track, Kind::Album, Kind::Artist, Kind::Playlist];
+
+    /// The name passed over IPC (`kind` of `search`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Track => "track",
+            Kind::Album => "album",
+            Kind::Artist => "artist",
+            Kind::Playlist => "playlist",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Track => tr("曲", "Tracks"),
+            Kind::Album => tr("アルバム", "Albums"),
+            Kind::Artist => tr("アーティスト", "Artists"),
+            Kind::Playlist => tr("プレイリスト", "Playlists"),
+        }
+    }
+
+    fn step(self, forward: bool) -> Kind {
+        let n = Self::ALL.len();
+        let i = Self::ALL.iter().position(|k| *k == self).unwrap_or(0);
+        Self::ALL[if forward {
+            (i + 1) % n
+        } else {
+            (i + n - 1) % n
+        }]
+    }
+}
+
+/// The volume (%) moved by one `+`/`-` press.
+pub const VOLUME_STEP: i8 = 1;
+
+/// The wait (milliseconds) from when typing stops until a search is sent.
+pub const DEBOUNCE_MS: u64 = 400;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Normal,
+    /// Typing a search term.
+    Input,
+    /// Choosing the playlist to add a track to.
+    Pick,
+}
+
+/// The state of the connection to `cueferryd`. While it is down, the display is shown as stale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    Connected,
+    Disconnected,
+}
+
+/// What `o` opens besides a playlist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Browse {
+    /// The tracks of an album.
+    Album,
+    /// The albums of an artist.
+    Artist,
+    /// The saved albums (no ID).
+    SavedAlbums,
+    /// The followed artists (no ID).
+    FollowedArtists,
+    /// The recently played tracks (no ID).
+    Recent,
+}
+
+/// A request to `cueferryd` that comes from a key press.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cmd {
+    Quit,
+    /// Switch the display language to the next one (and save the setting).
+    CycleLang,
+    Play(Option<String>),
+    Pause,
+    Next,
+    Prev,
+    SeekMs(u64),
+    /// A volume change (%). `cueferryd` decides it from the target's volume at the time of the operation, not from the value on screen.
+    VolumeDelta(i8),
+    Shuffle(bool),
+    Repeat(&'static str),
+    Search {
+        id: u64,
+        query: String,
+        kind: Kind,
+    },
+    QueueAdd(String),
+    /// Add a track to favorites (Liked Songs); if it is already there, remove it.
+    ToggleFavorite(String),
+    /// Check whether a track is a favorite (for display).
+    CheckLiked(String),
+    /// Add a track to the end of a playlist.
+    AddToPlaylist {
+        id: String,
+        name: String,
+        uri: String,
+    },
+    /// On entering the Library tab, fetch the list of playlists.
+    LoadPlaylists,
+    /// On entering the Devices tab, fetch the list of playback targets.
+    LoadDevices,
+    /// Switch the playback target to the device given by name.
+    UseDevice(String),
+    /// Open a playlist's contents.
+    OpenPlaylist {
+        /// A number that prevents mixing up results (shared with search). Only the latest is used.
+        token: u64,
+        id: String,
+        name: String,
+    },
+    /// Open an album's tracks or an artist's albums (the answer replaces the results, like a playlist).
+    OpenBrowse {
+        token: u64,
+        kind: Browse,
+        id: String,
+        name: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Playlist {
+    pub id: String,
+    pub name: String,
+    pub total_items: Option<u32>,
+    /// Whether the contents can be read (you own or collaborate on it). `None` means it cannot be decided.
+    pub readable: Option<bool>,
+}
+
+/// A device that can be a playback target (a Connect device).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    pub name: String,
+    pub kind: String,
+    pub is_active: bool,
+    /// Cannot be controlled (restricted).
+    pub is_restricted: bool,
+    pub volume: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub name: String,
+    pub uri: String,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Track {
+    /// The track URI. Empty when unknown.
+    pub uri: String,
+    pub name: String,
+    pub artists: Vec<String>,
+    pub album: Option<String>,
+    pub duration_ms: u64,
+}
+
+/// A copy for display of `cueferryd`'s state (the JSON that arrives by subscription).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct View {
+    /// Whether the playback backend (Soloist) is connected.
+    pub backend_connected: bool,
+    pub is_active: bool,
+    pub device_name: String,
+    pub status: String,
+    pub track: Option<Track>,
+    pub position_ms: u64,
+    pub position_ts_ms: u64,
+    pub speed: f64,
+    pub volume: u8,
+    pub shuffle: bool,
+    pub repeat: String,
+    pub queue: Vec<Track>,
+    /// The target of operations: `soloist` (this PC) or `remote` (another device).
+    pub control: String,
+}
+
+fn track_of(v: &Value) -> Option<Track> {
+    Some(Track {
+        uri: v["uri"].as_str().unwrap_or("").to_string(),
+        name: v["name"].as_str()?.to_string(),
+        artists: v["artists"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        album: v["album"].as_str().map(str::to_string),
+        duration_ms: v["duration_ms"].as_u64().unwrap_or(0),
+    })
+}
+
+impl View {
+    pub fn from_state(v: &Value) -> Self {
+        Self {
+            backend_connected: v["connected"].as_bool().unwrap_or(false),
+            is_active: v["is_active"].as_bool().unwrap_or(false),
+            device_name: v["device_name"].as_str().unwrap_or("").to_string(),
+            status: v["status"].as_str().unwrap_or("").to_string(),
+            track: track_of(&v["track"]),
+            position_ms: v["position_ms"].as_u64().unwrap_or(0),
+            position_ts_ms: v["position_ts_ms"].as_u64().unwrap_or(0),
+            // Without `speed`, assume normal speed while playing (so interpolation does not stop).
+            speed: v["speed"]
+                .as_f64()
+                .unwrap_or(if v["status"].as_str() == Some("playing") {
+                    1.0
+                } else {
+                    0.0
+                }),
+            volume: v["volume"].as_u64().unwrap_or(0).min(100) as u8,
+            shuffle: v["shuffle"].as_bool().unwrap_or(false),
+            repeat: v["repeat"].as_str().unwrap_or("off").to_string(),
+            queue: v["queue"]
+                .as_array()
+                .map(|a| a.iter().filter_map(track_of).collect())
+                .unwrap_or_default(),
+            control: v["control"].as_str().unwrap_or("soloist").to_string(),
+        }
+    }
+
+    /// The current playback position (milliseconds). While playing, it is interpolated by the time elapsed since the reference time.
+    pub fn position_at(&self, now_ms: u64) -> u64 {
+        let dur = self.track.as_ref().map_or(u64::MAX, |t| t.duration_ms);
+        let pos = if self.status == "playing" && now_ms >= self.position_ts_ms {
+            let elapsed = (now_ms - self.position_ts_ms) as f64 * self.speed;
+            self.position_ms.saturating_add(elapsed as u64)
+        } else {
+            self.position_ms
+        };
+        pos.min(dur)
+    }
+}
+
+/// The state of choosing a playlist. The track to add is fixed when it opens (so it is not mixed up if the track changes meanwhile).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picker {
+    pub uri: String,
+    pub title: String,
+    pub selected: usize,
+}
+
+pub struct App {
+    pub view: View,
+    pub link: Link,
+    pub tab: Tab,
+    pub mode: Mode,
+    pub input: String,
+    pub results: Vec<Item>,
+    /// The list in `results` was opened from the Library tab, so Esc goes back there.
+    pub back_to_library: bool,
+    pub selected: usize,
+    pub last_search_id: u64,
+    /// The kind of search.
+    pub kind: Kind,
+    /// The latest search sent (so the same content is not sent twice in a row). Cleared on failure.
+    sent: Option<(Kind, String)>,
+    /// When the search term was last edited. When the wait has passed, the search is sent.
+    edited_ms: Option<u64>,
+    pub playlists: Vec<Playlist>,
+    pub devices: Vec<Device>,
+    pub picker: Option<Picker>,
+    /// The last known answer to whether it is a favorite (the track URI and the result).
+    liked: Option<(String, bool)>,
+    /// The URI of the track last asked about for favorite status (so the same track is not asked again).
+    liked_asked: Option<String>,
+    /// The latest result or error to display.
+    pub message: Option<String>,
+    pub now_ms: u64,
+    /// The user's key settings (`keys.conf`). By default every key is as it is.
+    pub keymap: super::keys::KeyMap,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl App {
+    pub fn new() -> Self {
+        Self {
+            view: View::default(),
+            link: Link::Disconnected,
+            tab: Tab::Search,
+            mode: Mode::Normal,
+            input: String::new(),
+            results: Vec::new(),
+            back_to_library: false,
+            selected: 0,
+            last_search_id: 0,
+            kind: Kind::Track,
+            sent: None,
+            edited_ms: None,
+            playlists: Vec::new(),
+            devices: Vec::new(),
+            picker: None,
+            liked: None,
+            liked_asked: None,
+            message: None,
+            now_ms: 0,
+            keymap: super::keys::KeyMap::default(),
+        }
+    }
+
+    pub fn set_state(&mut self, v: &Value) {
+        self.view = View::from_state(v);
+        // When the queue shrinks, keep the displayed cursor from going out of range.
+        if self.tab == Tab::Queue {
+            self.selected = self.selected.min(self.view.queue.len().saturating_sub(1));
+        }
+    }
+
+    pub fn position_now(&self) -> u64 {
+        self.view.position_at(self.now_ms)
+    }
+
+    /// Receive a command's result. A silent success does not clear the message being shown (searching, an error).
+    pub fn on_command_done(&mut self, r: Result<String, String>) {
+        match r {
+            Ok(t) if t.is_empty() => {}
+            Ok(t) => self.message = Some(t),
+            Err(e) => self.message = Some(tr!("エラー: {e}", "Error: {e}")),
+        }
+    }
+
+    pub fn on_playlists(&mut self, list: Vec<Playlist>) {
+        self.playlists = list;
+        // Adjust only the cursor of the tab being shown (do not move the cursor of another tab).
+        if self.tab == Tab::Library {
+            self.selected = self.selected.min(self.playlists.len().saturating_sub(1));
+        }
+    }
+
+    pub fn on_devices(&mut self, list: Vec<Device>) {
+        self.devices = list;
+        // Adjust only the cursor of the tab being shown.
+        if self.tab == Tab::Devices {
+            self.selected = self.selected.min(self.devices.len().saturating_sub(1));
+        }
+    }
+
+    pub fn on_devices_error(&mut self, e: String) {
+        self.message = Some(tr!(
+            "デバイスを取得できません: {e}",
+            "Cannot get the devices: {e}"
+        ));
+    }
+
+    pub fn on_playlists_error(&mut self, e: String) {
+        self.message = Some(tr!(
+            "プレイリストを取得できません: {e}",
+            "Cannot get the playlists: {e}"
+        ));
+    }
+
+    /// Put the opened playlist's contents into the results list (the Search tab). Playing and queueing tracks then work as they are.
+    /// A result whose `token` is not the latest (another search or action came later) is discarded.
+    pub fn on_playlist_items(&mut self, token: u64, name: &str, r: Result<Vec<Item>, String>) {
+        let message = tr!("プレイリスト: {name}", "Playlist: {name}");
+        self.on_opened(token, message, r);
+    }
+
+    /// The answer to opening an album or an artist (the same handling as a playlist).
+    pub fn on_browse_items(
+        &mut self,
+        token: u64,
+        kind: Browse,
+        name: &str,
+        r: Result<Vec<Item>, String>,
+    ) {
+        let message = match kind {
+            Browse::Album => tr!("アルバム: {name}", "Album: {name}"),
+            Browse::Artist => tr!("アーティスト: {name}", "Artist: {name}"),
+            Browse::SavedAlbums => tr("保存したアルバム", "Saved albums").to_string(),
+            Browse::FollowedArtists => {
+                tr("フォロー中のアーティスト", "Followed artists").to_string()
+            }
+            Browse::Recent => tr("最近再生した曲", "Recently played").to_string(),
+        };
+        self.on_opened(token, message, r);
+    }
+
+    fn on_opened(&mut self, token: u64, message: String, r: Result<Vec<Item>, String>) {
+        if token != self.last_search_id {
+            return;
+        }
+        match r {
+            Ok(items) => {
+                self.results = items;
+                self.message = Some(message);
+                // Move to the Search tab only if it was opened from the Library tab. Do not force it if the user moved to another tab.
+                match self.tab {
+                    Tab::Library => {
+                        self.tab = Tab::Search;
+                        self.selected = 0;
+                        self.back_to_library = true;
+                    }
+                    Tab::Search => self.selected = 0,
+                    Tab::Queue | Tab::Devices => {}
+                }
+            }
+            Err(e) => self.message = Some(tr!("エラー: {e}", "Error: {e}")),
+        }
+    }
+
+    /// The URI of the playing track (only when it can be treated as a track).
+    fn playing_uri(&self) -> Option<String> {
+        let t = self.view.track.as_ref()?;
+        is_track(&t.uri).then(|| t.uri.clone())
+    }
+
+    /// Receive the answer on whether it is a favorite. The answer is kept per track, and an old track's answer is not used for display.
+    pub fn on_liked(&mut self, uri: &str, saved: bool) {
+        self.liked = Some((uri.to_string(), saved));
+    }
+
+    /// Whether the playing track is a favorite. `None` while it is not known yet (or only another track's answer is held).
+    pub fn liked_of_playing(&self) -> Option<bool> {
+        let uri = self.playing_uri()?;
+        match &self.liked {
+            Some((u, saved)) if *u == uri => Some(*saved),
+            _ => None,
+        }
+    }
+
+    /// Playlists that can be chosen as a destination: only your own (or collaborative). For ones that cannot be decided, let the user try.
+    pub fn pick_candidates(&self) -> Vec<&Playlist> {
+        self.playlists
+            .iter()
+            .filter(|p| p.readable != Some(false))
+            .collect()
+    }
+
+    /// The track selected in the list (URI and name). `None` if it is not a track or nothing is selected.
+    fn selected_track(&self) -> Option<(String, String)> {
+        match self.tab {
+            Tab::Search => self
+                .results
+                .get(self.selected)
+                .map(|i| (i.uri.clone(), i.name.clone())),
+            Tab::Queue => self
+                .view
+                .queue
+                .get(self.selected)
+                .map(|t| (t.uri.clone(), t.name.clone())),
+            _ => None,
+        }
+    }
+
+    /// The target of `f`/`c` (the playing track) or of `F`/`C` (the selected track). If it is not a track, show the reason and return `None`.
+    fn track_target(&mut self, selected: bool) -> Option<(String, String)> {
+        let found = if selected {
+            self.selected_track()
+        } else {
+            self.view
+                .track
+                .as_ref()
+                .map(|t| (t.uri.clone(), t.name.clone()))
+        };
+        match found {
+            Some((uri, name)) if is_track(&uri) => Some((uri, name)),
+            Some(_) => {
+                self.message = Some(
+                    tr(
+                        "対象にできるのは、曲のみです",
+                        "Only tracks can be used here",
+                    )
+                    .into(),
+                );
+                None
+            }
+            None => {
+                self.message = Some(if selected {
+                    tr("曲を選んでいません", "No track is selected").into()
+                } else {
+                    tr("再生中の曲がありません", "Nothing is playing").into()
+                });
+                None
+            }
+        }
+    }
+
+    fn handle_pick_key(&mut self, key: KeyEvent) -> Option<Cmd> {
+        let n = self.pick_candidates().len();
+        match key.code {
+            KeyCode::Esc => {
+                self.picker = None;
+                self.mode = Mode::Normal;
+                None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if let Some(p) = &mut self.picker
+                    && p.selected + 1 < n
+                {
+                    p.selected += 1;
+                }
+                None
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                if let Some(p) = &mut self.picker {
+                    p.selected = p.selected.saturating_sub(1);
+                }
+                None
+            }
+            KeyCode::Enter => {
+                let pick = self.picker.clone()?;
+                let Some(target) = self
+                    .pick_candidates()
+                    .get(pick.selected)
+                    .map(|p| (p.id.clone(), p.name.clone()))
+                else {
+                    // The list has not arrived yet, or there is nothing to add to.
+                    self.message = Some(
+                        tr(
+                            "追加できるプレイリストがありません(取得中かもしれません)",
+                            "No playlist to add to (it may still be loading)",
+                        )
+                        .into(),
+                    );
+                    return None;
+                };
+                self.picker = None;
+                self.mode = Mode::Normal;
+                Some(Cmd::AddToPlaylist {
+                    id: target.0,
+                    name: target.1,
+                    uri: pick.uri,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Receive search results. A result of an old search (its `id` is not the latest) is discarded.
+    pub fn on_search_result(&mut self, id: u64, items: Vec<Item>) {
+        if id != self.last_search_id {
+            return;
+        }
+        self.results = items;
+        self.back_to_library = false;
+        if self.tab == Tab::Search {
+            self.selected = 0;
+        }
+        self.message = if self.results.is_empty() {
+            Some(tr("見つかりませんでした", "No results").into())
+        } else {
+            None
+        };
+    }
+
+    /// Receive a search failure. A failure of an old search is ignored. A failed search can be redone with Enter.
+    pub fn on_search_error(&mut self, id: u64, e: String) {
+        if id != self.last_search_id {
+            return;
+        }
+        self.sent = None;
+        self.message = Some(tr!("検索に失敗しました: {e}", "Search failed: {e}"));
+    }
+
+    /// Receive the passing of time. When typing has paused for `DEBOUNCE_MS`, send the search.
+    pub fn on_tick(&mut self) -> Option<Cmd> {
+        // When the playing track changes, ask whether it is a favorite (even while typing).
+        if self.link == Link::Connected
+            && let Some(uri) = self.playing_uri()
+            && self.liked_asked.as_deref() != Some(&uri)
+        {
+            self.liked_asked = Some(uri.clone());
+            return Some(Cmd::CheckLiked(uri));
+        }
+        if self.mode != Mode::Input {
+            return None;
+        }
+        let t = self.edited_ms?;
+        if self.now_ms.saturating_sub(t) < DEBOUNCE_MS {
+            return None;
+        }
+        self.submit_search()
+    }
+
+    /// Search with the current term and kind. If it is empty or the same as the last one, do not send.
+    fn submit_search(&mut self) -> Option<Cmd> {
+        self.edited_ms = None;
+        let query = self.input.trim().to_string();
+        if query.is_empty() || self.sent.as_ref() == Some(&(self.kind, query.clone())) {
+            return None;
+        }
+        self.last_search_id += 1;
+        self.message = Some(tr("検索中…", "Searching…").into());
+        self.sent = Some((self.kind, query.clone()));
+        Some(Cmd::Search {
+            id: self.last_search_id,
+            query,
+            kind: self.kind,
+        })
+    }
+
+    /// Switch the kind. If there is a search term, search again with the new kind (the old kind's results are cleared).
+    fn change_kind(&mut self, forward: bool) -> Option<Cmd> {
+        self.kind = self.kind.step(forward);
+        let cmd = self.submit_search();
+        if cmd.is_some() {
+            self.results.clear();
+            self.selected = 0;
+        }
+        cmd
+    }
+
+    fn list_len(&self) -> usize {
+        match self.tab {
+            Tab::Search => self.results.len(),
+            Tab::Queue => self.view.queue.len(),
+            Tab::Library => self.playlists.len(),
+            Tab::Devices => self.devices.len(),
+        }
+    }
+
+    fn selected_item(&self) -> Option<&Item> {
+        if self.tab == Tab::Search {
+            self.results.get(self.selected)
+        } else {
+            None
+        }
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) -> Option<Cmd> {
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            return Some(Cmd::Quit);
+        }
+        match self.mode {
+            Mode::Input => self.handle_input_key(key),
+            Mode::Pick => self.handle_pick_key(key),
+            Mode::Normal => self.handle_normal_key(key),
+        }
+    }
+
+    fn handle_input_key(&mut self, key: KeyEvent) -> Option<Cmd> {
+        match key.code {
+            KeyCode::Esc => {
+                self.mode = Mode::Normal;
+                self.edited_ms = None;
+                None
+            }
+            KeyCode::Enter => {
+                self.mode = Mode::Normal;
+                self.submit_search()
+            }
+            KeyCode::Tab => self.change_kind(true),
+            KeyCode::BackTab => self.change_kind(false),
+            // While typing, the user can move over the results.
+            KeyCode::Down => {
+                if self.selected + 1 < self.results.len() {
+                    self.selected += 1;
+                }
+                None
+            }
+            KeyCode::Up => {
+                self.selected = self.selected.saturating_sub(1);
+                None
+            }
+            KeyCode::Backspace => {
+                self.input.pop();
+                self.edited_ms = Some(self.now_ms);
+                None
+            }
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.input.push(c);
+                self.edited_ms = Some(self.now_ms);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn handle_normal_key(&mut self, mut key: KeyEvent) -> Option<Cmd> {
+        // Apply the user's key settings: a rebound key acts as the default key of its action.
+        if let KeyCode::Char(c) = key.code
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            key.code = KeyCode::Char(self.keymap.translate(c)?);
+        }
+        match key.code {
+            KeyCode::Char('q') => Some(Cmd::Quit),
+            KeyCode::Char('L') => Some(Cmd::CycleLang),
+            KeyCode::Char(' ') => Some(if self.view.status == "playing" {
+                Cmd::Pause
+            } else {
+                Cmd::Play(None)
+            }),
+            KeyCode::Char('n') => Some(Cmd::Next),
+            KeyCode::Char('p') => Some(Cmd::Prev),
+            // Even on rapid presses, use the value sent just before as the base (advance the apparent value until the server state arrives).
+            KeyCode::Char('+') | KeyCode::Char('=') => {
+                // Advance only the display for now (the next state corrects it to the real value).
+                self.view.volume = self.view.volume.saturating_add(VOLUME_STEP as u8).min(100);
+                Some(Cmd::VolumeDelta(VOLUME_STEP))
+            }
+            KeyCode::Char('-') => {
+                self.view.volume = self.view.volume.saturating_sub(VOLUME_STEP as u8);
+                Some(Cmd::VolumeDelta(-VOLUME_STEP))
+            }
+            KeyCode::Left | KeyCode::Char('h') => Some(Cmd::SeekMs(self.seek_target(-10_000))),
+            KeyCode::Right | KeyCode::Char('l') => Some(Cmd::SeekMs(self.seek_target(10_000))),
+            KeyCode::Char('s') => {
+                self.view.shuffle = !self.view.shuffle;
+                Some(Cmd::Shuffle(self.view.shuffle))
+            }
+            KeyCode::Char('r') => {
+                let next = match self.view.repeat.as_str() {
+                    "off" | "" => "context",
+                    "context" => "track",
+                    _ => "off",
+                };
+                self.view.repeat = next.to_string();
+                Some(Cmd::Repeat(next))
+            }
+            KeyCode::Char(c @ ('f' | 'F')) => {
+                let (uri, _) = self.track_target(c == 'F')?;
+                Some(Cmd::ToggleFavorite(uri))
+            }
+            KeyCode::Char(c @ ('c' | 'C')) => {
+                let (uri, title) = self.track_target(c == 'C')?;
+                self.picker = Some(Picker {
+                    uri,
+                    title,
+                    selected: 0,
+                });
+                self.mode = Mode::Pick;
+                // Fetch the list again each time it opens (to reflect changes made elsewhere).
+                Some(Cmd::LoadPlaylists)
+            }
+            KeyCode::Char('/') => {
+                self.tab = Tab::Search;
+                self.mode = Mode::Input;
+                self.input.clear();
+                self.edited_ms = None;
+                None
+            }
+            KeyCode::Char(']') if self.tab == Tab::Search => self.change_kind(true),
+            KeyCode::Char('[') if self.tab == Tab::Search => self.change_kind(false),
+            // Open the contents of a playlist in the search results.
+            KeyCode::Char('o') if self.tab == Tab::Search => {
+                let it = self.selected_item()?;
+                let name = it.name.clone();
+                let uri = it.uri.clone();
+                let browse = |prefix: &str| uri.strip_prefix(prefix).map(str::to_string);
+                let open = if let Some(id) = browse("spotify:playlist:") {
+                    (None, id)
+                } else if let Some(id) = browse("spotify:album:") {
+                    (Some(Browse::Album), id)
+                } else {
+                    (Some(Browse::Artist), browse("spotify:artist:")?)
+                };
+                self.last_search_id += 1;
+                // The results are replaced, so do not treat a search again with the same term as a duplicate.
+                self.sent = None;
+                let token = self.last_search_id;
+                Some(match open {
+                    (None, id) => Cmd::OpenPlaylist { token, id, name },
+                    (Some(kind), id) => Cmd::OpenBrowse {
+                        token,
+                        kind,
+                        id,
+                        name,
+                    },
+                })
+            }
+            KeyCode::Tab => {
+                let next = match self.tab {
+                    Tab::Search => Tab::Queue,
+                    Tab::Queue => Tab::Library,
+                    Tab::Library => Tab::Devices,
+                    Tab::Devices => Tab::Search,
+                };
+                self.goto(next)
+            }
+            KeyCode::Char('1') => self.goto(Tab::Search),
+            KeyCode::Char('2') => self.goto(Tab::Queue),
+            KeyCode::Char('3') => self.goto(Tab::Library),
+            KeyCode::Char('4') => self.goto(Tab::Devices),
+            KeyCode::Char('j') | KeyCode::Down => {
+                if self.selected + 1 < self.list_len() {
+                    self.selected += 1;
+                }
+                None
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.selected = self.selected.saturating_sub(1);
+                None
+            }
+            // In the library, play the playlist (one whose contents cannot be read can still be played).
+            KeyCode::Char(c @ ('A' | 'R' | 'H')) if self.tab == Tab::Library => {
+                let kind = match c {
+                    'A' => Browse::SavedAlbums,
+                    'R' => Browse::FollowedArtists,
+                    _ => Browse::Recent,
+                };
+                self.last_search_id += 1;
+                self.sent = None;
+                Some(Cmd::OpenBrowse {
+                    token: self.last_search_id,
+                    kind,
+                    id: String::new(),
+                    name: String::new(),
+                })
+            }
+            KeyCode::Char('P') if self.tab == Tab::Library => {
+                let p = self.playlists.get(self.selected)?;
+                Some(Cmd::Play(Some(format!("spotify:playlist:{}", p.id))))
+            }
+            KeyCode::Enter if self.tab == Tab::Devices => {
+                let d = self.devices.get(self.selected)?;
+                if d.is_active {
+                    self.message = Some(tr!(
+                        "{} は、すでに再生先です",
+                        "{} is already the playback device",
+                        d.name
+                    ));
+                    return None;
+                }
+                if d.is_restricted {
+                    self.message = Some(tr!(
+                        "{} は制御できません(制限あり)",
+                        "{} cannot be controlled (restricted)",
+                        d.name
+                    ));
+                    return None;
+                }
+                self.message = Some(tr!(
+                    "再生先を {} に切り替えます…",
+                    "Switching the playback device to {}…",
+                    d.name
+                ));
+                Some(Cmd::UseDevice(d.name.clone()))
+            }
+            KeyCode::Enter if self.tab == Tab::Library => {
+                let p = self.playlists.get(self.selected)?;
+                // The contents of someone else's playlist cannot be fetched because of a Spotify rule. Play it without opening it.
+                if p.readable == Some(false) {
+                    self.message = Some(
+                        tr(
+                            "このプレイリストは中身は読めません(他人のもの)。再生します",
+                            "This playlist's contents are not readable (not yours). Playing it",
+                        )
+                        .into(),
+                    );
+                    return Some(Cmd::Play(Some(format!("spotify:playlist:{}", p.id))));
+                }
+                let (id, name) = (p.id.clone(), p.name.clone());
+                // A number shared with search. Results of earlier searches, or of a playlist opened earlier, are not used.
+                self.last_search_id += 1;
+                self.sent = None;
+                Some(Cmd::OpenPlaylist {
+                    token: self.last_search_id,
+                    id,
+                    name,
+                })
+            }
+            KeyCode::Enter => {
+                let it = self.selected_item()?;
+                if is_playable(&it.uri) || is_context(&it.uri) {
+                    Some(Cmd::Play(Some(it.uri.clone())))
+                } else {
+                    self.message =
+                        Some(tr("この種類は、再生できません", "This kind cannot be played").into());
+                    None
+                }
+            }
+            KeyCode::Char('a') => {
+                let it = self.selected_item()?;
+                if is_playable(&it.uri) {
+                    Some(Cmd::QueueAdd(it.uri.clone()))
+                } else {
+                    self.message = Some(
+                        tr(
+                            "キューに追加できるのは、曲のみです",
+                            "Only tracks can be added to the queue",
+                        )
+                        .into(),
+                    );
+                    None
+                }
+            }
+            KeyCode::Esc => {
+                self.message = None;
+                if self.back_to_library && self.tab == Tab::Search {
+                    self.goto(Tab::Library)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn goto(&mut self, t: Tab) -> Option<Cmd> {
+        self.back_to_library = false;
+        self.tab = t;
+        self.selected = 0;
+        // For the library and devices, fetch the list again each time they are entered (to reflect changes made elsewhere).
+        match t {
+            Tab::Library => Some(Cmd::LoadPlaylists),
+            Tab::Devices => Some(Cmd::LoadDevices),
+            _ => None,
+        }
+    }
+
+    fn seek_target(&self, delta_ms: i64) -> u64 {
+        let pos = self.position_now() as i64;
+        let dur = self
+            .view
+            .track
+            .as_ref()
+            .map_or(i64::MAX, |t| t.duration_ms as i64);
+        (pos + delta_ms).clamp(0, dur) as u64
+    }
+}
+
+/// A track (it can be added to favorites and to a playlist).
+fn is_track(uri: &str) -> bool {
+    uri.strip_prefix("spotify:track:")
+        .is_some_and(|r| !r.is_empty())
+}
+
+/// A track or an episode (it can be added to the queue).
+fn is_playable(uri: &str) -> bool {
+    uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:")
+}
+
+/// A context (album, artist, playlist, show). Playback can start from it.
+fn is_context(uri: &str) -> bool {
+    ["album", "artist", "playlist", "show"].iter().any(|k| {
+        uri.strip_prefix("spotify:")
+            .and_then(|r| r.strip_prefix(k))
+            .is_some_and(|r| r.starts_with(':'))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn key(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
+    }
+    fn code(c: KeyCode) -> KeyEvent {
+        KeyEvent::new(c, KeyModifiers::NONE)
+    }
+
+    fn playing_state() -> Value {
+        json!({
+            "connected": true, "is_active": true, "device_name": "cueferry-soloist",
+            "status": "playing",
+            "track": {"uri": "spotify:track:1", "name": "rise", "artists": ["Origa"],
+                      "album": "OST", "duration_ms": 200_000},
+            "position_ms": 50_000, "position_ts_ms": 1_000, "speed": 1.0,
+            "volume": 40, "shuffle": false, "repeat": "off",
+            "queue": [{"uri": "spotify:track:2", "name": "next one", "artists": ["B"],
+                       "album": null, "duration_ms": 1000}]
+        })
+    }
+
+    fn app_playing() -> App {
+        let mut a = App::new();
+        a.set_state(&playing_state());
+        a.link = Link::Connected;
+        a.now_ms = 1_000;
+        a
+    }
+
+    fn items() -> Vec<Item> {
+        vec![
+            Item {
+                name: "rise".into(),
+                uri: "spotify:track:1".into(),
+                detail: Some("Origa".into()),
+            },
+            Item {
+                name: "an album".into(),
+                uri: "spotify:album:9".into(),
+                detail: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn view_parses_the_backend_state() {
+        let v = View::from_state(&playing_state());
+        assert!(v.backend_connected && v.is_active);
+        assert_eq!(v.track.as_ref().unwrap().name, "rise");
+        assert_eq!(v.queue.len(), 1);
+        assert_eq!(v.volume, 40);
+        // Even with incomplete JSON, do not panic.
+        let _ = View::from_state(&json!({}));
+        let _ = View::from_state(&Value::Null);
+    }
+
+    #[test]
+    fn position_is_interpolated_only_while_playing_and_never_exceeds_the_duration() {
+        let v = View::from_state(&playing_state());
+        assert_eq!(v.position_at(1_000), 50_000);
+        assert_eq!(v.position_at(4_000), 53_000);
+        assert_eq!(
+            v.position_at(10_000_000),
+            200_000,
+            "does not exceed the track length"
+        );
+        assert_eq!(
+            v.position_at(500),
+            50_000,
+            "no interpolation for a time before the reference"
+        );
+        let mut paused = playing_state();
+        paused["status"] = json!("paused");
+        assert_eq!(View::from_state(&paused).position_at(9_000), 50_000);
+    }
+
+    #[test]
+    fn space_toggles_pause_and_play() {
+        let mut a = app_playing();
+        assert_eq!(a.handle_key(key(' ')), Some(Cmd::Pause));
+        a.view.status = "paused".into();
+        assert_eq!(a.handle_key(key(' ')), Some(Cmd::Play(None)));
+    }
+
+    #[test]
+    fn quit_keys() {
+        let mut a = App::new();
+        assert_eq!(a.handle_key(key('q')), Some(Cmd::Quit));
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(a.handle_key(ctrl_c), Some(Cmd::Quit));
+        // Even while typing, Ctrl-C quits.
+        a.handle_key(key('/'));
+        assert_eq!(a.handle_key(ctrl_c), Some(Cmd::Quit));
+    }
+
+    #[test]
+    fn transport_keys() {
+        let mut a = app_playing();
+        assert_eq!(a.handle_key(key('n')), Some(Cmd::Next));
+        assert_eq!(a.handle_key(key('p')), Some(Cmd::Prev));
+        assert_eq!(a.handle_key(key('+')), Some(Cmd::VolumeDelta(1)));
+        assert_eq!(a.handle_key(key('-')), Some(Cmd::VolumeDelta(-1)));
+        assert_eq!(a.handle_key(key('s')), Some(Cmd::Shuffle(true)));
+        assert_eq!(a.handle_key(key('r')), Some(Cmd::Repeat("context")));
+        a.view.repeat = "context".into();
+        assert_eq!(a.handle_key(key('r')), Some(Cmd::Repeat("track")));
+        a.view.repeat = "track".into();
+        assert_eq!(a.handle_key(key('r')), Some(Cmd::Repeat("off")));
+    }
+
+    #[test]
+    fn volume_is_clamped() {
+        let mut a = app_playing();
+        a.view.volume = 98;
+        assert_eq!(a.handle_key(key('+')), Some(Cmd::VolumeDelta(1)));
+        a.view.volume = 3;
+        assert_eq!(a.handle_key(key('-')), Some(Cmd::VolumeDelta(-1)));
+    }
+
+    #[test]
+    fn seek_uses_the_interpolated_position_and_stays_in_range() {
+        let mut a = app_playing();
+        a.now_ms = 6_000; // the position is 55_000
+        assert_eq!(
+            a.handle_key(code(KeyCode::Right)),
+            Some(Cmd::SeekMs(65_000))
+        );
+        assert_eq!(a.handle_key(key('h')), Some(Cmd::SeekMs(45_000)));
+        a.view.position_ms = 3_000;
+        a.view.position_ts_ms = 6_000;
+        assert_eq!(a.handle_key(key('h')), Some(Cmd::SeekMs(0)));
+        a.view.position_ms = 195_000;
+        assert_eq!(a.handle_key(key('l')), Some(Cmd::SeekMs(200_000)));
+    }
+
+    #[test]
+    fn search_input_flow() {
+        let mut a = App::new();
+        assert_eq!(a.handle_key(key('/')), None);
+        assert_eq!(a.mode, Mode::Input);
+        // While typing, keys such as `q` are treated as characters.
+        for c in "qr x".chars() {
+            assert_eq!(a.handle_key(key(c)), None);
+        }
+        assert_eq!(a.input, "qr x");
+        a.handle_key(code(KeyCode::Backspace));
+        assert_eq!(a.input, "qr ");
+        let cmd = a.handle_key(code(KeyCode::Enter));
+        assert_eq!(
+            cmd,
+            Some(Cmd::Search {
+                id: 1,
+                query: "qr".into(),
+                kind: Kind::Track,
+            })
+        );
+        assert_eq!(a.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn empty_search_and_escape_do_nothing() {
+        let mut a = App::new();
+        a.handle_key(key('/'));
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+        a.handle_key(key('/'));
+        a.handle_key(key('x'));
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!(a.mode, Mode::Normal);
+        assert_eq!(a.last_search_id, 0);
+    }
+
+    #[test]
+    fn stale_search_results_are_discarded() {
+        let mut a = App::new();
+        a.handle_key(key('/'));
+        a.handle_key(key('a'));
+        a.handle_key(code(KeyCode::Enter)); // id 1
+        a.handle_key(key('/'));
+        a.handle_key(key('b'));
+        a.handle_key(code(KeyCode::Enter)); // id 2
+        a.on_search_result(2, items());
+        a.on_search_result(1, vec![]); // an old result that arrived late
+        assert_eq!(a.results.len(), 2);
+    }
+
+    #[test]
+    fn selection_moves_within_bounds_and_enter_plays_tracks_only() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(1, items());
+        a.handle_key(key('k'));
+        assert_eq!(a.selected, 0);
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::Play(Some("spotify:track:1".into())))
+        );
+        a.handle_key(key('j'));
+        a.handle_key(key('j'));
+        assert_eq!(a.selected, 1, "does not go past the end");
+        // An album can be played as a context.
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::Play(Some("spotify:album:9".into())))
+        );
+        // For a kind that cannot be played, show the reason.
+        a.results[1].uri = "spotify:user:x".into();
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+        assert!(a.message.as_deref().unwrap().contains("再生できません"));
+    }
+
+    #[test]
+    fn a_adds_the_selected_track_to_the_queue() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(1, items());
+        assert_eq!(
+            a.handle_key(key('a')),
+            Some(Cmd::QueueAdd("spotify:track:1".into()))
+        );
+        a.handle_key(key('j'));
+        assert_eq!(a.handle_key(key('a')), None);
+    }
+
+    #[test]
+    fn keys_without_results_do_not_panic() {
+        let mut a = App::new();
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+        assert_eq!(a.handle_key(key('a')), None);
+        a.handle_key(key('j'));
+        a.handle_key(code(KeyCode::Tab));
+        a.handle_key(key('j'));
+        a.handle_key(key('x'));
+    }
+
+    #[test]
+    fn tabs_cycle_and_can_be_selected_directly() {
+        let mut a = App::new();
+        assert_eq!(a.tab, Tab::Search);
+        a.handle_key(code(KeyCode::Tab));
+        assert_eq!(a.tab, Tab::Queue);
+        a.handle_key(code(KeyCode::Tab));
+        assert_eq!(a.tab, Tab::Library);
+        a.handle_key(key('1'));
+        assert_eq!(a.tab, Tab::Search);
+        a.handle_key(key('2'));
+        assert_eq!(a.tab, Tab::Queue);
+    }
+
+    #[test]
+    fn empty_results_set_a_message() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(1, vec![]);
+        assert!(a.message.as_deref().unwrap().contains("見つかりません"));
+    }
+
+    #[test]
+    fn a_successful_command_does_not_wipe_an_unrelated_message() {
+        let mut a = App::new();
+        a.message = Some("検索中…".into());
+        a.on_command_done(Ok(String::new()));
+        assert_eq!(a.message.as_deref(), Some("検索中…"));
+        a.on_command_done(Ok("キューに追加しました".into()));
+        assert_eq!(a.message.as_deref(), Some("キューに追加しました"));
+        a.on_command_done(Err("失敗".into()));
+        assert!(a.message.as_deref().unwrap().contains("失敗"));
+        // A silent success does not clear the error display.
+        a.on_command_done(Ok(String::new()));
+        assert!(a.message.as_deref().unwrap().contains("失敗"));
+    }
+
+    fn playlists() -> Vec<Playlist> {
+        vec![
+            Playlist {
+                id: "p1".into(),
+                name: "mix".into(),
+                total_items: Some(3),
+                readable: Some(true),
+            },
+            Playlist {
+                id: "p2".into(),
+                name: "other".into(),
+                total_items: None,
+                readable: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn entering_the_library_tab_requests_the_playlists() {
+        let mut a = App::new();
+        assert_eq!(a.handle_key(key('3')), Some(Cmd::LoadPlaylists));
+        a.handle_key(key('1'));
+        // Even when entering after a full cycle with Tab, a fetch is requested.
+        a.handle_key(code(KeyCode::Tab));
+        assert_eq!(a.handle_key(code(KeyCode::Tab)), Some(Cmd::LoadPlaylists));
+    }
+
+    #[test]
+    fn library_selection_and_open() {
+        let mut a = App::new();
+        a.handle_key(key('3'));
+        a.on_playlists(playlists());
+        a.handle_key(key('j'));
+        assert_eq!(a.selected, 1);
+        a.handle_key(key('j'));
+        assert_eq!(a.selected, 1, "does not go past the end");
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::OpenPlaylist {
+                token: 1,
+                id: "p2".into(),
+                name: "other".into()
+            })
+        );
+    }
+
+    #[test]
+    fn opened_playlist_items_become_the_result_list_so_play_and_queue_keys_work() {
+        let mut a = App::new();
+        a.handle_key(key('3'));
+        a.on_playlists(playlists());
+        a.handle_key(code(KeyCode::Enter)); // open (token 1)
+        a.on_playlist_items(1, "mix", Ok(items()));
+        assert_eq!(a.tab, Tab::Search);
+        assert_eq!(a.results.len(), 2);
+        assert_eq!(a.selected, 0);
+        assert!(a.message.as_deref().unwrap().contains("mix"));
+        assert_eq!(
+            a.handle_key(key('a')),
+            Some(Cmd::QueueAdd("spotify:track:1".into()))
+        );
+    }
+
+    #[test]
+    fn playlist_errors_are_shown_not_swallowed() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_playlist_items(
+            1,
+            "mix",
+            Err("このプレイリストの中身は取得できません".into()),
+        );
+        assert!(a.message.as_deref().unwrap().contains("取得できません"));
+        assert_eq!(a.tab, Tab::Search);
+        a.on_playlists_error("スコープ不足".into());
+        assert!(a.message.as_deref().unwrap().contains("スコープ不足"));
+    }
+
+    fn mixed_playlists() -> Vec<Playlist> {
+        let p = |id: &str, readable| Playlist {
+            id: id.into(),
+            name: format!("pl-{id}"),
+            total_items: Some(5),
+            readable,
+        };
+        vec![
+            p("own", Some(true)),
+            p("followed", Some(false)),
+            p("unknown", None),
+        ]
+    }
+
+    #[test]
+    fn enter_opens_readable_playlists_and_plays_the_ones_whose_items_cannot_be_read() {
+        let mut a = App::new();
+        a.handle_key(key('3'));
+        a.on_playlists(mixed_playlists());
+        // Readable: open the contents.
+        assert!(matches!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::OpenPlaylist { .. })
+        ));
+        // Not readable (someone else's): it cannot be opened, so play it. Show the reason.
+        a.handle_key(key('j'));
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::Play(Some("spotify:playlist:followed".into())))
+        );
+        assert!(a.message.as_deref().unwrap().contains("中身は読めません"));
+        // Cannot be decided: try opening first (if it fails, the reason is shown).
+        a.handle_key(key('j'));
+        assert!(matches!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::OpenPlaylist { .. })
+        ));
+    }
+
+    #[test]
+    fn shift_p_plays_any_playlist_in_the_library() {
+        let mut a = App::new();
+        a.handle_key(key('3'));
+        a.on_playlists(mixed_playlists());
+        assert_eq!(
+            a.handle_key(key('P')),
+            Some(Cmd::Play(Some("spotify:playlist:own".into())))
+        );
+        a.handle_key(key('j'));
+        assert_eq!(
+            a.handle_key(key('P')),
+            Some(Cmd::Play(Some("spotify:playlist:followed".into())))
+        );
+        // Outside the library, or when empty, do nothing.
+        let mut b = App::new();
+        assert_eq!(b.handle_key(key('P')), None);
+        b.handle_key(key('3'));
+        assert_eq!(b.handle_key(key('P')), None);
+    }
+
+    #[test]
+    fn library_enter_with_no_playlists_does_nothing() {
+        let mut a = App::new();
+        a.handle_key(key('3'));
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+    }
+
+    // ---- Code-review follow-ups ----
+
+    #[test]
+    fn a_late_search_result_cannot_overwrite_an_opened_playlist_and_vice_versa() {
+        let mut a = App::new();
+        a.handle_key(key('/'));
+        a.handle_key(key('x'));
+        let Some(Cmd::Search { id: search_id, .. }) = a.handle_key(code(KeyCode::Enter)) else {
+            panic!()
+        };
+        a.handle_key(key('3'));
+        a.on_playlists(playlists());
+        let Some(Cmd::OpenPlaylist { token, .. }) = a.handle_key(code(KeyCode::Enter)) else {
+            panic!()
+        };
+        a.on_playlist_items(token, "mix", Ok(items()));
+        // Even if the result of an earlier search arrives later, it does not overwrite the opened playlist.
+        a.on_search_result(search_id, vec![]);
+        assert_eq!(a.results.len(), 2);
+        // The result of an old (earlier opened) playlist is also discarded.
+        a.on_playlist_items(token - 1, "old", Ok(vec![]));
+        assert_eq!(a.results.len(), 2);
+        assert!(a.message.as_deref().unwrap().contains("mix"));
+    }
+
+    #[test]
+    fn async_results_do_not_move_the_cursor_or_the_tab_the_user_is_on() {
+        let mut a = App::new();
+        a.set_state(&json!({"queue": [
+            {"uri": "spotify:track:1", "name": "q1", "artists": [], "duration_ms": 1},
+            {"uri": "spotify:track:2", "name": "q2", "artists": [], "duration_ms": 1},
+            {"uri": "spotify:track:3", "name": "q3", "artists": [], "duration_ms": 1}
+        ]}));
+        a.handle_key(key('2'));
+        a.handle_key(key('j'));
+        a.handle_key(key('j'));
+        assert_eq!(a.selected, 2);
+        a.last_search_id = 1;
+        a.on_search_result(1, items());
+        a.on_playlists(playlists());
+        assert_eq!(
+            a.selected, 2,
+            "the cursor moved because of a result for a tab that was not shown"
+        );
+        a.on_playlist_items(1, "mix", Ok(items()));
+        assert_eq!(
+            a.tab,
+            Tab::Queue,
+            "it is not forced if the user moved to another tab"
+        );
+        assert_eq!(a.selected, 2);
+    }
+
+    #[test]
+    fn the_cursor_is_clamped_when_the_queue_shrinks() {
+        let mut a = App::new();
+        let q = |n: usize| {
+            json!({"queue": (0..n).map(|i| json!({"uri": format!("spotify:track:{i}"),
+                "name": format!("q{i}"), "artists": [], "duration_ms": 1})).collect::<Vec<_>>()})
+        };
+        a.set_state(&q(5));
+        a.handle_key(key('2'));
+        for _ in 0..4 {
+            a.handle_key(key('j'));
+        }
+        assert_eq!(a.selected, 4);
+        a.set_state(&q(2));
+        assert_eq!(a.selected, 1);
+        a.set_state(&q(0));
+        assert_eq!(a.selected, 0);
+    }
+
+    #[test]
+    fn repeated_keys_build_on_the_pending_value_not_the_stale_view() {
+        let mut a = app_playing(); // volume 40
+        assert_eq!(a.handle_key(key('+')), Some(Cmd::VolumeDelta(1)));
+        assert_eq!(a.handle_key(key('+')), Some(Cmd::VolumeDelta(1)));
+        assert_eq!(a.handle_key(key('+')), Some(Cmd::VolumeDelta(1)));
+        assert_eq!(a.handle_key(key('-')), Some(Cmd::VolumeDelta(-1)));
+        assert_eq!(a.view.volume, 42, "the display advances for now");
+        assert_eq!(a.handle_key(key('s')), Some(Cmd::Shuffle(true)));
+        assert_eq!(a.handle_key(key('s')), Some(Cmd::Shuffle(false)));
+        assert_eq!(a.handle_key(key('r')), Some(Cmd::Repeat("context")));
+        assert_eq!(a.handle_key(key('r')), Some(Cmd::Repeat("track")));
+        assert_eq!(a.handle_key(key('r')), Some(Cmd::Repeat("off")));
+        // The state from the server becomes the truth.
+        a.set_state(&playing_state());
+        assert_eq!(a.view.volume, 40);
+    }
+
+    #[test]
+    fn a_missing_speed_while_playing_still_advances_the_position() {
+        let mut st = playing_state();
+        st.as_object_mut().unwrap().remove("speed");
+        let v = View::from_state(&st);
+        assert_eq!(v.position_at(4_000), 53_000);
+        st["status"] = json!("paused");
+        assert_eq!(View::from_state(&st).position_at(9_000), 50_000);
+    }
+
+    // ---- Kind tabs and incremental search ----
+
+    fn type_text(a: &mut App, t: &str) {
+        for c in t.chars() {
+            a.handle_key(key(c));
+        }
+    }
+
+    #[test]
+    fn kinds_cycle_with_brackets_and_research_the_last_query() {
+        let mut a = App::new();
+        assert_eq!(a.kind, Kind::Track);
+        // With no search term, only the kind changes.
+        assert_eq!(a.handle_key(key(']')), None);
+        assert_eq!(a.kind, Kind::Album);
+        a.handle_key(key('['));
+        assert_eq!(a.kind, Kind::Track);
+        a.handle_key(key('['));
+        assert_eq!(
+            a.kind,
+            Kind::Playlist,
+            "going back from the first wraps to the last"
+        );
+        a.handle_key(key(']'));
+        assert_eq!(
+            a.kind,
+            Kind::Track,
+            "going forward from the last wraps to the first"
+        );
+
+        a.handle_key(key('/'));
+        type_text(&mut a, "abbey");
+        let Some(Cmd::Search { id: 1, .. }) = a.handle_key(code(KeyCode::Enter)) else {
+            panic!()
+        };
+        // When the kind changes, search again with the same term in the new kind. The old kind's results are cleared.
+        a.on_search_result(1, items());
+        assert_eq!(
+            a.handle_key(key(']')),
+            Some(Cmd::Search {
+                id: 2,
+                query: "abbey".into(),
+                kind: Kind::Album
+            })
+        );
+        assert!(a.results.is_empty());
+        // Even if an old kind's result arrives late, it is not used.
+        a.on_search_result(1, items());
+        assert!(a.results.is_empty());
+    }
+
+    #[test]
+    fn kind_keys_only_apply_on_the_search_tab() {
+        let mut a = App::new();
+        a.handle_key(key('2'));
+        assert_eq!(a.handle_key(key(']')), None);
+        assert_eq!(a.kind, Kind::Track);
+    }
+
+    #[test]
+    fn tab_in_input_mode_changes_the_kind_and_searches_at_once() {
+        let mut a = App::new();
+        a.handle_key(key('/'));
+        type_text(&mut a, "x");
+        let cmd = a.handle_key(code(KeyCode::Tab));
+        assert_eq!(
+            cmd,
+            Some(Cmd::Search {
+                id: 1,
+                query: "x".into(),
+                kind: Kind::Album
+            })
+        );
+        assert_eq!(a.mode, Mode::Input, "typing continues");
+    }
+
+    #[test]
+    fn typing_searches_after_a_pause_not_on_every_key() {
+        let mut a = App::new();
+        a.now_ms = 10_000;
+        a.handle_key(key('/'));
+        type_text(&mut a, "ab");
+        a.now_ms = 10_000 + DEBOUNCE_MS - 1;
+        assert_eq!(a.on_tick(), None, "still waiting");
+        // Typing more restarts the wait.
+        a.handle_key(key('c'));
+        a.now_ms = 10_000 + DEBOUNCE_MS + 100;
+        assert_eq!(a.on_tick(), None);
+        a.now_ms = 10_000 + DEBOUNCE_MS - 1 + DEBOUNCE_MS + 1;
+        assert_eq!(
+            a.on_tick(),
+            Some(Cmd::Search {
+                id: 1,
+                query: "abc".into(),
+                kind: Kind::Track
+            })
+        );
+        assert_eq!(a.mode, Mode::Input, "typing continues even after searching");
+        // The same content is not searched twice in a row.
+        a.now_ms += 10_000;
+        assert_eq!(a.on_tick(), None);
+    }
+
+    #[test]
+    fn debounce_ignores_blank_input_and_other_modes() {
+        let mut a = App::new();
+        a.now_ms = 1_000;
+        a.handle_key(key('/'));
+        type_text(&mut a, "  ");
+        a.now_ms += DEBOUNCE_MS * 2;
+        assert_eq!(
+            a.on_tick(),
+            None,
+            "whitespace alone does not trigger a search"
+        );
+        // After typing ends, a pending search is not sent.
+        type_text(&mut a, "x");
+        a.handle_key(code(KeyCode::Esc));
+        a.now_ms += DEBOUNCE_MS * 2;
+        assert_eq!(a.on_tick(), None);
+        assert_eq!(a.last_search_id, 0);
+    }
+
+    #[test]
+    fn enter_after_the_incremental_search_does_not_search_again() {
+        let mut a = App::new();
+        a.now_ms = 1_000;
+        a.handle_key(key('/'));
+        type_text(&mut a, "abc");
+        a.now_ms += DEBOUNCE_MS;
+        let Some(Cmd::Search { id, .. }) = a.on_tick() else {
+            panic!()
+        };
+        a.on_search_result(id, items());
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+        assert_eq!(a.mode, Mode::Normal);
+        assert_eq!(a.results.len(), 2, "the results remain");
+        assert_eq!(a.last_search_id, 1);
+    }
+
+    #[test]
+    fn enter_retries_after_a_failed_search() {
+        let mut a = App::new();
+        a.now_ms = 1_000;
+        a.handle_key(key('/'));
+        type_text(&mut a, "abc");
+        a.now_ms += DEBOUNCE_MS;
+        let Some(Cmd::Search { id, .. }) = a.on_tick() else {
+            panic!()
+        };
+        a.on_search_error(id, "混み合っています".into());
+        assert!(a.message.as_deref().unwrap().contains("混み合って"));
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::Search {
+                id: 2,
+                query: "abc".into(),
+                kind: Kind::Track
+            })
+        );
+        // A failure of an old search is not shown.
+        a.on_search_error(1, "古い失敗".into());
+        assert!(!a.message.as_deref().unwrap().contains("古い失敗"));
+    }
+
+    #[test]
+    fn arrows_move_the_selection_while_typing() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(1, items());
+        a.handle_key(key('/'));
+        a.handle_key(code(KeyCode::Down));
+        assert_eq!(a.selected, 1);
+        a.handle_key(code(KeyCode::Down));
+        assert_eq!(a.selected, 1, "does not go past the end");
+        a.handle_key(code(KeyCode::Up));
+        assert_eq!(a.selected, 0);
+        assert_eq!(a.mode, Mode::Input);
+    }
+
+    #[test]
+    fn playlists_in_results_play_with_enter_and_open_with_o() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(
+            1,
+            vec![
+                Item {
+                    name: "mix".into(),
+                    uri: "spotify:playlist:abc".into(),
+                    detail: None,
+                },
+                Item {
+                    name: "rise".into(),
+                    uri: "spotify:track:1".into(),
+                    detail: None,
+                },
+            ],
+        );
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::Play(Some("spotify:playlist:abc".into())))
+        );
+        assert_eq!(
+            a.handle_key(key('o')),
+            Some(Cmd::OpenPlaylist {
+                token: 2,
+                id: "abc".into(),
+                name: "mix".into()
+            })
+        );
+        // Outside a playlist, do nothing.
+        a.handle_key(key('j'));
+        assert_eq!(a.handle_key(key('o')), None);
+        // After opening, the same term can be searched again (not treated as a duplicate).
+        a.handle_key(key('/'));
+        type_text(&mut a, "mix");
+        assert!(matches!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::Search { .. })
+        ));
+    }
+
+    #[test]
+    fn o_opens_an_album_or_an_artist_from_the_results() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(
+            1,
+            vec![
+                Item {
+                    name: "an album".into(),
+                    uri: "spotify:album:9".into(),
+                    detail: Some("X".into()),
+                },
+                Item {
+                    name: "an artist".into(),
+                    uri: "spotify:artist:7".into(),
+                    detail: None,
+                },
+                Item {
+                    name: "rise".into(),
+                    uri: "spotify:track:1".into(),
+                    detail: None,
+                },
+            ],
+        );
+        assert_eq!(
+            a.handle_key(key('o')),
+            Some(Cmd::OpenBrowse {
+                token: 2,
+                kind: Browse::Album,
+                id: "9".into(),
+                name: "an album".into()
+            })
+        );
+        a.handle_key(key('j'));
+        assert_eq!(
+            a.handle_key(key('o')),
+            Some(Cmd::OpenBrowse {
+                token: 3,
+                kind: Browse::Artist,
+                id: "7".into(),
+                name: "an artist".into()
+            })
+        );
+        // A track has nothing to open.
+        a.handle_key(key('j'));
+        assert_eq!(a.handle_key(key('o')), None);
+    }
+
+    #[test]
+    fn opened_browse_items_replace_the_results_and_a_stale_answer_is_dropped() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(1, items());
+        a.handle_key(key('j')); // the album
+        let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('o')) else {
+            panic!("an album should open");
+        };
+        // A stale answer (an older token) is ignored.
+        a.on_browse_items(token - 1, Browse::Album, "x", Ok(vec![]));
+        assert_eq!(a.results.len(), 2);
+        let tracks = vec![Item {
+            name: "one".into(),
+            uri: "spotify:track:11".into(),
+            detail: None,
+        }];
+        a.on_browse_items(token, Browse::Album, "an album", Ok(tracks.clone()));
+        assert_eq!(a.results, tracks);
+        assert_eq!(a.selected, 0);
+        assert!(a.message.as_deref().unwrap().contains("an album"));
+        // An error is shown and the results stay.
+        let token = {
+            a.handle_key(key('j')); // stays on the single track
+            a.last_search_id
+        };
+        a.on_browse_items(token, Browse::Artist, "n", Err("boom".into()));
+        assert!(a.message.as_deref().unwrap().contains("boom"));
+        assert_eq!(a.results, tracks);
+    }
+
+    #[test]
+    fn rebound_keys_act_in_normal_mode_only() {
+        let mut a = App::new();
+        a.keymap = super::super::keys::KeyMap::parse("next = m\nsearch = ;").unwrap();
+        assert_eq!(a.handle_key(key('m')), Some(Cmd::Next));
+        assert_eq!(a.handle_key(key('n')), None, "the old key is free now");
+        // Typing is not remapped: the search key `;` opens the input, and then `n` and `j` are text.
+        a.handle_key(key(';'));
+        assert_eq!(a.mode, Mode::Input);
+        a.handle_key(key('n'));
+        a.handle_key(key('m'));
+        assert_eq!(a.input, "nm");
+    }
+
+    #[test]
+    fn library_keys_open_saved_albums_followed_artists_and_history() {
+        let mut a = App::new();
+        a.tab = Tab::Library;
+        for (c, kind, token) in [
+            ('A', Browse::SavedAlbums, 1),
+            ('R', Browse::FollowedArtists, 2),
+            ('H', Browse::Recent, 3),
+        ] {
+            assert_eq!(
+                a.handle_key(key(c)),
+                Some(Cmd::OpenBrowse {
+                    token,
+                    kind,
+                    id: String::new(),
+                    name: String::new()
+                }),
+                "{c}"
+            );
+        }
+        // Only on the Library tab.
+        a.tab = Tab::Search;
+        assert_eq!(a.handle_key(key('A')), None);
+        // The answer is shown on the Search tab like an opened playlist.
+        a.tab = Tab::Library;
+        a.handle_key(key('A'));
+        let token = a.last_search_id;
+        let albums = vec![Item {
+            name: "Alb".into(),
+            uri: "spotify:album:1".into(),
+            detail: None,
+        }];
+        a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums.clone()));
+        assert_eq!(a.tab, Tab::Search);
+        assert_eq!(a.results, albums);
+    }
+
+    fn opened_from_library(a: &mut App) {
+        a.tab = Tab::Library;
+        a.handle_key(key('A'));
+        let token = a.last_search_id;
+        let albums = vec![Item {
+            name: "Alb".into(),
+            uri: "spotify:album:1".into(),
+            detail: None,
+        }];
+        a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums));
+        assert_eq!(a.tab, Tab::Search);
+    }
+
+    #[test]
+    fn esc_goes_back_to_the_library_after_a_list_was_opened_from_it() {
+        let mut a = App::new();
+        opened_from_library(&mut a);
+        assert_eq!(
+            a.handle_key(code(KeyCode::Esc)),
+            Some(Cmd::LoadPlaylists),
+            "the library list is fetched again, like on entering the tab"
+        );
+        assert_eq!(a.tab, Tab::Library);
+        // Only once: the next Esc does nothing more.
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!(a.tab, Tab::Library);
+    }
+
+    #[test]
+    fn esc_in_search_results_that_were_not_opened_from_the_library_stays() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(1, items());
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!(a.tab, Tab::Search);
+    }
+
+    #[test]
+    fn the_way_back_is_forgotten_once_the_user_goes_elsewhere_or_searches() {
+        // Going to another tab and returning.
+        let mut a = App::new();
+        opened_from_library(&mut a);
+        a.handle_key(key('2'));
+        a.handle_key(key('1'));
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!(a.tab, Tab::Search);
+        // A new search replaced the list.
+        let mut b = App::new();
+        opened_from_library(&mut b);
+        b.last_search_id += 1;
+        let id = b.last_search_id;
+        b.on_search_result(id, items());
+        assert_eq!(b.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!(b.tab, Tab::Search);
+    }
+
+    #[test]
+    fn queue_add_still_accepts_tracks_only() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(1, items());
+        a.handle_key(key('j')); // album
+        assert_eq!(a.handle_key(key('a')), None);
+        assert!(a.message.as_deref().unwrap().contains("曲のみ"));
+    }
+
+    // ---- Choosing a device (the playback target) ----
+
+    fn devices() -> Vec<Device> {
+        let d = |name: &str, active: bool, restricted: bool| Device {
+            name: name.into(),
+            kind: "Speaker".into(),
+            is_active: active,
+            is_restricted: restricted,
+            volume: Some(30),
+        };
+        vec![
+            d("cueferry-soloist", true, false),
+            d("Echo", false, false),
+            d("Locked", false, true),
+        ]
+    }
+
+    #[test]
+    fn the_devices_tab_is_reached_with_4_and_tab_and_loads_the_list() {
+        let mut a = App::new();
+        assert_eq!(a.handle_key(key('4')), Some(Cmd::LoadDevices));
+        assert_eq!(a.tab, Tab::Devices);
+        // A full cycle: Search -> Queue -> Library -> Devices -> Search.
+        let mut b = App::new();
+        b.handle_key(code(KeyCode::Tab));
+        b.handle_key(code(KeyCode::Tab));
+        assert_eq!(b.handle_key(code(KeyCode::Tab)), Some(Cmd::LoadDevices));
+        assert_eq!(b.tab, Tab::Devices);
+        b.handle_key(code(KeyCode::Tab));
+        assert_eq!(b.tab, Tab::Search);
+    }
+
+    #[test]
+    fn enter_switches_to_the_selected_device_by_name() {
+        let mut a = App::new();
+        a.handle_key(key('4'));
+        a.on_devices(devices());
+        a.handle_key(key('j'));
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::UseDevice("Echo".into()))
+        );
+        assert!(a.message.as_deref().unwrap().contains("Echo"));
+    }
+
+    #[test]
+    fn the_active_and_restricted_devices_are_not_switched_to() {
+        let mut a = App::new();
+        a.handle_key(key('4'));
+        a.on_devices(devices());
+        // Already the target
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+        assert!(a.message.as_deref().unwrap().contains("すでに"));
+        // Cannot be controlled
+        a.handle_key(key('j'));
+        a.handle_key(key('j'));
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+        assert!(a.message.as_deref().unwrap().contains("制御できません"));
+    }
+
+    #[test]
+    fn device_list_updates_clamp_the_cursor_and_report_errors() {
+        let mut a = App::new();
+        a.handle_key(key('4'));
+        a.on_devices(devices());
+        a.handle_key(key('j'));
+        a.handle_key(key('j'));
+        assert_eq!(a.selected, 2);
+        a.on_devices(devices()[..1].to_vec());
+        assert_eq!(a.selected, 0);
+        a.on_devices(vec![]);
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+        a.on_devices_error("接続できません".into());
+        assert!(a.message.as_deref().unwrap().contains("接続できません"));
+        // When on another tab, do not move the cursor.
+        let mut b = App::new();
+        b.handle_key(key('4'));
+        b.on_devices(devices());
+        b.handle_key(key('j'));
+        b.handle_key(key('1'));
+        b.selected = 0;
+        b.on_devices(devices()[..1].to_vec());
+        assert_eq!(b.selected, 0);
+    }
+
+    #[test]
+    fn the_view_knows_whether_controls_go_to_another_device() {
+        let mut st = playing_state();
+        assert_eq!(
+            View::from_state(&st).control,
+            "soloist",
+            "Soloist if absent"
+        );
+        st["control"] = json!("remote");
+        assert_eq!(View::from_state(&st).control, "remote");
+    }
+
+    #[test]
+    fn capital_l_cycles_the_language_but_only_outside_input_mode() {
+        let mut a = App::new();
+        assert_eq!(a.handle_key(key('L')), Some(Cmd::CycleLang));
+        a.handle_key(key('/'));
+        assert_eq!(a.mode, Mode::Input);
+        // While typing, just a character.
+        assert_eq!(a.handle_key(key('L')), None);
+        assert_eq!(a.input, "L");
+    }
+    fn pl(id: &str, name: &str, readable: Option<bool>) -> Playlist {
+        Playlist {
+            id: id.into(),
+            name: name.into(),
+            total_items: None,
+            readable,
+        }
+    }
+
+    #[test]
+    fn the_view_keeps_the_track_uri() {
+        let v = View::from_state(&playing_state());
+        assert_eq!(v.track.as_ref().unwrap().uri, "spotify:track:1");
+        assert_eq!(v.queue[0].uri, "spotify:track:2");
+    }
+
+    #[test]
+    fn f_toggles_the_favorite_of_the_playing_track() {
+        let mut a = app_playing();
+        assert_eq!(
+            a.handle_key(key('f')),
+            Some(Cmd::ToggleFavorite("spotify:track:1".into()))
+        );
+        // When nothing is playing, do not send; show the reason.
+        let mut b = App::new();
+        assert_eq!(b.handle_key(key('f')), None);
+        assert!(b.message.is_some());
+    }
+
+    #[test]
+    fn capital_f_targets_the_selected_track_and_refuses_other_kinds() {
+        let mut a = app_playing();
+        a.on_search_result(0, items());
+        a.selected = 0;
+        assert_eq!(
+            a.handle_key(key('F')),
+            Some(Cmd::ToggleFavorite("spotify:track:1".into()))
+        );
+        a.selected = 1; // album
+        a.message = None;
+        assert_eq!(a.handle_key(key('F')), None);
+        assert!(a.message.is_some(), "a reason is shown for a non-track");
+        // A track in the queue can be selected too.
+        a.handle_key(key('2'));
+        a.selected = 0;
+        assert_eq!(
+            a.handle_key(key('F')),
+            Some(Cmd::ToggleFavorite("spotify:track:2".into()))
+        );
+    }
+
+    #[test]
+    fn the_liked_state_is_asked_once_per_track_and_again_when_the_track_changes() {
+        let mut a = app_playing();
+        assert_eq!(a.on_tick(), Some(Cmd::CheckLiked("spotify:track:1".into())));
+        assert_eq!(a.on_tick(), None, "the same track is not asked again");
+        a.on_liked("spotify:track:1", true);
+        assert_eq!(a.liked_of_playing(), Some(true));
+        let mut st = playing_state();
+        st["track"]["uri"] = json!("spotify:track:7");
+        a.set_state(&st);
+        assert_eq!(
+            a.liked_of_playing(),
+            None,
+            "another track's answer is not used"
+        );
+        assert_eq!(a.on_tick(), Some(Cmd::CheckLiked("spotify:track:7".into())));
+        // The answer for a previous track that arrives late does not affect the current track's display.
+        a.on_liked("spotify:track:1", false);
+        assert_eq!(a.liked_of_playing(), None);
+        // When nothing is playing or there is no URI, do not ask.
+        assert_eq!(App::new().on_tick(), None);
+    }
+
+    #[test]
+    fn c_opens_the_playlist_picker_with_only_writable_playlists() {
+        let mut a = app_playing();
+        a.on_playlists(vec![
+            pl("a", "mine", Some(true)),
+            pl("b", "someone else's", Some(false)),
+            pl("c", "unknown", None),
+        ]);
+        assert_eq!(a.handle_key(key('c')), Some(Cmd::LoadPlaylists));
+        assert_eq!(a.mode, Mode::Pick);
+        let names: Vec<_> = a.pick_candidates().iter().map(|p| p.name.clone()).collect();
+        assert_eq!(names, ["mine", "unknown"]);
+        a.handle_key(key('j'));
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::AddToPlaylist {
+                id: "c".into(),
+                name: "unknown".into(),
+                uri: "spotify:track:1".into(),
+            })
+        );
+        assert_eq!(a.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn the_picker_can_be_cancelled_and_does_not_leak_other_keys() {
+        let mut a = app_playing();
+        a.on_playlists(vec![pl("a", "mine", Some(true))]);
+        a.handle_key(key('c'));
+        // While choosing, playback keys and the like are not passed through.
+        assert_eq!(a.handle_key(key(' ')), None);
+        assert_eq!(a.handle_key(key('q')), None);
+        assert_eq!(a.mode, Mode::Pick);
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!(a.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn the_picker_with_no_writable_playlist_says_so_instead_of_adding() {
+        let mut a = app_playing();
+        a.on_playlists(vec![pl("b", "someone else's", Some(false))]);
+        a.handle_key(key('c'));
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+        assert_eq!(a.mode, Mode::Pick, "stays open until the candidates arrive");
+        a.on_playlists(vec![pl("a", "mine", Some(true))]);
+        assert!(matches!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::AddToPlaylist { .. })
+        ));
+    }
+
+    #[test]
+    fn capital_c_adds_the_selected_track_but_not_an_album() {
+        let mut a = app_playing();
+        a.on_search_result(0, items());
+        a.on_playlists(vec![pl("a", "mine", Some(true))]);
+        a.selected = 1;
+        assert_eq!(a.handle_key(key('C')), None);
+        assert_eq!(a.mode, Mode::Normal);
+        a.selected = 0;
+        a.handle_key(key('C'));
+        assert_eq!(a.mode, Mode::Pick);
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::AddToPlaylist {
+                id: "a".into(),
+                name: "mine".into(),
+                uri: "spotify:track:1".into(),
+            })
+        );
+    }
+}

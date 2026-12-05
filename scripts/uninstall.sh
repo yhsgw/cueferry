@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Remove what scripts/install.sh installed. The login and the settings are kept unless --purge is given.
 #
-#   scripts/uninstall.sh                stop and remove the service, uninstall headspot and headspotd
-#   scripts/uninstall.sh --purge        + log out (delete the stored tokens) and delete ~/.config/headspot
+#   scripts/uninstall.sh                stop and remove the service, uninstall cueferry and cueferryd
+#   scripts/uninstall.sh --purge        + log out (delete the stored tokens) and delete ~/.config/cueferry
 #   scripts/uninstall.sh --purge --yes  the same without the confirmation
 #   scripts/uninstall.sh --dry-run      only print what would run; change nothing
-# Soloist is not touched. A backup made by install.sh (headspotd.service.bak) is kept.
+# Soloist is not touched. A backup made by install.sh (cueferryd.service.bak) is kept.
 set -eu
 
 usage() {
@@ -36,7 +36,7 @@ try() {
 
 cfg_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 unit_dir="$cfg_home/systemd/user"
-cfg_dir="$cfg_home/headspot"
+cfg_dir="$cfg_home/cueferry"
 
 if [ "$purge" -eq 1 ] && [ "$yes" -eq 0 ] && [ "$dry" -eq 0 ]; then
   echo "--purge deletes the stored login (tokens) and $cfg_dir."
@@ -53,28 +53,28 @@ if [ "$purge" -eq 1 ] && [ "$yes" -eq 0 ] && [ "$dry" -eq 0 ]; then
 fi
 
 # Log out first: the daemon holds the tokens, so it has to be running.
-if [ "$purge" -eq 1 ] && command -v headspot >/dev/null 2>&1; then
-  try headspot logout
+if [ "$purge" -eq 1 ] && command -v cueferry >/dev/null 2>&1; then
+  try cueferry logout
 fi
 
 if command -v systemctl >/dev/null 2>&1; then
-  try systemctl --user disable --now headspotd
+  try systemctl --user disable --now cueferryd
 fi
 
-run rm -f "$unit_dir/headspotd.service" "$unit_dir/headspotd.service.d/soloist.conf"
-[ -d "$unit_dir/headspotd.service.d" ] && try rmdir "$unit_dir/headspotd.service.d"
+run rm -f "$unit_dir/cueferryd.service" "$unit_dir/cueferryd.service.d/soloist.conf"
+[ -d "$unit_dir/cueferryd.service.d" ] && try rmdir "$unit_dir/cueferryd.service.d"
 if command -v systemctl >/dev/null 2>&1; then
   try systemctl --user daemon-reload
 fi
 
-if [ -f "$unit_dir/headspotd.service.bak" ]; then
-  echo "note: kept $unit_dir/headspotd.service.bak (your earlier unit); delete it if you do not need it."
+if [ -f "$unit_dir/cueferryd.service.bak" ]; then
+  echo "note: kept $unit_dir/cueferryd.service.bak (your earlier unit); delete it if you do not need it."
 fi
 
 if command -v cargo >/dev/null 2>&1; then
-  try cargo uninstall headspot headspotd
+  try cargo uninstall cueferry cueferryd
 else
-  echo "note: cargo not found; remove headspot and headspotd from ~/.cargo/bin yourself."
+  echo "note: cargo not found; remove cueferry and cueferryd from ~/.cargo/bin yourself."
 fi
 
 if [ "$purge" -eq 1 ]; then

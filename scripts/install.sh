@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build headspot / headspotd and install them into ~/.cargo/bin.
+# Build cueferry / cueferryd and install them into ~/.cargo/bin.
 #
 #   scripts/install.sh                      build and install only
 #   scripts/install.sh --service            + install and enable the systemd user service
-#   scripts/install.sh --service --restart  + restart a running headspotd (playback pauses briefly)
+#   scripts/install.sh --service --restart  + restart a running cueferryd (playback pauses briefly)
 #   scripts/install.sh --soloist /path      + set the Soloist path in the service (needs --service)
 #   scripts/install.sh --dry-run            only print what would run; change nothing
 set -eu
@@ -57,44 +57,44 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 1
 fi
 
-run cargo install --path crates/headspotd --locked
-run cargo install --path crates/headspot --locked
+run cargo install --path crates/cueferryd --locked
+run cargo install --path crates/cueferry --locked
 
 if [ "$service" -eq 1 ]; then
   command -v systemctl >/dev/null 2>&1 || { echo "error: systemctl not found" >&2; exit 1; }
   unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-  unit="$unit_dir/headspotd.service"
+  unit="$unit_dir/cueferryd.service"
 
   run mkdir -p "$unit_dir"
-  if [ -f "$unit" ] && ! cmp -s contrib/systemd/headspotd.service "$unit"; then
+  if [ -f "$unit" ] && ! cmp -s contrib/systemd/cueferryd.service "$unit"; then
     run cp "$unit" "$unit.bak"
     echo "  (the existing unit differs; saving it as $unit.bak)"
   fi
-  run install -m 644 contrib/systemd/headspotd.service "$unit"
+  run install -m 644 contrib/systemd/cueferryd.service "$unit"
 
   if [ -n "$soloist" ]; then
-    dropin="$unit_dir/headspotd.service.d/soloist.conf"
-    run mkdir -p "$unit_dir/headspotd.service.d"
+    dropin="$unit_dir/cueferryd.service.d/soloist.conf"
+    run mkdir -p "$unit_dir/cueferryd.service.d"
     echo "+ write $dropin"
     if [ "$dry" -eq 0 ]; then
-      printf '[Service]\nEnvironment=HEADSPOT_SOLOIST_BIN=%s\n' "$soloist" > "$dropin"
+      printf '[Service]\nEnvironment=CUEFERRY_SOLOIST_BIN=%s\n' "$soloist" > "$dropin"
     fi
   fi
 
   # Check before enabling: `enable --now` starts a stopped service with the new binary,
   # so only a service that was already running needs a restart.
   was_running=0
-  if systemctl --user is-active --quiet headspotd 2>/dev/null; then was_running=1; fi
+  if systemctl --user is-active --quiet cueferryd 2>/dev/null; then was_running=1; fi
 
   run systemctl --user daemon-reload
-  run systemctl --user enable --now headspotd
+  run systemctl --user enable --now cueferryd
 
   if [ "$was_running" -eq 1 ]; then
     if [ "$restart" -eq 1 ]; then
-      run systemctl --user restart headspotd
+      run systemctl --user restart cueferryd
     else
-      echo "note: headspotd is running. Restart it to use the new binary (playback pauses briefly):"
-      echo "  systemctl --user restart headspotd    (or run this script again with --restart)"
+      echo "note: cueferryd is running. Restart it to use the new binary (playback pauses briefly):"
+      echo "  systemctl --user restart cueferryd    (or run this script again with --restart)"
     fi
   fi
 fi
@@ -104,4 +104,4 @@ case ":$PATH:" in
   *) echo "note: ~/.cargo/bin is not on PATH. Add this to ~/.bashrc or similar:  . \"\$HOME/.cargo/env\"" ;;
 esac
 
-echo "Done. Next: headspot doctor"
+echo "Done. Next: cueferry doctor"

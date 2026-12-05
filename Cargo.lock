@@ -708,6 +708,81 @@ dependencies = [
 ]
 
 [[package]]
+name = "cueferry"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "clap_complete",
+ "crossterm",
+ "cueferry-core",
+ "cueferry-i18n",
+ "cueferry-proto",
+ "cueferryd",
+ "futures-util",
+ "ratatui",
+ "reqwest",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+ "wiremock",
+]
+
+[[package]]
+name = "cueferry-core"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "cueferry-i18n",
+ "getrandom 0.4.3",
+ "keyring",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "tokio",
+ "url",
+ "wiremock",
+]
+
+[[package]]
+name = "cueferry-i18n"
+version = "0.0.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
+name = "cueferry-proto"
+version = "0.0.0"
+dependencies = [
+ "cueferry-i18n",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "cueferryd"
+version = "0.0.0"
+dependencies = [
+ "cueferry-core",
+ "cueferry-i18n",
+ "cueferry-proto",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "url",
+ "wiremock",
+ "zbus",
+]
+
+[[package]]
 name = "darling"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1189,81 +1264,6 @@ dependencies = [
  "allocator-api2",
  "equivalent",
  "foldhash",
-]
-
-[[package]]
-name = "headspot"
-version = "0.0.0"
-dependencies = [
- "clap",
- "clap_complete",
- "crossterm",
- "futures-util",
- "headspot-core",
- "headspot-i18n",
- "headspot-proto",
- "headspotd",
- "ratatui",
- "reqwest",
- "serde_json",
- "tempfile",
- "tokio",
- "url",
- "wiremock",
-]
-
-[[package]]
-name = "headspot-core"
-version = "0.0.0"
-dependencies = [
- "base64 0.23.1",
- "getrandom 0.4.3",
- "headspot-i18n",
- "keyring",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.11.2",
- "tokio",
- "url",
- "wiremock",
-]
-
-[[package]]
-name = "headspot-i18n"
-version = "0.0.0"
-dependencies = [
- "tokio",
-]
-
-[[package]]
-name = "headspot-proto"
-version = "0.0.0"
-dependencies = [
- "headspot-i18n",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "headspotd"
-version = "0.0.0"
-dependencies = [
- "futures-util",
- "headspot-core",
- "headspot-i18n",
- "headspot-proto",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "url",
- "wiremock",
- "zbus",
 ]
 
 [[package]]

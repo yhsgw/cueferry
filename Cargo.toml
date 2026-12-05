@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/headspot-i18n", "crates/headspot-core", "crates/headspot-proto", "crates/headspotd", "crates/headspot"]
+members = ["crates/cueferry-i18n", "crates/cueferry-core", "crates/cueferry-proto", "crates/cueferryd", "crates/cueferry"]
 
 [workspace.package]
 edition = "2024"

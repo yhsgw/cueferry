@@ -1,4 +1,4 @@
 # Many tests assert the Japanese messages, so pin the display language to Japanese.
-# An HEADSPOT_LANG already set in the environment takes precedence.
+# An CUEFERRY_LANG already set in the environment takes precedence.
 [env]
-HEADSPOT_LANG = "ja"
+CUEFERRY_LANG = "ja"

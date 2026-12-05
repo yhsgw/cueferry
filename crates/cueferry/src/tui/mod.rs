@@ -1,0 +1,566 @@
+//! The terminal TUI. One loop handles the subscription (`cueferryd`'s state), key input, and running commands.
+//!
+//! The subscription runs in its own task (so it is not interrupted in the middle of a read).
+
+pub mod app;
+pub mod keys;
+pub mod ui;
+
+use app::{App, Cmd, Device, Item, Kind, Link, Playlist};
+use crossterm::event::{Event, EventStream, KeyEventKind};
+use cueferry_i18n::tr;
+use cueferry_proto::client::{Client, Subscriber};
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tokio::sync::mpsc;
+
+/// A message that reaches the screen from the subscription task and the execution task.
+enum Msg {
+    State(Value),
+    Link(bool),
+    Done(Result<String, String>),
+    Search(u64, Result<Vec<Item>, String>),
+    Playlists(Result<Vec<Playlist>, String>),
+    PlaylistItems(u64, String, Result<Vec<Item>, String>),
+    BrowseItems(u64, app::Browse, String, Result<Vec<Item>, String>),
+    Devices(Result<Vec<Device>, String>),
+    /// The answer to whether a track is a favorite (the track URI, whether it is a favorite).
+    Liked(String, bool),
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Keep the subscription alive. If it drops, reconnect at intervals.
+async fn subscription_task(socket: PathBuf, tx: mpsc::Sender<Msg>) {
+    loop {
+        match Subscriber::connect(&socket).await {
+            Ok(mut sub) => {
+                if tx.send(Msg::State(sub.state().clone())).await.is_err()
+                    || tx.send(Msg::Link(true)).await.is_err()
+                {
+                    return;
+                }
+                while sub.next_update().await.is_ok() {
+                    if tx.send(Msg::State(sub.state().clone())).await.is_err() {
+                        return;
+                    }
+                }
+                if tx.send(Msg::Link(false)).await.is_err() {
+                    return;
+                }
+            }
+            Err(_) => {
+                if tx.send(Msg::Link(false)).await.is_err() {
+                    return;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Turn a list (an `items` array) into display items. Elements without a name or URI are skipped.
+fn items_of(v: &Value) -> Vec<Item> {
+    v["items"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|i| {
+                    Some(Item {
+                        name: i["name"].as_str()?.to_string(),
+                        uri: i["uri"].as_str()?.to_string(),
+                        detail: i["detail"].as_str().map(str::to_string),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Search only reads, so run it in its own task (so it does not make mutating calls wait).
+fn spawn_search(socket: &Path, id: u64, query: String, kind: Kind, tx: mpsc::Sender<Msg>) {
+    let socket = socket.to_path_buf();
+    tokio::spawn(async move {
+        let mut client = Client::new(socket);
+        let r = client
+            .read(
+                "search",
+                json!({"q": query, "kind": kind.as_str(), "limit": 10}),
+            )
+            .await
+            .map(|v| items_of(&v))
+            .map_err(|e| e.to_string());
+        let _ = tx.send(Msg::Search(id, r)).await;
+    });
+}
+
+/// Fetch the list of playlists (a read).
+fn spawn_load_playlists(socket: &Path, tx: mpsc::Sender<Msg>) {
+    let socket = socket.to_path_buf();
+    tokio::spawn(async move {
+        let r = Client::new(socket)
+            .read("playlist.list", json!({"limit": 50}))
+            .await
+            .map(|v| {
+                v["items"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|p| {
+                                Some(Playlist {
+                                    id: p["id"].as_str()?.to_string(),
+                                    name: p["name"].as_str()?.to_string(),
+                                    total_items: p["total_items"].as_u64().map(|n| n as u32),
+                                    readable: p["readable"].as_bool(),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            })
+            .map_err(|e| e.to_string());
+        let _ = tx.send(Msg::Playlists(r)).await;
+    });
+}
+
+/// Check whether a track is a favorite (a read). If it fails, nothing is shown, so it is dropped quietly.
+fn spawn_check_liked(socket: &Path, uri: String, tx: mpsc::Sender<Msg>) {
+    let socket = socket.to_path_buf();
+    tokio::spawn(async move {
+        if let Ok(saved) = is_saved(&mut Client::new(socket), &uri).await {
+            let _ = tx.send(Msg::Liked(uri, saved)).await;
+        }
+    });
+}
+
+/// Check with `library.contains` whether a track is saved.
+async fn is_saved(client: &mut Client, uri: &str) -> Result<bool, String> {
+    let v = client
+        .read("library.contains", json!({"uris": [uri]}))
+        .await
+        .map_err(|e| e.to_string())?;
+    v["saved"][0]
+        .as_bool()
+        .ok_or_else(|| tr("応答が読めません", "Unreadable reply").to_string())
+}
+
+/// Fetch the list of playback targets (Connect devices) (a read).
+fn spawn_load_devices(socket: &Path, tx: mpsc::Sender<Msg>) {
+    let socket = socket.to_path_buf();
+    tokio::spawn(async move {
+        let r = Client::new(socket)
+            .read("device.list", json!({}))
+            .await
+            .map(|v| {
+                v["devices"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|d| {
+                                Some(Device {
+                                    name: d["name"].as_str()?.to_string(),
+                                    kind: d["type"].as_str().unwrap_or("").to_string(),
+                                    is_active: d["is_active"].as_bool().unwrap_or(false),
+                                    is_restricted: d["is_restricted"].as_bool().unwrap_or(false),
+                                    volume: d["volume_percent"].as_u64().map(|n| n.min(100) as u8),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            })
+            .map_err(|e| e.to_string());
+        let _ = tx.send(Msg::Devices(r)).await;
+    });
+}
+
+/// Fetch a playlist's contents (a read).
+fn spawn_open_playlist(socket: &Path, token: u64, id: String, name: String, tx: mpsc::Sender<Msg>) {
+    let socket = socket.to_path_buf();
+    tokio::spawn(async move {
+        let r = Client::new(socket)
+            .read("playlist.items", json!({"id": id, "limit": 50}))
+            .await
+            .map(|v| items_of(&v))
+            .map_err(|e| e.to_string());
+        let _ = tx.send(Msg::PlaylistItems(token, name, r)).await;
+    });
+}
+
+/// The title of an opened list: the name, with "(shown/total)" added when only the first page is shown.
+fn browse_title(name: &str, shown: usize, total: Option<u64>) -> String {
+    match total {
+        Some(t) if t > shown as u64 => format!("{name} ({shown}/{t})"),
+        _ => name.to_string(),
+    }
+}
+
+/// Fetch an album's tracks or an artist's albums (a read).
+fn spawn_open_browse(
+    socket: &Path,
+    token: u64,
+    kind: app::Browse,
+    id: String,
+    name: String,
+    tx: mpsc::Sender<Msg>,
+) {
+    let socket = socket.to_path_buf();
+    tokio::spawn(async move {
+        let method = match kind {
+            app::Browse::Album => "album.tracks",
+            app::Browse::Artist => "artist.albums",
+            app::Browse::SavedAlbums => "library.albums",
+            app::Browse::FollowedArtists => "library.artists",
+            app::Browse::Recent => "history.recent",
+        };
+        let r = Client::new(socket)
+            .read(method, json!({"id": id, "limit": 50}))
+            .await
+            .map(|v| (items_of(&v), v["total"].as_u64()))
+            .map_err(|e| e.to_string());
+        // A list longer than one page shows how many of how many (the first 50 only).
+        let (r, name) = match r {
+            Ok((items, total)) => {
+                let name = browse_title(&name, items.len(), total);
+                (Ok(items), name)
+            }
+            Err(e) => (Err(e), name),
+        };
+        let _ = tx.send(Msg::BrowseItems(token, kind, name, r)).await;
+    });
+}
+
+/// The message shown after switching language (written in the new language). Even if saving the setting fails, the switch itself holds.
+/// If `CUEFERRY_LANG` is set, it takes priority on the next start, so that is mentioned too.
+fn switch_language_with(
+    next: cueferry_i18n::Lang,
+    save: impl Fn(cueferry_i18n::Lang) -> std::io::Result<()>,
+    cueferry_lang_set: bool,
+) -> String {
+    use cueferry_i18n::tr_in;
+    let name = next.native_name();
+    match save(next) {
+        Err(e) => tr_in(
+            next,
+            &format!("言語: {name}(設定を保存できませんでした: {e})"),
+            &format!("Language: {name} (could not save the setting: {e})"),
+        )
+        .to_string(),
+        Ok(()) if cueferry_lang_set => tr_in(
+            next,
+            &format!(
+                "言語: {name}(環境変数 CUEFERRY_LANG があるため、次回の起動では CUEFERRY_LANG が優先されます)"
+            ),
+            &format!("Language: {name} (the CUEFERRY_LANG variable takes precedence on the next start)"),
+        )
+        .to_string(),
+        Ok(()) => tr_in(
+            next,
+            &format!("言語: {name}(保存しました)"),
+            &format!("Language: {name} (saved)"),
+        )
+        .to_string(),
+    }
+}
+
+/// Turn a screen action into execution. `true` if it is a request to quit.
+fn dispatch(
+    app: &mut App,
+    cmd: Cmd,
+    socket: &Path,
+    tx: &mpsc::Sender<Msg>,
+    cmd_tx: &mpsc::Sender<Cmd>,
+) -> bool {
+    match cmd {
+        Cmd::Quit => return true,
+        Cmd::CycleLang => {
+            let next = cueferry_i18n::lang().next();
+            app.message = Some(switch_language_with(
+                next,
+                cueferry_i18n::save,
+                std::env::var("CUEFERRY_LANG").is_ok_and(|v| !v.trim().is_empty()),
+            ));
+            // The later display and requests to `cueferryd` (the response wording) use the new language.
+            cueferry_i18n::set_process_lang(next);
+        }
+        Cmd::Search { id, query, kind } => spawn_search(socket, id, query, kind, tx.clone()),
+        Cmd::LoadPlaylists => spawn_load_playlists(socket, tx.clone()),
+        Cmd::LoadDevices => spawn_load_devices(socket, tx.clone()),
+        Cmd::CheckLiked(uri) => spawn_check_liked(socket, uri, tx.clone()),
+        Cmd::OpenPlaylist { token, id, name } => {
+            spawn_open_playlist(socket, token, id, name, tx.clone())
+        }
+        Cmd::OpenBrowse {
+            token,
+            kind,
+            id,
+            name,
+        } => spawn_open_browse(socket, token, kind, id, name, tx.clone()),
+        cmd => {
+            // When the queue is full, ask the user to press again (do not silently drop it).
+            if cmd_tx.try_send(cmd).is_err() {
+                app.message = Some(
+                    tr(
+                        "操作が混み合っています。少し待ってください",
+                        "Too many operations in flight. Wait a moment",
+                    )
+                    .into(),
+                );
+            }
+        }
+    }
+    false
+}
+
+/// Run mutating operations one at a time on a single connection, in the order they were pressed (so the order is not swapped).
+async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::Sender<Msg>) {
+    let mut client = Client::new(socket.clone());
+    while let Some(cmd) = rx.recv().await {
+        // Switching the playback target: on success, fetch the list again and update the mark (*).
+        if let Cmd::UseDevice(name) = &cmd {
+            let r = client
+                .mutate("device.use", json!({"name": name}))
+                .await
+                .map(|_| {
+                    tr!(
+                        "再生先を {name} に切り替えました",
+                        "Switched the playback device to {name}"
+                    )
+                })
+                .map_err(|e| e.to_string());
+            let ok = r.is_ok();
+            if tx.send(Msg::Done(r)).await.is_err() {
+                return;
+            }
+            if ok {
+                spawn_load_devices(&socket, tx.clone());
+            }
+            continue;
+        }
+        // Toggling a favorite: check the current state and reverse it (each press adds or removes).
+        if let Cmd::ToggleFavorite(uri) = &cmd {
+            let r = toggle_favorite(&mut client, uri).await;
+            let (done, liked) = match r {
+                Ok(now) => (
+                    Ok(if now {
+                        tr("お気に入りに追加しました", "Added to your favorites")
+                    } else {
+                        tr("お気に入りから外しました", "Removed from your favorites")
+                    }
+                    .to_string()),
+                    Some(now),
+                ),
+                Err(e) => (Err(e), None),
+            };
+            if tx.send(Msg::Done(done)).await.is_err() {
+                return;
+            }
+            if let Some(now) = liked
+                && tx.send(Msg::Liked(uri.clone(), now)).await.is_err()
+            {
+                return;
+            }
+            continue;
+        }
+        let (method, params, ok_text): (&str, Value, &str) = match cmd {
+            Cmd::Quit
+            | Cmd::CycleLang
+            | Cmd::CheckLiked(_)
+            | Cmd::ToggleFavorite(_)
+            | Cmd::Search { .. }
+            | Cmd::LoadPlaylists
+            | Cmd::LoadDevices
+            | Cmd::UseDevice(_)
+            | Cmd::OpenPlaylist { .. }
+            | Cmd::OpenBrowse { .. } => {
+                continue;
+            }
+            Cmd::Play(Some(uri)) => ("playback.play", json!({"uri": uri}), ""),
+            Cmd::Play(None) => ("playback.play", json!({}), ""),
+            Cmd::Pause => ("playback.pause", json!({}), ""),
+            Cmd::Next => ("playback.next", json!({}), ""),
+            Cmd::Prev => ("playback.prev", json!({}), ""),
+            Cmd::SeekMs(ms) => ("playback.seek", json!({"position_ms": ms}), ""),
+            Cmd::VolumeDelta(d) => ("playback.volume", json!({"delta": d}), ""),
+            Cmd::Shuffle(on) => ("playback.shuffle", json!({"enabled": on}), ""),
+            Cmd::Repeat(m) => ("playback.repeat", json!({"mode": m}), ""),
+            Cmd::AddToPlaylist { id, name, uri } => {
+                let r = client
+                    .mutate("playlist.add", json!({"id": id, "uris": [uri]}))
+                    .await
+                    .map(|_| tr!("「{name}」に追加しました", "Added to \"{name}\""))
+                    .map_err(|e| e.to_string());
+                if tx.send(Msg::Done(r)).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            Cmd::QueueAdd(uri) => (
+                "queue.add",
+                json!({"uri": uri}),
+                tr("キューに追加しました", "Added to the queue"),
+            ),
+        };
+        let r = client
+            .mutate(method, params)
+            .await
+            .map(|_| ok_text.to_string())
+            .map_err(|e| e.to_string());
+        if tx.send(Msg::Done(r)).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Reverse the favorite state and return the new state (whether it is a favorite).
+async fn toggle_favorite(client: &mut Client, uri: &str) -> Result<bool, String> {
+    let saved = is_saved(client, uri).await?;
+    let method = if saved {
+        "library.remove"
+    } else {
+        "library.save"
+    };
+    client
+        .mutate(method, json!({"uris": [uri]}))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(!saved)
+}
+
+/// Restore the terminal (always run, even on a panic or an early exit).
+struct TerminalGuard;
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        ratatui::restore();
+    }
+}
+
+/// Read `keys.conf` next to the language setting. `None` if the file does not exist.
+fn load_keymap() -> Result<Option<keys::KeyMap>, String> {
+    let Some(path) = cueferry_i18n::config_path().map(|p| p.with_file_name("keys.conf")) else {
+        return Ok(None);
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => keys::KeyMap::parse(&text).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Run the TUI. The return value is the exit code.
+pub async fn run(socket: &Path) -> i32 {
+    let mut terminal = ratatui::init();
+    let _guard = TerminalGuard;
+    let (tx, mut rx) = mpsc::channel::<Msg>(64);
+    let sub = tokio::spawn(subscription_task(socket.to_path_buf(), tx.clone()));
+    let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>(32);
+    let worker = tokio::spawn(command_worker(socket.to_path_buf(), cmd_rx, tx.clone()));
+    let mut events = EventStream::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    let mut app = App::new();
+    match load_keymap() {
+        Ok(Some(m)) => app.keymap = m,
+        Ok(None) => {}
+        Err(e) => {
+            app.message = Some(tr!(
+                "keys.conf を使えません(初期のキーを使います): {e}",
+                "Cannot use keys.conf (using the default keys): {e}"
+            ))
+        }
+    }
+
+    let code = loop {
+        app.now_ms = now_ms();
+        if terminal.draw(|f| ui::draw(f, &app)).is_err() {
+            break 1;
+        }
+        tokio::select! {
+            ev = events.next() => match ev {
+                Some(Ok(Event::Key(k))) if k.kind == KeyEventKind::Press => {
+                    // The input time is used to decide waiting, so set it to now.
+                    app.now_ms = now_ms();
+                    if let Some(cmd) = app.handle_key(k)
+                        && dispatch(&mut app, cmd, socket, &tx, &cmd_tx)
+                    {
+                        break 0;
+                    }
+                }
+                Some(Ok(_)) => {}
+                Some(Err(_)) | None => break 1,
+            },
+            Some(m) = rx.recv() => match m {
+                Msg::State(v) => app.set_state(&v),
+                Msg::Link(up) => app.link = if up { Link::Connected } else { Link::Disconnected },
+                Msg::Done(r) => app.on_command_done(r),
+                Msg::Playlists(Ok(l)) => app.on_playlists(l),
+                Msg::Playlists(Err(e)) => app.on_playlists_error(e),
+                Msg::Devices(Ok(l)) => app.on_devices(l),
+                Msg::Devices(Err(e)) => app.on_devices_error(e),
+                Msg::PlaylistItems(token, name, r) => app.on_playlist_items(token, &name, r),
+                Msg::BrowseItems(token, kind, name, r) => app.on_browse_items(token, kind, &name, r),
+                Msg::Liked(uri, saved) => app.on_liked(&uri, saved),
+                Msg::Search(id, Ok(items)) => app.on_search_result(id, items),
+                Msg::Search(id, Err(e)) => app.on_search_error(id, e),
+            },
+            _ = tick.tick() => {}
+        }
+        // If the input has paused, send the search (incremental search).
+        app.now_ms = now_ms();
+        if let Some(cmd) = app.on_tick() {
+            dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
+        }
+    };
+    sub.abort();
+    worker.abort();
+    code
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_browse_title_shows_how_much_of_a_long_list_is_visible() {
+        assert_eq!(super::browse_title("Box", 50, Some(120)), "Box (50/120)");
+        assert_eq!(super::browse_title("EP", 5, Some(5)), "EP");
+        assert_eq!(super::browse_title("EP", 5, None), "EP");
+    }
+
+    use super::*;
+    use cueferry_i18n::Lang;
+    use std::cell::RefCell;
+
+    #[test]
+    fn language_switch_message_is_in_the_new_language_and_reports_the_save() {
+        let saved = RefCell::new(None);
+        let m = switch_language_with(
+            Lang::En,
+            |l| {
+                *saved.borrow_mut() = Some(l);
+                Ok(())
+            },
+            false,
+        );
+        assert_eq!(*saved.borrow(), Some(Lang::En));
+        assert_eq!(m, "Language: English (saved)");
+        let m = switch_language_with(Lang::Ja, |_| Ok(()), false);
+        assert_eq!(m, "言語: 日本語(保存しました)");
+    }
+
+    #[test]
+    fn language_switch_warns_about_cueferry_lang_and_save_failures() {
+        let m = switch_language_with(Lang::En, |_| Ok(()), true);
+        assert!(m.contains("CUEFERRY_LANG"), "{m}");
+        assert!(m.starts_with("Language: English"), "{m}");
+        let m = switch_language_with(Lang::Ja, |_| Err(std::io::Error::other("denied")), false);
+        assert!(
+            m.contains("保存できませんでした") && m.contains("denied"),
+            "{m}"
+        );
+    }
+}

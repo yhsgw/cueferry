@@ -20,20 +20,20 @@ mkdir -p "$HOME"
 # 1. Default: install the two crates with --locked; do not touch systemd.
 out=$(scripts/install.sh --dry-run 2>&1); code=$?
 check "default: exit 0" [ "$code" -eq 0 ]
-check "default: installs headspotd" grep -q 'cargo install --path crates/headspotd --locked' <<<"$out"
-check "default: installs headspot" grep -q 'cargo install --path crates/headspot --locked' <<<"$out"
+check "default: installs cueferryd" grep -q 'cargo install --path crates/cueferryd --locked' <<<"$out"
+check "default: installs cueferry" grep -q 'cargo install --path crates/cueferry --locked' <<<"$out"
 check "default: does not call systemctl" bash -c '! grep -q systemctl <<<"$0"' "$out"
 
 # 2. --service: install the unit and enable it.
 out=$(scripts/install.sh --dry-run --service 2>&1); code=$?
 check "service: exit 0" [ "$code" -eq 0 ]
-check "service: installs the unit" grep -q 'systemd/user/headspotd.service' <<<"$out"
+check "service: installs the unit" grep -q 'systemd/user/cueferryd.service' <<<"$out"
 check "service: daemon-reload" grep -q 'systemctl --user daemon-reload' <<<"$out"
-check "service: enable --now" grep -q 'systemctl --user enable --now headspotd' <<<"$out"
+check "service: enable --now" grep -q 'systemctl --user enable --now cueferryd' <<<"$out"
 
 # 3. --soloist: write the drop-in (absolute paths only).
 out=$(scripts/install.sh --dry-run --service --soloist /opt/soloist 2>&1)
-check "soloist: drop-in" grep -q 'headspotd.service.d/soloist.conf' <<<"$out"
+check "soloist: drop-in" grep -q 'cueferryd.service.d/soloist.conf' <<<"$out"
 scripts/install.sh --dry-run --service --soloist relative/soloist >/dev/null 2>&1
 check "soloist: relative path is rejected" [ "$?" -ne 0 ]
 
