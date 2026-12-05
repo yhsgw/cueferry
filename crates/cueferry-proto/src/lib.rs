@@ -11,6 +11,10 @@ pub mod config;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
 pub const PROTOCOL_VERSION: u32 = 1;
+
+/// The most queue rows `playback.skip_to` accepts (the row index is 0 to this minus 1). Each row is one skip,
+/// and on another device each skip is a Web API call, so the number is bounded.
+pub const SKIP_TO_MAX_ROWS: usize = 20;
 /// The maximum bytes in one frame (excluding the newline).
 pub const MAX_FRAME: usize = 64 * 1024;
 

@@ -905,10 +905,11 @@ impl App {
             }
             KeyCode::Enter if self.tab == Tab::Queue => {
                 let t = self.view.queue.get(self.selected)?;
-                if self.selected >= SKIP_TO_MAX_ROWS {
+                if self.selected >= cueferry_proto::SKIP_TO_MAX_ROWS {
                     self.message = Some(tr!(
-                        "先頭から {SKIP_TO_MAX_ROWS} 曲目までしか選べません。`n` で進めてください",
-                        "Only the first {SKIP_TO_MAX_ROWS} rows can be chosen. Press `n` to move on"
+                        "先頭から {} 曲目までしか選べません。`n` で進めてください",
+                        "Only the first {} rows can be chosen. Press `n` to move on",
+                        cueferry_proto::SKIP_TO_MAX_ROWS
                     ));
                     return None;
                 }
@@ -1012,9 +1013,6 @@ impl App {
         (pos + delta_ms).clamp(0, dur) as u64
     }
 }
-
-/// The most queue rows `playback.skip_to` accepts (the same limit as in `cueferryd`; each row is one skip).
-const SKIP_TO_MAX_ROWS: usize = 20;
 
 /// A track (it can be added to favorites and to a playlist).
 fn is_track(uri: &str) -> bool {

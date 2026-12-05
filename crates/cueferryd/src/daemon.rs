@@ -35,9 +35,6 @@ pub struct RemoteRoute {
     pub handle: crate::remote::RemoteHandle,
 }
 
-/// The most rows `playback.skip_to` skips over. Each skip is a Web API call when another device is playing.
-const SKIP_TO_MAX: u64 = 20;
-
 /// Playback operations (common to Soloist and other devices).
 enum Op {
     Play(Option<String>),
@@ -156,12 +153,12 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     async fn skip_to(&self, p: &Value) -> Result<Value, HandlerError> {
         let index = p["index"]
             .as_u64()
-            .filter(|i| *i < SKIP_TO_MAX)
+            .filter(|i| *i < cueferry_proto::SKIP_TO_MAX_ROWS as u64)
             .ok_or_else(|| {
                 bad(&tr!(
                     "index は 0〜{} の整数で指定してください",
                     "index must be an integer from 0 to {}",
-                    SKIP_TO_MAX - 1
+                    cueferry_proto::SKIP_TO_MAX_ROWS as u64 - 1
                 ))
             })?;
         let uri = p["uri"]
@@ -178,19 +175,20 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             )
         })?;
         let _one_at_a_time = self.skip_lock.lock().await;
+        // Decide the target once, before looking at the queue, so the row is checked against the queue of the device
+        // that receives the skips, and every skip goes to that device.
+        let remote = self.use_remote().await;
         let (_, _, state) = hub.snapshot();
-        if state["queue"][index as usize]["uri"].as_str() != Some(uri) {
+        if !queue_row_is(&state, remote, index as usize, uri) {
             return Err((
                 ErrorCode::NotFound,
                 tr(
-                    "キューが更新されました。もう一度選んでください",
-                    "The queue has changed. Choose again",
+                    "キューが更新されたか、まだ読み込まれていません。もう一度選んでください",
+                    "The queue has changed or is not loaded yet. Choose again",
                 )
                 .into(),
             ));
         }
-        // Decide the target once, so every skip goes to the same device.
-        let remote = self.use_remote().await;
         let total = index + 1;
         let mut failure = None;
         for done in 0..total {
@@ -376,6 +374,16 @@ fn map_command_error(e: CommandError) -> HandlerError {
         CommandError::Timeout | CommandError::Lost => ErrorCode::OutcomeUnknown,
     };
     (code, e.to_string())
+}
+
+/// Whether row `index` of the current queue is the track `uri`, for the device that will receive the skips.
+/// A state that names another control target (`soloist` / `remote`) than the one chosen is never a match.
+fn queue_row_is(state: &Value, remote: bool, index: usize, uri: &str) -> bool {
+    let target = if remote { "remote" } else { "soloist" };
+    if state["control"].as_str().is_some_and(|c| c != target) {
+        return false;
+    }
+    state["queue"][index]["uri"].as_str() == Some(uri)
 }
 
 fn bad(msg: &str) -> HandlerError {
@@ -585,6 +593,8 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 Ok(json!({}))
             }
             "playback.next" => {
+                // Wait for a running `playback.skip_to`, so the two never interleave.
+                let _one_at_a_time = self.skip_lock.lock().await;
                 if self.use_remote().await {
                     return self.remote_op(Op::Next).await;
                 }
@@ -593,6 +603,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             }
             "playback.skip_to" => self.skip_to(p).await,
             "playback.prev" => {
+                let _one_at_a_time = self.skip_lock.lock().await;
                 if self.use_remote().await {
                     return self.remote_op(Op::Prev).await;
                 }
@@ -970,5 +981,44 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 tr("未対応のメソッドです", "Unsupported method").into(),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(control: Option<&str>) -> Value {
+        let mut v = json!({"queue": [{"uri": "spotify:track:a"}, {"uri": "spotify:track:b"}]});
+        if let Some(c) = control {
+            v["control"] = json!(c);
+        }
+        v
+    }
+
+    #[test]
+    fn a_row_matches_only_by_position_and_uri() {
+        let s = state(None);
+        assert!(queue_row_is(&s, false, 1, "spotify:track:b"));
+        assert!(!queue_row_is(&s, false, 0, "spotify:track:b"));
+        assert!(!queue_row_is(&s, false, 5, "spotify:track:b"));
+        assert!(!queue_row_is(&json!({}), false, 0, "spotify:track:a"));
+        assert!(!queue_row_is(
+            &json!({"queue": null}),
+            false,
+            0,
+            "spotify:track:a"
+        ));
+    }
+
+    #[test]
+    fn a_queue_from_another_target_than_the_one_chosen_is_not_a_match() {
+        // The screen shows the remote device's queue, but the skips would go to Soloist (or the reverse).
+        let remote_state = state(Some("remote"));
+        assert!(queue_row_is(&remote_state, true, 0, "spotify:track:a"));
+        assert!(!queue_row_is(&remote_state, false, 0, "spotify:track:a"));
+        let soloist_state = state(Some("soloist"));
+        assert!(queue_row_is(&soloist_state, false, 0, "spotify:track:a"));
+        assert!(!queue_row_is(&soloist_state, true, 0, "spotify:track:a"));
     }
 }
