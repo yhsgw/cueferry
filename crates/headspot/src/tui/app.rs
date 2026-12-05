@@ -275,6 +275,8 @@ pub struct App {
     pub mode: Mode,
     pub input: String,
     pub results: Vec<Item>,
+    /// The list in `results` was opened from the Library tab, so Esc goes back there.
+    pub back_to_library: bool,
     pub selected: usize,
     pub last_search_id: u64,
     /// The kind of search.
@@ -312,6 +314,7 @@ impl App {
             mode: Mode::Normal,
             input: String::new(),
             results: Vec::new(),
+            back_to_library: false,
             selected: 0,
             last_search_id: 0,
             kind: Kind::Track,
@@ -419,6 +422,7 @@ impl App {
                     Tab::Library => {
                         self.tab = Tab::Search;
                         self.selected = 0;
+                        self.back_to_library = true;
                     }
                     Tab::Search => self.selected = 0,
                     Tab::Queue | Tab::Devices => {}
@@ -562,6 +566,7 @@ impl App {
             return;
         }
         self.results = items;
+        self.back_to_library = false;
         if self.tab == Tab::Search {
             self.selected = 0;
         }
@@ -906,13 +911,18 @@ impl App {
             }
             KeyCode::Esc => {
                 self.message = None;
-                None
+                if self.back_to_library && self.tab == Tab::Search {
+                    self.goto(Tab::Library)
+                } else {
+                    None
+                }
             }
             _ => None,
         }
     }
 
     fn goto(&mut self, t: Tab) -> Option<Cmd> {
+        self.back_to_library = false;
         self.tab = t;
         self.selected = 0;
         // For the library and devices, fetch the list again each time they are entered (to reflect changes made elsewhere).

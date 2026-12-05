@@ -95,6 +95,9 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
         ];
     }
     let mut second = vec![("q", tr("終了", "Quit")), ("/", tr("検索", "Search"))];
+    if app.back_to_library && app.tab == Tab::Search {
+        second.push(("Esc", tr("戻る", "Back")));
+    }
     match app.tab {
         Tab::Search => second.extend([
             ("[ ]", tr("種別", "Kind")),
