@@ -1827,6 +1827,62 @@ mod tests {
         assert_eq!(a.results, albums);
     }
 
+    fn opened_from_library(a: &mut App) {
+        a.tab = Tab::Library;
+        a.handle_key(key('A'));
+        let token = a.last_search_id;
+        let albums = vec![Item {
+            name: "Alb".into(),
+            uri: "spotify:album:1".into(),
+            detail: None,
+        }];
+        a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums));
+        assert_eq!(a.tab, Tab::Search);
+    }
+
+    #[test]
+    fn esc_goes_back_to_the_library_after_a_list_was_opened_from_it() {
+        let mut a = App::new();
+        opened_from_library(&mut a);
+        assert_eq!(
+            a.handle_key(code(KeyCode::Esc)),
+            Some(Cmd::LoadPlaylists),
+            "the library list is fetched again, like on entering the tab"
+        );
+        assert_eq!(a.tab, Tab::Library);
+        // Only once: the next Esc does nothing more.
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!(a.tab, Tab::Library);
+    }
+
+    #[test]
+    fn esc_in_search_results_that_were_not_opened_from_the_library_stays() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(1, items());
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!(a.tab, Tab::Search);
+    }
+
+    #[test]
+    fn the_way_back_is_forgotten_once_the_user_goes_elsewhere_or_searches() {
+        // Going to another tab and returning.
+        let mut a = App::new();
+        opened_from_library(&mut a);
+        a.handle_key(key('2'));
+        a.handle_key(key('1'));
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!(a.tab, Tab::Search);
+        // A new search replaced the list.
+        let mut b = App::new();
+        opened_from_library(&mut b);
+        b.last_search_id += 1;
+        let id = b.last_search_id;
+        b.on_search_result(id, items());
+        assert_eq!(b.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!(b.tab, Tab::Search);
+    }
+
     #[test]
     fn queue_add_still_accepts_tracks_only() {
         let mut a = App::new();

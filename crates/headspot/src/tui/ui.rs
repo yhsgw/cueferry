@@ -950,6 +950,22 @@ mod tests {
     }
 
     #[test]
+    fn the_key_help_offers_esc_to_go_back_only_after_opening_from_the_library() {
+        let mut a = app();
+        let before = last_rows(&render(&a, 160, 20), 2);
+        assert!(!before.contains("Esc"), "{before}");
+        a.tab = Tab::Library;
+        a.handle_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('A'),
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        let token = a.last_search_id;
+        a.on_browse_items(token, crate::tui::app::Browse::SavedAlbums, "", Ok(vec![]));
+        let after = last_rows(&render(&a, 160, 20), 2);
+        assert!(after.contains("Esc 戻る"), "{after}");
+    }
+
+    #[test]
     fn the_key_help_mentions_favorites_and_playlists() {
         let a = app();
         let help = last_rows(&render(&a, 160, 20), 2);
