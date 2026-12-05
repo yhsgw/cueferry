@@ -444,6 +444,32 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         page_of(&reply.body, |e| parse_item(SearchKind::Track, &e["track"])).map(|p| p.items)
     }
 
+    /// The albums of the recently played tracks, newest first, each album once (one request,
+    /// `user-read-recently-played`). At most `limit` albums; the history holds up to 50 tracks.
+    pub async fn recent_albums(&self, limit: u32) -> Result<Vec<SearchItem>, ApiError> {
+        let url = self.url(
+            "me/player/recently-played",
+            &[("limit", &MAX_PAGE.to_string())],
+        )?;
+        let reply = self.send(reqwest::Method::GET, url, false).await?;
+        let entries = reply.body["items"]
+            .as_array()
+            .ok_or_else(|| ApiError::BadResponse(ts!("api-missing-items").into()))?;
+        let mut albums: Vec<SearchItem> = Vec::new();
+        for entry in entries {
+            let Some(album) = parse_item(SearchKind::Album, &entry["track"]["album"]) else {
+                continue;
+            };
+            if albums.iter().all(|a| a.uri != album.uri) {
+                albums.push(album);
+            }
+            if albums.len() >= limit as usize {
+                break;
+            }
+        }
+        Ok(albums)
+    }
+
     /// The queue of the active device (`GET /me/player/queue`). `None` if there is no active device (204).
     pub async fn player_queue(&self) -> Result<Option<Value>, ApiError> {
         let url = self.url("me/player/queue", &[])?;
@@ -1604,6 +1630,56 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].name, "rise");
         assert_eq!(items[0].detail.as_deref(), Some("Origa"));
+    }
+
+    #[tokio::test]
+    async fn recent_albums_dedupe_by_album_newest_first() {
+        let server = MockServer::start().await;
+        let track = |name: &str, album: serde_json::Value| {
+            json!({"played_at": "t", "track": {"name": name, "uri": "spotify:track:x",
+                                               "artists": [], "album": album}})
+        };
+        let a1 = json!({"name": "Album One", "uri": "spotify:album:A1",
+                        "artists": [{"name": "Origa"}]});
+        let a2 = json!({"name": "Album Two", "uri": "spotify:album:A2", "artists": []});
+        Mock::given(method("GET"))
+            .and(path("/me/player/recently-played"))
+            .and(query_param("limit", "50"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": [
+                track("a", a1.clone()),
+                track("b", a2.clone()),
+                track("c", a1.clone()),
+                track("d", json!(null)),
+                {"played_at": "t", "track": null}
+            ]})))
+            .mount(&server)
+            .await;
+        let items = client(&server, true).recent_albums(10).await.unwrap();
+        let uris: Vec<&str> = items.iter().map(|i| i.uri.as_str()).collect();
+        assert_eq!(uris, ["spotify:album:A1", "spotify:album:A2"]);
+        assert_eq!(items[0].name, "Album One");
+        assert_eq!(items[0].detail.as_deref(), Some("Origa"));
+    }
+
+    #[tokio::test]
+    async fn recent_albums_stop_at_the_requested_count() {
+        let server = MockServer::start().await;
+        let entry = |n: u32| {
+            json!({"track": {"name": "t", "uri": "spotify:track:x", "artists": [],
+                "album": {"name": format!("A{n}"), "uri": format!("spotify:album:A{n}")}}})
+        };
+        Mock::given(method("GET"))
+            .and(path("/me/player/recently-played"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"items": [entry(1), entry(2), entry(3)]})),
+            )
+            .mount(&server)
+            .await;
+        assert_eq!(
+            client(&server, true).recent_albums(2).await.unwrap().len(),
+            2
+        );
     }
 
     #[tokio::test]

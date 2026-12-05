@@ -26,6 +26,8 @@ enum Msg {
     PlaylistItems(u64, String, Result<Vec<Item>, String>),
     BrowseItems(u64, app::Browse, String, Result<Vec<Item>, String>),
     Devices(Result<Vec<Device>, String>),
+    /// The recently played albums for the Home tab.
+    Home(Result<Vec<Item>, String>),
     /// The answer to whether a track is a favorite (the track URI, whether it is a favorite).
     Liked(String, bool),
 }
@@ -127,6 +129,19 @@ fn spawn_load_playlists(socket: &Path, tx: mpsc::Sender<Msg>) {
             })
             .map_err(|e| e.to_string());
         let _ = tx.send(Msg::Playlists(r)).await;
+    });
+}
+
+/// Fetch the recently played albums for the Home tab (a read).
+fn spawn_load_home(socket: &Path, tx: mpsc::Sender<Msg>) {
+    let socket = socket.to_path_buf();
+    tokio::spawn(async move {
+        let r = Client::new(socket)
+            .read("history.albums", json!({"limit": 50}))
+            .await
+            .map(|v| items_of(&v))
+            .map_err(|e| e.to_string());
+        let _ = tx.send(Msg::Home(r)).await;
     });
 }
 
@@ -276,6 +291,7 @@ fn dispatch(
         Cmd::Search { id, query, kind } => spawn_search(socket, id, query, kind, tx.clone()),
         Cmd::LoadPlaylists => spawn_load_playlists(socket, tx.clone()),
         Cmd::LoadDevices => spawn_load_devices(socket, tx.clone()),
+        Cmd::LoadHome => spawn_load_home(socket, tx.clone()),
         Cmd::CheckLiked(uri) => spawn_check_liked(socket, uri, tx.clone()),
         Cmd::OpenPlaylist { token, id, name } => {
             spawn_open_playlist(socket, token, id, name, tx.clone())
@@ -349,6 +365,7 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             | Cmd::Search { .. }
             | Cmd::LoadPlaylists
             | Cmd::LoadDevices
+            | Cmd::LoadHome
             | Cmd::UseDevice(_)
             | Cmd::OpenPlaylist { .. }
             | Cmd::OpenBrowse { .. } => {
@@ -470,6 +487,7 @@ pub async fn run(socket: &Path) -> i32 {
                 Msg::Done(r) => app.on_command_done(r),
                 Msg::Playlists(Ok(l)) => app.on_playlists(l),
                 Msg::Playlists(Err(e)) => app.on_playlists_error(e),
+                Msg::Home(r) => app.on_home(r),
                 Msg::Devices(Ok(l)) => app.on_devices(l),
                 Msg::Devices(Err(e)) => app.on_devices_error(e),
                 Msg::PlaylistItems(token, name, r) => app.on_playlist_items(token, &name, r),

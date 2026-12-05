@@ -101,6 +101,10 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
         ]),
         Tab::Devices => second.push(("Enter", ts!("tui-hint-play-here"))),
         Tab::Queue => second.push(("Enter", ts!("tui-hint-skip-to"))),
+        Tab::Home => second.extend([
+            ("Enter", ts!("tui-hint-play")),
+            ("o", ts!("tui-hint-open-album")),
+        ]),
     }
     second.extend([
         ("f/F", ts!("tui-hint-favorite")),
@@ -267,6 +271,7 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
             tab(ts!("tui-tab-queue"), Tab::Queue),
             tab(ts!("tui-tab-library"), Tab::Library),
             tab(ts!("tui-tab-devices"), Tab::Devices),
+            tab(ts!("tui-tab-home"), Tab::Home),
         ])),
         area,
     );
@@ -333,6 +338,21 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                 ts!("tui-queue-empty")
             };
             render_list(f, area, items, app.selected, empty);
+        }
+        Tab::Home => {
+            let items: Vec<ListItem> = app
+                .home
+                .iter()
+                .map(|it| {
+                    let mut s = it.name.clone();
+                    if let Some(d) = &it.detail {
+                        s.push_str(" — ");
+                        s.push_str(d);
+                    }
+                    ListItem::new(s)
+                })
+                .collect();
+            render_list(f, area, items, app.selected, ts!("tui-home-empty"));
         }
         Tab::Library => {
             let items: Vec<ListItem> = app

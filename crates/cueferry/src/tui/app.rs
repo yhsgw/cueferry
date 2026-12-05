@@ -10,6 +10,7 @@ pub enum Tab {
     Queue,
     Library,
     Devices,
+    Home,
 }
 
 /// The kind of search.
@@ -135,6 +136,8 @@ pub enum Cmd {
     LoadPlaylists,
     /// On entering the Devices tab, fetch the list of playback targets.
     LoadDevices,
+    /// On entering the Home tab, fetch the recently played albums.
+    LoadHome,
     /// Switch the playback target to the device given by name.
     UseDevice(String),
     /// Open a playlist's contents.
@@ -294,8 +297,8 @@ pub struct App {
     pub mode: Mode,
     pub input: String,
     pub results: Vec<Item>,
-    /// The list in `results` was opened from the Library tab, so Esc goes back there.
-    pub back_to_library: bool,
+    /// The tab (Library or Home) the list in `results` was opened from, so Esc goes back there.
+    back_to: Option<Tab>,
     /// The results replaced by opened lists (an album, an artist, a playlist), oldest first. Esc goes back one step.
     trail: Vec<Trail>,
     pub selected: usize,
@@ -307,6 +310,8 @@ pub struct App {
     /// When the search term was last edited. When the wait has passed, the search is sent.
     edited_ms: Option<u64>,
     pub playlists: Vec<Playlist>,
+    /// The Home tab: the recently played albums, newest first.
+    pub home: Vec<Item>,
     pub devices: Vec<Device>,
     /// When to fetch the device list again (the list lags behind a change of target).
     devices_reload_at: Option<u64>,
@@ -339,7 +344,7 @@ impl App {
             mode: Mode::Normal,
             input: String::new(),
             results: Vec::new(),
-            back_to_library: false,
+            back_to: None,
             trail: Vec::new(),
             selected: 0,
             last_search_id: 0,
@@ -347,6 +352,7 @@ impl App {
             sent: None,
             edited_ms: None,
             playlists: Vec::new(),
+            home: Vec::new(),
             devices: Vec::new(),
             devices_reload_at: None,
             devices_retries: 0,
@@ -415,6 +421,19 @@ impl App {
         }
     }
 
+    pub fn on_home(&mut self, r: Result<Vec<Item>, String>) {
+        match r {
+            Ok(items) => {
+                self.home = items;
+                // Adjust only the cursor of the tab being shown.
+                if self.tab == Tab::Home {
+                    self.selected = self.selected.min(self.home.len().saturating_sub(1));
+                }
+            }
+            Err(e) => self.message = Some(t!("tui-home-failed", e = e)),
+        }
+    }
+
     pub fn on_devices_error(&mut self, e: String) {
         self.message = Some(t!("tui-devices-failed", e = e));
     }
@@ -458,10 +477,10 @@ impl App {
                 self.message = Some(message);
                 // Move to the Search tab only if it was opened from the Library tab. Do not force it if the user moved to another tab.
                 match self.tab {
-                    Tab::Library => {
+                    Tab::Library | Tab::Home => {
+                        self.back_to = Some(self.tab);
                         self.tab = Tab::Search;
                         self.selected = 0;
-                        self.back_to_library = true;
                         self.trail.clear();
                     }
                     Tab::Search => {
@@ -604,7 +623,7 @@ impl App {
             return;
         }
         self.results = items;
-        self.back_to_library = false;
+        self.back_to = None;
         self.trail.clear();
         if self.tab == Tab::Search {
             self.selected = 0;
@@ -688,6 +707,7 @@ impl App {
             Tab::Queue => self.view.queue.len(),
             Tab::Library => self.playlists.len(),
             Tab::Devices => self.devices.len(),
+            Tab::Home => self.home.len(),
         }
     }
 
@@ -846,7 +866,8 @@ impl App {
                     Tab::Search => Tab::Queue,
                     Tab::Queue => Tab::Library,
                     Tab::Library => Tab::Devices,
-                    Tab::Devices => Tab::Search,
+                    Tab::Devices => Tab::Home,
+                    Tab::Home => Tab::Search,
                 };
                 self.goto(next)
             }
@@ -854,6 +875,7 @@ impl App {
             KeyCode::Char('2') => self.goto(Tab::Queue),
             KeyCode::Char('3') => self.goto(Tab::Library),
             KeyCode::Char('4') => self.goto(Tab::Devices),
+            KeyCode::Char('5') => self.goto(Tab::Home),
             KeyCode::Char('j') | KeyCode::Down => {
                 if self.selected + 1 < self.list_len() {
                     self.selected += 1;
@@ -913,6 +935,24 @@ impl App {
                     name: t.name.clone(),
                 })
             }
+            KeyCode::Enter if self.tab == Tab::Home => {
+                let it = self.home.get(self.selected)?;
+                Some(Cmd::Play(Some(it.uri.clone())))
+            }
+            // Open the tracks of the selected album in the results list (Esc comes back here).
+            KeyCode::Char('o') if self.tab == Tab::Home => {
+                let it = self.home.get(self.selected)?;
+                let id = it.uri.strip_prefix("spotify:album:")?.to_string();
+                let name = it.name.clone();
+                self.last_search_id += 1;
+                self.sent = None;
+                Some(Cmd::OpenBrowse {
+                    token: self.last_search_id,
+                    kind: Browse::Album,
+                    id,
+                    name,
+                })
+            }
             KeyCode::Enter if self.tab == Tab::Library => {
                 let p = self.playlists.get(self.selected)?;
                 // The contents of someone else's playlist cannot be fetched because of a Spotify rule. Play it without opening it.
@@ -960,8 +1000,10 @@ impl App {
                     self.input = t.input;
                     self.sent = t.sent;
                     None
-                } else if self.back_to_library && self.tab == Tab::Search {
-                    self.goto(Tab::Library)
+                } else if let Some(origin) = self.back_to
+                    && self.tab == Tab::Search
+                {
+                    self.goto(origin)
                 } else {
                     None
                 }
@@ -972,11 +1014,11 @@ impl App {
 
     /// Whether Esc on the Search tab goes back (to earlier results or to the Library).
     pub fn can_go_back(&self) -> bool {
-        self.tab == Tab::Search && (self.back_to_library || !self.trail.is_empty())
+        self.tab == Tab::Search && (self.back_to.is_some() || !self.trail.is_empty())
     }
 
     fn goto(&mut self, t: Tab) -> Option<Cmd> {
-        self.back_to_library = false;
+        self.back_to = None;
         self.trail.clear();
         self.tab = t;
         self.selected = 0;
@@ -991,6 +1033,7 @@ impl App {
         match t {
             Tab::Library => Some(Cmd::LoadPlaylists),
             Tab::Devices => Some(Cmd::LoadDevices),
+            Tab::Home => Some(Cmd::LoadHome),
             _ => None,
         }
     }
@@ -2184,12 +2227,14 @@ mod tests {
         let mut a = App::new();
         assert_eq!(a.handle_key(key('4')), Some(Cmd::LoadDevices));
         assert_eq!(a.tab, Tab::Devices);
-        // A full cycle: Search -> Queue -> Library -> Devices -> Search.
+        // A full cycle: Search -> Queue -> Library -> Devices -> Home -> Search.
         let mut b = App::new();
         b.handle_key(code(KeyCode::Tab));
         b.handle_key(code(KeyCode::Tab));
         assert_eq!(b.handle_key(code(KeyCode::Tab)), Some(Cmd::LoadDevices));
         assert_eq!(b.tab, Tab::Devices);
+        b.handle_key(code(KeyCode::Tab));
+        assert_eq!(b.tab, Tab::Home);
         b.handle_key(code(KeyCode::Tab));
         assert_eq!(b.tab, Tab::Search);
     }
@@ -2533,5 +2578,94 @@ mod tests {
                 uri: "spotify:track:1".into(),
             })
         );
+    }
+    fn albums() -> Vec<Item> {
+        vec![
+            Item {
+                name: "Album One".into(),
+                uri: "spotify:album:A1".into(),
+                detail: Some("Origa".into()),
+            },
+            Item {
+                name: "Album Two".into(),
+                uri: "spotify:album:A2".into(),
+                detail: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn the_home_tab_is_reached_with_5_and_tab_and_loads_the_albums() {
+        let mut a = App::new();
+        assert_eq!(a.handle_key(key('5')), Some(Cmd::LoadHome));
+        assert_eq!(a.tab, Tab::Home);
+        let mut b = App::new();
+        b.tab = Tab::Devices;
+        assert_eq!(b.handle_key(code(KeyCode::Tab)), Some(Cmd::LoadHome));
+        assert_eq!(b.handle_key(code(KeyCode::Tab)), None);
+        assert_eq!(b.tab, Tab::Search);
+    }
+
+    #[test]
+    fn home_enter_plays_the_album_and_o_opens_its_tracks() {
+        let mut a = App::new();
+        a.tab = Tab::Home;
+        a.on_home(Ok(albums()));
+        a.handle_key(key('j'));
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::Play(Some("spotify:album:A2".into())))
+        );
+        let Some(Cmd::OpenBrowse { kind, id, name, .. }) = a.handle_key(key('o')) else {
+            panic!("o should open the album");
+        };
+        assert_eq!(
+            (kind, id.as_str(), name.as_str()),
+            (Browse::Album, "A2", "Album Two")
+        );
+    }
+
+    #[test]
+    fn home_keys_on_an_empty_list_do_nothing() {
+        let mut a = App::new();
+        a.tab = Tab::Home;
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+        assert_eq!(a.handle_key(key('o')), None);
+        assert_eq!(a.handle_key(key('a')), None);
+    }
+
+    #[test]
+    fn esc_goes_back_to_home_after_opening_an_album_from_it() {
+        let mut a = App::new();
+        a.tab = Tab::Home;
+        a.on_home(Ok(albums()));
+        let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('o')) else {
+            panic!("o should open the album");
+        };
+        a.on_browse_items(token, Browse::Album, "Album One", Ok(items()));
+        assert_eq!(a.tab, Tab::Search);
+        assert!(a.can_go_back());
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), Some(Cmd::LoadHome));
+        assert_eq!(a.tab, Tab::Home);
+        assert!(!a.can_go_back());
+    }
+
+    #[test]
+    fn a_late_home_list_does_not_move_the_cursor_of_another_tab() {
+        let mut a = App::new();
+        a.tab = Tab::Queue;
+        a.selected = 3;
+        a.on_home(Ok(albums()));
+        assert_eq!((a.tab, a.selected), (Tab::Queue, 3));
+        assert_eq!(a.home.len(), 2);
+    }
+
+    #[test]
+    fn a_home_error_is_shown_and_keeps_the_old_list() {
+        let mut a = App::new();
+        a.on_home(Ok(albums()));
+        a.on_home(Err("boom".into()));
+        assert_eq!(a.home.len(), 2);
+        assert!(a.message.as_deref().is_some_and(|m| m.contains("boom")));
     }
 }

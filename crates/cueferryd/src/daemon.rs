@@ -835,6 +835,14 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                     .map_err(map_api_error)?;
                 Ok(json!({"items": items}))
             }
+            "history.albums" => {
+                let items = self
+                    .api()?
+                    .recent_albums(u32_param(p, "limit", 20)?)
+                    .await
+                    .map_err(map_api_error)?;
+                Ok(json!({"items": items}))
+            }
             "library.save" => {
                 self.api()?
                     .library_save(&uris_param(p)?)
