@@ -508,25 +508,25 @@ mod tests {
     fn language_switch_message_is_in_the_new_language_and_reports_the_save() {
         let saved = RefCell::new(None);
         let m = switch_language_with(
-            Lang::En,
+            Lang::EN,
             |l| {
                 *saved.borrow_mut() = Some(l);
                 Ok(())
             },
             false,
         );
-        assert_eq!(*saved.borrow(), Some(Lang::En));
+        assert_eq!(*saved.borrow(), Some(Lang::EN));
         assert_eq!(m, "Language: English (saved)");
-        let m = switch_language_with(Lang::Ja, |_| Ok(()), false);
+        let m = switch_language_with(Lang::JA, |_| Ok(()), false);
         assert_eq!(m, "言語: 日本語(保存しました)");
     }
 
     #[test]
     fn language_switch_warns_about_cueferry_lang_and_save_failures() {
-        let m = switch_language_with(Lang::En, |_| Ok(()), true);
+        let m = switch_language_with(Lang::EN, |_| Ok(()), true);
         assert!(m.contains("CUEFERRY_LANG"), "{m}");
         assert!(m.starts_with("Language: English"), "{m}");
-        let m = switch_language_with(Lang::Ja, |_| Err(std::io::Error::other("denied")), false);
+        let m = switch_language_with(Lang::JA, |_| Err(std::io::Error::other("denied")), false);
         assert!(
             m.contains("保存できませんでした") && m.contains("denied"),
             "{m}"

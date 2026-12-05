@@ -1,0 +1,35 @@
+# Contributing
+
+## Adding or improving a translation
+
+Every message the user sees (command output, errors, `--help`, the TUI) is a key in a catalog:
+
+```
+crates/cueferry-i18n/locales/
+  en/cueferry.ftl   # the reference: every key exists here
+  ja/cueferry.ftl
+```
+
+The catalogs use [Fluent](https://projectfluent.org/). A message looks like `key = text`; `{ $name }` is a value filled in by the program, and plurals and word order are handled in the text (see `ja` and `en` for examples).
+
+### Add a language
+
+1. Copy `locales/en/cueferry.ftl` to `locales/<code>/cueferry.ftl` (for example `locales/fr/cueferry.ftl`; use the language code, such as `fr` or `pt-br`, in lowercase).
+2. Translate the values. Keep the keys and the `{ $variables }` exactly as they are. Set `lang-name` to the language's own name (it is shown in the TUI's language switch).
+3. Register the file in `SOURCES` in `crates/cueferry-i18n/src/catalog.rs` (one line).
+4. Run `cargo test -p cueferry-i18n`.
+
+You do not have to translate everything: a key you leave out is shown in English. The tests only fail for mistakes: a key that English does not have, a `{ $variable }` that differs from English's, a syntax error, or a locale directory that is not registered.
+
+Please have a native speaker review a translation before sending it.
+
+### Rules for the text
+
+- `--help` texts are the keys that start with `help-` (`help-<command words>`, and `help-<command words>--<argument>` for an argument).
+- Keep `%t`, `%a` and similar format codes, command names, file paths, and environment variable names unchanged.
+- The text is shown in a terminal: keep lines of the TUI short, and mind that wide characters (CJK) take two columns.
+
+## Code
+
+- Write the tests first, and run `cargo test --workspace`, `cargo clippy --workspace --all-targets` and `cargo fmt --check`.
+- In code, never write a user-facing string directly: add a key to `locales/en/cueferry.ftl` (and to `ja` if you can) and use `t!("key", name = value)` (a `String`), `ts!("key")` (a `&'static str`, for a message without values), or `t_in!(lang, "key", ...)` (in a given language). The tests fail if a key used in code is missing from English, or if an English key is unused.

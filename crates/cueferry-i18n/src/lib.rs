@@ -9,47 +9,47 @@ pub mod catalog;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::RwLock;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lang {
-    Ja,
-    En,
-}
+/// A display language: the code of one of the embedded catalogs (`catalog::SOURCES`).
+/// Adding a language needs no change here: a new catalog is picked up by `all`, `from_code` and `parse`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Lang(&'static str);
 
 impl Lang {
-    /// The selectable languages (in switching order).
-    pub const ALL: [Lang; 2] = [Lang::Ja, Lang::En];
+    /// English: the reference language and the fallback.
+    pub const EN: Lang = Lang("en");
+    /// Japanese.
+    pub const JA: Lang = Lang("ja");
+
+    /// The selectable languages (in switching order: the order of `catalog::SOURCES`).
+    pub fn all() -> Vec<Lang> {
+        catalog::SOURCES.iter().map(|(c, _)| Lang(c)).collect()
+    }
 
     /// The next language when switching (after the last comes the first).
     pub fn next(self) -> Lang {
-        let i = Self::ALL.iter().position(|l| *l == self).unwrap_or(0);
-        Self::ALL[(i + 1) % Self::ALL.len()]
+        let all = Self::all();
+        let i = all.iter().position(|l| *l == self).unwrap_or(0);
+        all[(i + 1) % all.len()]
     }
 
     /// The language's own name (used in the switching hint; the same whichever language is shown).
-    pub fn native_name(self) -> &'static str {
-        match self {
-            Lang::Ja => "日本語",
-            Lang::En => "English",
-        }
+    pub fn native_name(self) -> String {
+        catalog::embedded().format(self.0, "lang-name", None)
     }
 
-    /// A short name sent over IPC.
+    /// A short name sent over IPC (`ja`, `pt-br`, ...).
     pub fn code(self) -> &'static str {
-        match self {
-            Lang::Ja => "ja",
-            Lang::En => "en",
-        }
+        self.0
     }
 
-    /// The inverse of `code`. An unknown name gives `None` (the caller falls back to the default).
+    /// The inverse of `code`. A name without a catalog gives `None` (the caller falls back to the default).
     pub fn from_code(code: &str) -> Option<Lang> {
-        match code {
-            "ja" => Some(Lang::Ja),
-            "en" => Some(Lang::En),
-            _ => None,
-        }
+        catalog::SOURCES
+            .iter()
+            .find(|(c, _)| *c == code)
+            .map(|(c, _)| Lang(c))
     }
 }
 
@@ -64,14 +64,13 @@ pub async fn with_lang<F: Future>(lang: Lang, f: F) -> F::Output {
     SCOPED.scope(lang, f).await
 }
 
-/// Decide the language from a locale string (`ja_JP.UTF-8`, `en_US`, `C`, and so on).
+/// Decide the language from a locale string (`ja_JP.UTF-8`, `pt-BR`, `en_US`, `C`, and so on):
+/// the exact name, then its primary language, among the embedded catalogs; English if none matches.
 pub fn parse(locale: &str) -> Lang {
-    let l = locale.trim().to_ascii_lowercase();
-    if l == "ja" || l.starts_with("ja_") || l.starts_with("ja.") || l.starts_with("ja-") {
-        Lang::Ja
-    } else {
-        Lang::En
-    }
+    catalog::embedded()
+        .resolve(locale)
+        .and_then(|c| Lang::from_code(&c))
+        .unwrap_or(Lang::EN)
 }
 
 /// Decide the language from a function that looks up environment variables (the lookup can be replaced for tests). It ignores the saved setting.
@@ -93,7 +92,7 @@ pub fn detect_with_saved(get: impl Fn(&str) -> Option<String>, saved: Option<Lan
             return parse(&v);
         }
     }
-    Lang::En
+    Lang::EN
 }
 
 /// The location of the settings file (`$XDG_CONFIG_HOME/cueferry/lang`, or `~/.config/cueferry/lang` if unset).
@@ -130,30 +129,23 @@ pub fn save(lang: Lang) -> std::io::Result<()> {
     save_to(&path, lang)
 }
 
-/// The process language (0 is undecided, 1 is Japanese, 2 is English).
-static PROCESS_LANG: AtomicU8 = AtomicU8::new(0);
+/// The process language (`None` until decided).
+static PROCESS_LANG: RwLock<Option<Lang>> = RwLock::new(None);
 
 /// The process language. Decided on the first call from the environment and the saved setting. It can be changed with `set_process_lang`.
 pub fn process_lang() -> Lang {
-    match PROCESS_LANG.load(Ordering::Relaxed) {
-        1 => Lang::Ja,
-        2 => Lang::En,
-        _ => {
-            let saved = config_path().and_then(|p| read_saved_from(&p));
-            let l = detect_with_saved(|k| std::env::var(k).ok(), saved);
-            set_process_lang(l);
-            l
-        }
-    }
+    let current = *PROCESS_LANG.read().unwrap_or_else(|e| e.into_inner());
+    current.unwrap_or_else(|| {
+        let saved = config_path().and_then(|p| read_saved_from(&p));
+        let l = detect_with_saved(|k| std::env::var(k).ok(), saved);
+        set_process_lang(l);
+        l
+    })
 }
 
-/// Change the process language (the TUI's switch). It applies to later `lang()` and `tr` calls.
+/// Change the process language (the TUI's switch). It applies to later `lang()` and `t!` calls.
 pub fn set_process_lang(lang: Lang) {
-    let v = match lang {
-        Lang::Ja => 1,
-        Lang::En => 2,
-    };
-    PROCESS_LANG.store(v, Ordering::Relaxed);
+    *PROCESS_LANG.write().unwrap_or_else(|e| e.into_inner()) = Some(lang);
 }
 
 /// The current language. Inside `with_lang`, that language; otherwise the process language.
@@ -246,21 +238,21 @@ mod tests {
 
     #[test]
     fn parses_locale_names() {
-        assert_eq!(parse("ja_JP.UTF-8"), Lang::Ja);
-        assert_eq!(parse("ja"), Lang::Ja);
-        assert_eq!(parse("JA_jp"), Lang::Ja);
-        assert_eq!(parse("ja-JP"), Lang::Ja);
-        assert_eq!(parse("en_US.UTF-8"), Lang::En);
-        assert_eq!(parse("C"), Lang::En);
-        assert_eq!(parse("POSIX"), Lang::En);
-        assert_eq!(parse(""), Lang::En);
+        assert_eq!(parse("ja_JP.UTF-8"), Lang::JA);
+        assert_eq!(parse("ja"), Lang::JA);
+        assert_eq!(parse("JA_jp"), Lang::JA);
+        assert_eq!(parse("ja-JP"), Lang::JA);
+        assert_eq!(parse("en_US.UTF-8"), Lang::EN);
+        assert_eq!(parse("C"), Lang::EN);
+        assert_eq!(parse("POSIX"), Lang::EN);
+        assert_eq!(parse(""), Lang::EN);
         // Do not treat another language that merely starts with "ja" as Japanese.
-        assert_eq!(parse("jam_XX"), Lang::En);
+        assert_eq!(parse("jam_XX"), Lang::EN);
     }
 
     #[test]
     fn unset_means_english() {
-        assert_eq!(detect_with(env(&[])), Lang::En);
+        assert_eq!(detect_with(env(&[])), Lang::EN);
     }
 
     #[test]
@@ -270,9 +262,9 @@ mod tests {
             ("LC_ALL", "ja_JP.UTF-8"),
             ("LANG", "ja_JP.UTF-8"),
         ]);
-        assert_eq!(detect_with(g), Lang::En);
+        assert_eq!(detect_with(g), Lang::EN);
         let g = env(&[("CUEFERRY_LANG", "ja"), ("LANG", "en_US.UTF-8")]);
-        assert_eq!(detect_with(g), Lang::Ja);
+        assert_eq!(detect_with(g), Lang::JA);
     }
 
     #[test]
@@ -282,33 +274,36 @@ mod tests {
             ("LC_MESSAGES", "ja_JP"),
             ("LANG", "ja_JP"),
         ]);
-        assert_eq!(detect_with(g), Lang::En);
+        assert_eq!(detect_with(g), Lang::EN);
         let g = env(&[("LC_MESSAGES", "ja_JP"), ("LANG", "en_US")]);
-        assert_eq!(detect_with(g), Lang::Ja);
+        assert_eq!(detect_with(g), Lang::JA);
         let g = env(&[("LANG", "ja_JP.UTF-8")]);
-        assert_eq!(detect_with(g), Lang::Ja);
+        assert_eq!(detect_with(g), Lang::JA);
     }
 
     #[test]
     fn saved_setting_sits_between_cueferry_lang_and_the_locale() {
         let g = env(&[("LANG", "en_US")]);
-        assert_eq!(detect_with_saved(g, Some(Lang::Ja)), Lang::Ja);
+        assert_eq!(detect_with_saved(g, Some(Lang::JA)), Lang::JA);
         let g = env(&[("CUEFERRY_LANG", "en"), ("LANG", "ja_JP")]);
-        assert_eq!(detect_with_saved(g, Some(Lang::Ja)), Lang::En);
+        assert_eq!(detect_with_saved(g, Some(Lang::JA)), Lang::EN);
         let g = env(&[("LANG", "ja_JP")]);
-        assert_eq!(detect_with_saved(g, None), Lang::Ja);
-        assert_eq!(detect_with_saved(env(&[]), None), Lang::En);
+        assert_eq!(detect_with_saved(g, None), Lang::JA);
+        assert_eq!(detect_with_saved(env(&[]), None), Lang::EN);
     }
 
     #[test]
     fn languages_cycle() {
-        assert_eq!(Lang::Ja.next(), Lang::En);
-        assert_eq!(Lang::En.next(), Lang::Ja);
-        let mut l = Lang::Ja;
-        for _ in 0..Lang::ALL.len() {
+        // Independent of how many languages there are: each step visits the next one, and a full round returns.
+        let all = Lang::all();
+        for (i, l) in all.iter().enumerate() {
+            assert_eq!(l.next(), all[(i + 1) % all.len()]);
+        }
+        let mut l = Lang::EN;
+        for _ in 0..all.len() {
             l = l.next();
         }
-        assert_eq!(l, Lang::Ja);
+        assert_eq!(l, Lang::EN);
     }
 
     #[test]
@@ -325,11 +320,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cueferry-i18n-test-{}", std::process::id()));
         let path = dir.join("cueferry/lang");
         assert_eq!(read_saved_from(&path), None);
-        for l in Lang::ALL {
+        for l in Lang::all() {
             save_to(&path, l).unwrap();
             assert_eq!(read_saved_from(&path), Some(l));
         }
-        std::fs::write(&path, "fr\n").unwrap();
+        std::fs::write(&path, "xx\n").unwrap();
         assert_eq!(read_saved_from(&path), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -337,16 +332,16 @@ mod tests {
     #[test]
     fn empty_values_are_skipped() {
         let g = env(&[("CUEFERRY_LANG", ""), ("LC_ALL", "  "), ("LANG", "ja_JP")]);
-        assert_eq!(detect_with(g), Lang::Ja);
+        assert_eq!(detect_with(g), Lang::JA);
     }
 
     #[tokio::test]
     async fn scope_overrides_and_restores() {
         let outer = lang();
-        let other = if outer == Lang::Ja {
-            Lang::En
+        let other = if outer == Lang::JA {
+            Lang::EN
         } else {
-            Lang::Ja
+            Lang::JA
         };
         with_lang(other, async {
             assert_eq!(lang(), other);
@@ -361,29 +356,29 @@ mod tests {
 
     #[tokio::test]
     async fn scopes_are_independent_between_concurrent_tasks() {
-        let a = tokio::spawn(with_lang(Lang::Ja, async {
+        let a = tokio::spawn(with_lang(Lang::JA, async {
             tokio::task::yield_now().await;
             lang()
         }));
-        let b = tokio::spawn(with_lang(Lang::En, async {
+        let b = tokio::spawn(with_lang(Lang::EN, async {
             tokio::task::yield_now().await;
             lang()
         }));
-        assert_eq!((a.await.unwrap(), b.await.unwrap()), (Lang::Ja, Lang::En));
+        assert_eq!((a.await.unwrap(), b.await.unwrap()), (Lang::JA, Lang::EN));
     }
 
     #[test]
     fn codes_round_trip() {
-        for l in [Lang::Ja, Lang::En] {
+        for l in Lang::all() {
             assert_eq!(Lang::from_code(l.code()), Some(l));
         }
-        assert_eq!(Lang::from_code("fr"), None);
+        assert_eq!(Lang::from_code("xx"), None);
         assert_eq!(Lang::from_code(""), None);
     }
 
     #[test]
     fn t_macro_reads_the_catalog_in_the_current_language() {
-        let want = if lang() == Lang::Ja {
+        let want = if lang() == Lang::JA {
             "日本語"
         } else {
             "English"
@@ -409,8 +404,8 @@ mod tests {
 
     #[test]
     fn ts_returns_a_static_str_that_follows_the_language() {
-        let ja = with_lang(Lang::Ja, async { ts!("lang-name") });
-        let en = with_lang(Lang::En, async { ts!("lang-name") });
+        let ja = with_lang(Lang::JA, async { ts!("lang-name") });
+        let en = with_lang(Lang::EN, async { ts!("lang-name") });
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();

@@ -521,8 +521,8 @@ async fn error_messages_follow_the_callers_language() {
     let d = start(&server).await;
     let mut c = Client::new(d.path.clone());
     for (lang, want) in [
-        (Lang::En, "Specify public explicitly (true or false)"),
-        (Lang::Ja, "public(true か false)を明示してください"),
+        (Lang::EN, "Specify public explicitly (true or false)"),
+        (Lang::JA, "public(true か false)を明示してください"),
     ] {
         let e = with_lang(lang, c.mutate("playlist.create", json!({"name": "x"})))
             .await
@@ -532,7 +532,7 @@ async fn error_messages_follow_the_callers_language() {
         assert_eq!(message, want);
     }
     // With an English request, the API layer's error (Display) is in English too.
-    let e = with_lang(Lang::En, c.read("playlist.items", json!({"id": "bad id!"})))
+    let e = with_lang(Lang::EN, c.read("playlist.items", json!({"id": "bad id!"})))
         .await
         .unwrap_err();
     let (_, message) = code_of(e);

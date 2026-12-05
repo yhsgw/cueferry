@@ -29,7 +29,7 @@ cueferry is an unofficial tool. It is not affiliated with, endorsed by, or spons
 
 - `cueferryd` is the only holder of tokens. It calls the Web API, aggregates state, supervises Soloist, and pushes state changes to clients.
 - `cueferry` is display and input only. It holds no tokens and talks only to `cueferryd`.
-- Cargo workspace: `cueferry-proto` (IPC types and client) is used by `cueferry`; `cueferry-core` (auth, Web API client) is used by `cueferryd`; `cueferry` does not depend on `cueferry-core`. `cueferry-i18n` (display language, no other dependencies) is shared by all of them.
+- Cargo workspace: `cueferry-proto` (IPC types and client) is used by `cueferry`; `cueferry-core` (auth, Web API client) is used by `cueferryd`; `cueferry` does not depend on `cueferry-core`. `cueferry-i18n` (display language and the message catalogs) is shared by all of them.
 
 ### Active-device model
 
@@ -130,7 +130,7 @@ The Web API client is our own and thin, because the surface used is small and we
 - Transport: newline-delimited JSON-RPC-like messages over the Unix socket, with a protocol version, a request ID, error codes that double as exit codes (`ErrorCode` in `cueferry-proto`), a frame limit (64 KiB), and a deadline for each request (30 seconds by default). A request larger than the limit gets a `frame_too_large` error and the connection is closed; a response larger than the limit is replaced by an `internal` error, and an oversized subscription event is skipped.
 - Subscription: `subscribe` returns a snapshot, `cueferryd`'s start generation, and a sequence number, all fixed under one lock, then delivers updates with increasing sequence numbers. Each subscriber has a bounded queue; a subscriber that overflows is told `resync_required`, and one that does not read is disconnected after a write deadline. On a gap, an overflow, a generation change, or a reconnect, the client fetches a fresh snapshot.
 - Mutating operations: if the connection drops after a request was sent, the client reports "outcome unknown" (exit code 71) and never resends. A failure before sending is safe to retry and is reported as such. Reads are retried once. A mutating call that hits the request deadline (`deadline_exceeded`, 68) does not prove the operation did not happen either.
-- Every request carries an optional `lang` (`ja` or `en`); `cueferryd` uses it only while handling that request, so errors come back in the caller's language. Requests without it still work.
+- Every request carries an optional `lang` (a language code such as `ja` or `en`; an unknown code means English); `cueferryd` uses it only while handling that request, so errors come back in the caller's language. Requests without it still work.
 - `playback.volume` takes either an absolute `volume` or a `delta` (not both). The TUI's `+` and `-` send `delta`, based on the real volume of the target device at that moment (from `GET /me/player`, or Soloist's state); if that is unknown the request is refused. An absolute "screen volume plus 5" was loud right after a switch, because the screen still showed Soloist's 100.
 - MPRIS (`mpris.rs`, bus name `org.mpris.MediaPlayer2.cueferry`, off with `CUEFERRY_MPRIS=0`) reads the same subscription and sends operations to the same handler as IPC. `Stop` is treated as pause. `Position` is interpolated on each read and `Seeked` is emitted only when the position deviates from the prediction by more than 2 seconds. Do not enable zbus's `tokio` feature: the keyring dependency uses `zbus::blocking`, which panics inside the tokio runtime when the features are unified; D-Bus runs on async-io and is bridged into tokio (a test guards this).
 
@@ -142,7 +142,7 @@ The Web API client is our own and thin, because the surface used is small and we
 - **Favorites and playlist adds**: the current state of a track comes from `library.contains`, asked once per track, and an answer for another track is never used. The playlist chooser lists only playlists you can write to.
 - **Scripting**: `--json`, `--format` templates, `watch` (one JSON object per line), and exit codes by error kind. Deletes need `--yes`; creating a playlist requires an explicit public or private choice.
 - **Output safety**: names that other users can set (playlists, tracks) are printed with control characters replaced by spaces, so escape sequences and newlines cannot reach the terminal or split a line. `web_url` accepts only an ASCII alphanumeric ID of at most 40 characters.
-- **Language**: Japanese and English; the order of precedence is in `README.md`. The login listener's failure reasons and `cueferryd`'s logs use the daemon's own language.
+- **Language**: every message is a key in a per-language Fluent catalog (`crates/cueferry-i18n/locales/<code>/cueferry.ftl`, embedded in the binary); English is the reference and the fallback for any key a language lacks, so a language can be added without touching Rust code. The order of precedence is in `README.md`. The login listener's failure reasons and `cueferryd`'s logs use the daemon's own language.
 
 ## 8. Testing
 
