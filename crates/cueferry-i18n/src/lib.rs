@@ -5,6 +5,8 @@
 //! A value starting with `ja` means Japanese; anything else (including `C`/`POSIX`) or unset means English.
 //! To add a language, add a value to `Lang` and fix the callers of `tr` (the compiler shows what is missed).
 
+pub mod catalog;
+
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -185,6 +187,25 @@ macro_rules! tr {
     };
 }
 
+/// Look up a catalog message in the current language (English fallback; the key itself if unknown).
+/// Prefer the `t!` macro.
+pub fn t(key: &str, args: Option<&catalog::FluentArgs>) -> String {
+    catalog::embedded().format(lang().code(), key, args)
+}
+
+/// `t!("greet", name = who)`: a catalog message in the current language.
+#[macro_export]
+macro_rules! t {
+    ($key:literal) => {
+        $crate::t($key, None)
+    };
+    ($key:literal, $($name:ident = $value:expr),+ $(,)?) => {{
+        let mut args = $crate::catalog::FluentArgs::new();
+        $(args.set(stringify!($name), $value);)+
+        $crate::t($key, Some(&args))
+    }};
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,6 +363,17 @@ mod tests {
         }
         assert_eq!(Lang::from_code("fr"), None);
         assert_eq!(Lang::from_code(""), None);
+    }
+
+    #[test]
+    fn t_macro_reads_the_catalog_in_the_current_language() {
+        let want = if lang() == Lang::Ja {
+            "日本語"
+        } else {
+            "English"
+        };
+        assert_eq!(t!("lang-name"), want);
+        assert_eq!(t!("no-such-key"), "no-such-key");
     }
 
     #[test]
