@@ -2088,6 +2088,53 @@ mod tests {
     }
 
     #[test]
+    fn opening_the_devices_tab_after_a_change_elsewhere_still_retries_a_stale_list() {
+        let mut a = App::new();
+        a.now_ms = 1_000;
+        a.set_state(&on_device("cueferry-soloist", "soloist"));
+        // The target changes while another tab is shown.
+        a.set_state(&on_device("Echo", "remote"));
+        assert_eq!(a.handle_key(key('4')), Some(Cmd::LoadDevices));
+        // Spotify's list still lags: it must be asked again.
+        a.on_devices(devices());
+        a.now_ms = 3_000;
+        assert_eq!(a.on_tick(), Some(Cmd::LoadDevices));
+    }
+
+    #[test]
+    fn leaving_the_devices_tab_drops_pending_retries() {
+        let mut a = App::new();
+        a.now_ms = 1_000;
+        a.set_state(&on_device("cueferry-soloist", "soloist"));
+        a.handle_key(key('4'));
+        a.set_state(&on_device("Echo", "remote"));
+        a.on_devices(devices());
+        a.handle_key(key('1'));
+        a.now_ms = 9_000;
+        assert_eq!(a.on_tick(), None);
+        // Coming back does not reuse leftover retries from before.
+        a.set_state(&on_device("Echo", "remote"));
+        a.handle_key(key('4'));
+        a.on_devices(devices());
+        assert_eq!(a.devices_retries, DEVICE_RELOAD_RETRIES - 1);
+    }
+
+    #[test]
+    fn the_device_list_is_fetched_again_when_only_the_active_flag_changes() {
+        let mut a = App::new();
+        a.now_ms = 1_000;
+        let mut st = on_device("Echo", "remote");
+        st["is_active"] = json!(true);
+        a.set_state(&st);
+        a.handle_key(key('4'));
+        a.on_devices(devices());
+        st["is_active"] = json!(false);
+        a.set_state(&st);
+        a.now_ms = 3_000;
+        assert_eq!(a.on_tick(), Some(Cmd::LoadDevices));
+    }
+
+    #[test]
     fn no_device_reload_happens_on_other_tabs() {
         let mut a = App::new();
         a.now_ms = 1_000;
