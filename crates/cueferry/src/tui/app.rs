@@ -341,12 +341,12 @@ impl App {
     }
 
     pub fn set_state(&mut self, v: &Value) {
-        let before = (self.view.device_name.clone(), self.view.control.clone());
-        self.view = View::from_state(v);
+        let before = std::mem::replace(&mut self.view, View::from_state(v));
         // The playback target changed (here or in another app): fetch the device list again so the mark (*) follows.
-        if before != (self.view.device_name.clone(), self.view.control.clone())
-            && self.tab == Tab::Devices
-        {
+        let moved = before.device_name != self.view.device_name
+            || before.control != self.view.control
+            || before.is_active != self.view.is_active;
+        if moved && self.tab == Tab::Devices {
             self.devices_retries = DEVICE_RELOAD_RETRIES;
             self.devices_reload_at = Some(self.now_ms + DEVICE_RELOAD_MS);
         }
@@ -961,6 +961,13 @@ impl App {
         self.back_to_library = false;
         self.tab = t;
         self.selected = 0;
+        // Pending device-list retries belong to the Devices tab. Entering it starts a fresh budget.
+        self.devices_reload_at = None;
+        self.devices_retries = if t == Tab::Devices {
+            DEVICE_RELOAD_RETRIES
+        } else {
+            0
+        };
         // For the library and devices, fetch the list again each time they are entered (to reflect changes made elsewhere).
         match t {
             Tab::Library => Some(Cmd::LoadPlaylists),

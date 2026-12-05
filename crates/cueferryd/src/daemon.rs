@@ -680,8 +680,8 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                     )
                 })?;
                 // Like the official app: if something is playing now, keep playing on the new device
-                // (Spotify stops the old one). If paused or idle, stay silent. If the state cannot be
-                // read, do not guess: switch without starting sound.
+                // (Spotify stops the old one). If paused or idle, `play: false` keeps it that way.
+                // If the state cannot be read, do not guess: switch without starting sound.
                 let was_playing = match api.player().await {
                     Ok(Some(st)) => st["is_playing"].as_bool().unwrap_or(false),
                     _ => false,
