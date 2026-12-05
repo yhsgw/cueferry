@@ -84,7 +84,7 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
         ];
     }
     let mut second = vec![("q", ts!("cli-quit")), ("/", ts!("cli-search-2"))];
-    if app.back_to_library && app.tab == Tab::Search {
+    if app.can_go_back() {
         second.push(("Esc", ts!("cli-back")));
     }
     match app.tab {
