@@ -16,8 +16,8 @@ pub enum StoreError {
 impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unavailable(m) => write!(f, "{}", t!("core-cannot-use-keyring-m", message = m)),
-            Self::Corrupt(m) => write!(f, "{}", t!("core-cannot-read-saved-tokens-m", message = m)),
+            Self::Unavailable(m) => write!(f, "{}", t!("auth-keyring-error", message = m)),
+            Self::Corrupt(m) => write!(f, "{}", t!("auth-tokens-unreadable", message = m)),
         }
     }
 }
@@ -56,7 +56,7 @@ pub fn interpret_keyring_read(
         Ok(json) => serde_json::from_str::<Tokens>(&json)
             .map(Some)
             // A serde error message can contain part of the value. Use fixed wording so the token does not leak.
-            .map_err(|_| StoreError::Corrupt(ts!("core-invalid-json-format").into())),
+            .map_err(|_| StoreError::Corrupt(ts!("auth-tokens-invalid-json").into())),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(StoreError::Unavailable(e.to_string())),
     }

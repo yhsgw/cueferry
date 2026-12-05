@@ -34,7 +34,7 @@ fn open_browser(url: &str) -> bool {
 #[tokio::main]
 async fn main() {
     let Some(socket) = socket_path() else {
-        eprintln!("{}", cueferry_i18n::ts!("cli-error-xdg-runtime-dir-is-not"));
+        eprintln!("{}", cueferry_i18n::ts!("cmd-no-runtime-dir"));
         std::process::exit(1);
     };
     let args: Vec<String> = std::env::args().collect();

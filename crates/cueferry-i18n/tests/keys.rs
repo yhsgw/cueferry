@@ -97,3 +97,21 @@ fn every_english_key_is_used() {
         "keys in locales/en that no code uses: {unused:?}"
     );
 }
+
+/// Key names are `<area>-<what>`: the area says where the text is shown (see CONTRIBUTING.md).
+#[test]
+fn every_key_starts_with_a_known_area_and_is_short() {
+    const AREAS: [&str; 11] = [
+        "cmd-", "doctor-", "tui-", "api-", "auth-", "ipc-", "daemon-", "backend-", "err-", "help-",
+        "lang-",
+    ];
+    let bad: Vec<_> = embedded()
+        .keys("en")
+        .into_iter()
+        .filter(|k| !AREAS.iter().any(|a| k.starts_with(a)) || k.len() > 40)
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "keys with an unknown area or longer than 40 characters: {bad:?}"
+    );
+}

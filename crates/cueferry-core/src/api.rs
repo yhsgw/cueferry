@@ -144,46 +144,38 @@ pub enum ApiError {
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NeedsLogin => write!(f, "{}", ts!("core-login-required")),
-            Self::Unauthorized => write!(f, "{}", ts!("core-authentication-failed-log-in-again")),
-            Self::Forbidden(m) => write!(f, "{}", t!("core-not-allowed-403-m", message = m)),
-            Self::NoActiveDevice => write!(f, "{}", ts!("core-no-active-playback-device")),
-            Self::NotFound => write!(f, "{}", ts!("core-not-found-404")),
-            Self::InvalidInput => write!(f, "{}", ts!("core-input-format-is-invalid")),
+            Self::NeedsLogin => write!(f, "{}", ts!("auth-login-required")),
+            Self::Unauthorized => write!(f, "{}", ts!("auth-failed")),
+            Self::Forbidden(m) => write!(f, "{}", t!("api-forbidden", message = m)),
+            Self::NoActiveDevice => write!(f, "{}", ts!("api-no-active-device")),
+            Self::NotFound => write!(f, "{}", ts!("api-not-found")),
+            Self::InvalidInput => write!(f, "{}", ts!("api-bad-request")),
             Self::RateLimited {
                 retry_after_secs,
                 quota_exceeded,
             } => {
                 if *quota_exceeded {
-                    write!(f, "{}", ts!("core-app-s-quota-is-exceeded-quota"))
+                    write!(f, "{}", ts!("api-quota-exceeded"))
                 } else if let Some(s) = retry_after_secs {
-                    write!(
-                        f,
-                        "{}",
-                        t!("core-too-many-requests-retry-in-s", seconds = s)
-                    )
+                    write!(f, "{}", t!("api-rate-limited-retry", seconds = s))
                 } else {
-                    write!(f, "{}", ts!("core-too-many-requests-wait-while"))
+                    write!(f, "{}", ts!("api-rate-limited"))
                 }
             }
-            Self::Server(s) => write!(f, "{}", t!("core-spotify-server-error-http-s", status = s)),
-            Self::Network(m) => write!(f, "{}", t!("core-communication-failed-m", message = m)),
-            Self::OutcomeUnknown => write!(f, "{}", ts!("core-outcome-is-unknown-it-may-have")),
-            Self::BadResponse(m) => write!(f, "{}", t!("core-unexpected-response-m", message = m)),
+            Self::Server(s) => write!(f, "{}", t!("api-server-error", status = s)),
+            Self::Network(m) => write!(f, "{}", t!("api-network", message = m)),
+            Self::OutcomeUnknown => write!(f, "{}", ts!("api-outcome-unknown")),
+            Self::BadResponse(m) => write!(f, "{}", t!("api-bad-response", message = m)),
             Self::Rejected { status, message } => {
                 write!(
                     f,
                     "{}",
-                    t!(
-                        "core-rejected-http-status-message",
-                        status = status,
-                        message = message
-                    )
+                    t!("api-rejected", status = status, message = message)
                 )
             }
             Self::TokenUnavailable(m) => write!(f, "{m}"),
             Self::TokenStoreUnavailable => {
-                write!(f, "{}", ts!("core-cannot-use-token-store-keyring"))
+                write!(f, "{}", ts!("auth-keyring-unavailable"))
             }
         }
     }
@@ -194,9 +186,7 @@ impl std::error::Error for ApiError {}
 fn map_token_error(e: TokenError) -> ApiError {
     match e {
         TokenError::NeedsLogin => ApiError::NeedsLogin,
-        TokenError::Auth(_) => {
-            ApiError::TokenUnavailable(ts!("core-cannot-reach-spotify-auth-server").into())
-        }
+        TokenError::Auth(_) => ApiError::TokenUnavailable(ts!("auth-server-unreachable").into()),
         TokenError::Store(_) => ApiError::TokenStoreUnavailable,
     }
 }
@@ -235,7 +225,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
                     .as_str()
                     .filter(|s| !s.is_empty())
                     .map(str::to_string)
-                    .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-user-id").into()))
+                    .ok_or_else(|| ApiError::BadResponse(ts!("api-missing-user-id").into()))
             })
             .await
             .cloned()
@@ -360,7 +350,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         let reply = self.send(reqwest::Method::GET, url, false).await?;
         let items = reply.body[kind.list_key()]["items"]
             .as_array()
-            .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-items").into()))?;
+            .ok_or_else(|| ApiError::BadResponse(ts!("api-missing-items").into()))?;
         Ok(items.iter().filter_map(|v| parse_item(kind, v)).collect())
     }
 
@@ -568,7 +558,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         let reply = self.send(reqwest::Method::GET, url, false).await?;
         let items = reply.body["items"]
             .as_array()
-            .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-items").into()))?;
+            .ok_or_else(|| ApiError::BadResponse(ts!("api-missing-items").into()))?;
         Ok(Page {
             total: reply.body["total"].as_u64().unwrap_or(items.len() as u64) as u32,
             items: items.iter().filter_map(parse_playlist).collect(),
@@ -595,7 +585,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         let reply = self.send(reqwest::Method::GET, url, false).await?;
         let items = reply.body["items"]
             .as_array()
-            .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-items").into()))?;
+            .ok_or_else(|| ApiError::BadResponse(ts!("api-missing-items").into()))?;
         // Prefer the new `item` and also read the old `track`. Skip nulls (for example unavailable tracks).
         let parsed = items
             .iter()
@@ -700,7 +690,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         let url = self.url("me/playlists", &[])?;
         let reply = self.send_json(reqwest::Method::POST, url, &body).await?;
         parse_playlist(&reply.body)
-            .ok_or_else(|| ApiError::BadResponse(ts!("core-cannot-read-playlist").into()))
+            .ok_or_else(|| ApiError::BadResponse(ts!("api-playlist-unreadable").into()))
     }
 
     /// Delete a playlist (remove it from the library; for your own playlist, unfollowing deletes it).
@@ -723,7 +713,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         let reply = self.send(reqwest::Method::GET, url, false).await?;
         let items = reply.body["items"]
             .as_array()
-            .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-items").into()))?;
+            .ok_or_else(|| ApiError::BadResponse(ts!("api-missing-items").into()))?;
         Ok(Page {
             total: reply.body["total"].as_u64().unwrap_or(items.len() as u64) as u32,
             items: items
@@ -758,7 +748,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
             .body
             .as_array()
             .map(|a| a.iter().map(|b| b.as_bool().unwrap_or(false)).collect())
-            .ok_or_else(|| ApiError::BadResponse(ts!("core-not-array").into()))
+            .ok_or_else(|| ApiError::BadResponse(ts!("api-not-array").into()))
     }
 
     pub async fn devices(&self) -> Result<Vec<Device>, ApiError> {
@@ -766,7 +756,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         let reply = self.send(reqwest::Method::GET, url, false).await?;
         let list = reply.body["devices"]
             .as_array()
-            .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-devices").into()))?;
+            .ok_or_else(|| ApiError::BadResponse(ts!("api-missing-devices").into()))?;
         Ok(list.iter().filter_map(parse_device).collect())
     }
 }
@@ -862,7 +852,7 @@ fn snapshot_of(r: &Reply) -> Result<String, ApiError> {
     r.body["snapshot_id"]
         .as_str()
         .map(str::to_string)
-        .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-snapshot-id").into()))
+        .ok_or_else(|| ApiError::BadResponse(ts!("api-missing-snapshot-id").into()))
 }
 
 fn parse_playlist(v: &Value) -> Option<PlaylistSummary> {
@@ -907,7 +897,7 @@ fn page_of(
 ) -> Result<Page<SearchItem>, ApiError> {
     let items = body["items"]
         .as_array()
-        .ok_or_else(|| ApiError::BadResponse(ts!("core-missing-items").into()))?;
+        .ok_or_else(|| ApiError::BadResponse(ts!("api-missing-items").into()))?;
     Ok(Page {
         total: body["total"].as_u64().unwrap_or(items.len() as u64) as u32,
         items: items.iter().filter_map(parse).collect(),

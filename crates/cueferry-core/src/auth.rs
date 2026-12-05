@@ -29,7 +29,7 @@ pub enum TokenError {
 impl std::fmt::Display for TokenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NeedsLogin => write!(f, "{}", ts!("core-login-required")),
+            Self::NeedsLogin => write!(f, "{}", ts!("auth-login-required")),
             Self::Auth(e) => write!(f, "{e}"),
             Self::Store(e) => write!(f, "{e}"),
         }
@@ -227,7 +227,7 @@ impl<S: TokenStore + Send + Sync + 'static> TokenManager<S> {
             .await
             .unwrap_or_else(|_| {
                 Err(TokenError::Auth(AuthError::Network(
-                    ts!("core-refresh-task-was-interrupted").into(),
+                    ts!("auth-refresh-interrupted").into(),
                 )))
             })
     }
@@ -249,9 +249,7 @@ impl<S: TokenStore + Send + Sync + 'static> TokenManager<S> {
         .await
         {
             Ok(r) => r,
-            Err(_) => Err(AuthError::Network(
-                ts!("core-refresh-did-not-finish-in-time").into(),
-            )),
+            Err(_) => Err(AuthError::Network(ts!("auth-refresh-timeout").into())),
         };
 
         // A re-login or a logout happened during the refresh. Discard the refresh result.

@@ -22,9 +22,9 @@ pub enum LoginError {
 impl std::fmt::Display for LoginError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Timeout => write!(f, "{}", ts!("core-authorization-did-not-complete-in-time")),
-            Self::Denied(e) => write!(f, "{}", t!("core-authorization-was-denied-e", e = e)),
-            Self::Io(m) => write!(f, "{}", t!("core-i-o-error-m", message = m)),
+            Self::Timeout => write!(f, "{}", ts!("auth-callback-timeout")),
+            Self::Denied(e) => write!(f, "{}", t!("auth-callback-denied", e = e)),
+            Self::Io(m) => write!(f, "{}", t!("err-io", message = m)),
         }
     }
 }
@@ -75,7 +75,7 @@ pub async fn wait_for_callback_observed(
         let line = match tokio::time::timeout_at(per_conn, read_request_line(&mut stream)).await {
             Ok(Ok(line)) => line,
             _ => {
-                observe(ts!("core-could-not-read-request-empty-connection"));
+                observe(ts!("auth-callback-empty"));
                 let _ = respond(&mut stream, 400, "Bad Request", PAGE_BAD).await;
                 continue;
             }
@@ -87,24 +87,24 @@ pub async fn wait_for_callback_observed(
                 return Ok(code);
             }
             Err(CallbackError::Denied(e)) => {
-                observe(&t!("core-denied-e", line = describe(&line), e = e));
+                observe(&t!("auth-callback-rejected", line = describe(&line), e = e));
                 let _ = respond(&mut stream, 400, "Bad Request", PAGE_DENIED).await;
                 return Err(LoginError::Denied(e));
             }
             Err(CallbackError::WrongPath) => {
-                observe(&t!("core-wrong-path", line = describe(&line)));
+                observe(&t!("auth-callback-wrong-path", line = describe(&line)));
                 let _ = respond(&mut stream, 404, "Not Found", PAGE_NOT_FOUND).await;
             }
             Err(CallbackError::WrongMethod) => {
-                observe(&t!("core-wrong-method", line = describe(&line)));
+                observe(&t!("auth-callback-wrong-method", line = describe(&line)));
                 let _ = respond(&mut stream, 405, "Method Not Allowed", PAGE_BAD).await;
             }
             Err(e) => {
                 let why = match e {
-                    CallbackError::StateMismatch => ts!("core-state-mismatch"),
-                    CallbackError::MissingState => ts!("core-missing-state"),
-                    CallbackError::MissingCode => ts!("core-missing-code"),
-                    _ => ts!("core-malformed"),
+                    CallbackError::StateMismatch => ts!("auth-callback-state-mismatch"),
+                    CallbackError::MissingState => ts!("auth-callback-no-state"),
+                    CallbackError::MissingCode => ts!("auth-callback-no-code"),
+                    _ => ts!("auth-callback-malformed"),
                 };
                 observe(&format!("{}: {why}", describe(&line)));
                 let _ = respond(&mut stream, 400, "Bad Request", PAGE_BAD).await;
@@ -148,7 +148,7 @@ async fn read_request_line(stream: &mut TcpStream) -> std::io::Result<String> {
             break;
         }
         if buf.len() > MAX_LINE {
-            return Err(std::io::Error::other(ts!("core-request-line-is-too-long")));
+            return Err(std::io::Error::other(ts!("auth-callback-line-too-long")));
         }
     }
     let end = buf.iter().position(|&b| b == b'\n').unwrap_or(buf.len());

@@ -215,9 +215,9 @@ pub enum FrameError {
 impl std::fmt::Display for FrameError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::TooLarge => write!(f, "{}", ts!("proto-frame-is-too-large")),
-            Self::Truncated => write!(f, "{}", ts!("proto-frame-was-cut-off")),
-            Self::Io(m) => write!(f, "{}", t!("core-i-o-error-m", message = m)),
+            Self::TooLarge => write!(f, "{}", ts!("ipc-frame-too-large")),
+            Self::Truncated => write!(f, "{}", ts!("ipc-frame-truncated")),
+            Self::Io(m) => write!(f, "{}", t!("err-io", message = m)),
         }
     }
 }

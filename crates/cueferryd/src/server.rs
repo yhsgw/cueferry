@@ -85,7 +85,7 @@ async fn send(w: &Writer, resp: &Response) -> bool {
         Err(_) => match encode_line(&Response::error(
             resp.id,
             ErrorCode::Internal,
-            cueferry_i18n::ts!("d-response-is-too-large"),
+            cueferry_i18n::ts!("daemon-response-too-large"),
         )) {
             Ok(b) => b,
             Err(_) => return false,
@@ -168,7 +168,7 @@ async fn connection<H: Handler>(
                 let r = Response::error(
                     0,
                     ErrorCode::FrameTooLarge,
-                    cueferry_i18n::ts!("proto-frame-is-too-large"),
+                    cueferry_i18n::ts!("ipc-frame-too-large"),
                 );
                 send(&w, &r).await;
                 break;
@@ -181,7 +181,7 @@ async fn connection<H: Handler>(
                 let r = Response::error(
                     e.id.unwrap_or(0),
                     e.code,
-                    cueferry_i18n::ts!("d-cannot-parse-request"),
+                    cueferry_i18n::ts!("daemon-bad-request"),
                 );
                 if !send(&w, &r).await {
                     break;
@@ -241,7 +241,7 @@ async fn connection<H: Handler>(
                         id,
                         ErrorCode::DeadlineExceeded,
                         cueferry_i18n::with_lang(lang, async {
-                            cueferry_i18n::ts!("d-did-not-finish-in-time").to_string()
+                            cueferry_i18n::ts!("daemon-request-timeout").to_string()
                         })
                         .await
                         .as_str(),
@@ -277,7 +277,10 @@ mod tests {
         async fn handle(&self, req: Request) -> Result<Value, (ErrorCode, String)> {
             match req.method.as_str() {
                 "ping" => Ok(json!({"pong": true})),
-                "greet" => Err((ErrorCode::BadRequest, cueferry_i18n::ts!("d-hello").into())),
+                "greet" => Err((
+                    ErrorCode::BadRequest,
+                    cueferry_i18n::ts!("daemon-hello").into(),
+                )),
                 "slow" => {
                     tokio::time::sleep(Duration::from_secs(5)).await;
                     Ok(json!({}))
@@ -355,8 +358,8 @@ mod tests {
             (Some("en"), "hello", "Did not finish in time"),
             (Some("ja"), "こんにちは", "期限内に完了しませんでした"),
             // If omitted or unknown, the process language.
-            (None, cueferry_i18n::ts!("d-hello"), ""),
-            (Some("xx"), cueferry_i18n::ts!("d-hello"), ""),
+            (None, cueferry_i18n::ts!("daemon-hello"), ""),
+            (Some("xx"), cueferry_i18n::ts!("daemon-hello"), ""),
         ] {
             let mut req = Request::new(1, "greet", json!({}));
             req.lang = lang.map(String::from);

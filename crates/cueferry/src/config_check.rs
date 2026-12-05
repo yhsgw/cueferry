@@ -15,21 +15,15 @@ use std::path::Path;
 pub fn lines(report: &Report, daemon_up: bool) -> Vec<(bool, String)> {
     let mut v = Vec::new();
     match &report.client_id {
-        ClientIdStatus::Env => v.push((
-            true,
-            t!(
-                "cli-client-id-set-environment-variable",
-                env_var = CLIENT_ID_ENV
-            ),
-        )),
-        ClientIdStatus::File(p) => v.push((true, t!("cli-client-id-set", path = p.display()))),
+        ClientIdStatus::Env => v.push((true, t!("doctor-client-id-env", env_var = CLIENT_ID_ENV))),
+        ClientIdStatus::File(p) => v.push((true, t!("doctor-client-id-file", path = p.display()))),
         _ if daemon_up => {}
         ClientIdStatus::Missing(Some(p)) => {
             let dir = p.parent().unwrap_or(Path::new("."));
             v.push((
                 false,
                 t!(
-                    "cli-client-id-not-set-put-it",
+                    "doctor-client-id-missing",
                     path = p.display(),
                     env_var = CLIENT_ID_ENV,
                     dir = dir.display()
@@ -38,13 +32,13 @@ pub fn lines(report: &Report, daemon_up: bool) -> Vec<(bool, String)> {
         }
         ClientIdStatus::Missing(None) => v.push((
             false,
-            t!("cli-client-id-not-set-home-is", env_var = CLIENT_ID_ENV),
+            t!("doctor-client-id-no-home", env_var = CLIENT_ID_ENV),
         )),
         ClientIdStatus::Empty(p) => {
-            v.push((false, t!("cli-client-id-is-empty", path = p.display())))
+            v.push((false, t!("doctor-client-id-empty", path = p.display())))
         }
         ClientIdStatus::Unreadable(p) => {
-            v.push((false, t!("cli-client-id-cannot-read", path = p.display())))
+            v.push((false, t!("doctor-client-id-unreadable", path = p.display())))
         }
     }
     for note in &report.notes {
@@ -54,7 +48,7 @@ pub fn lines(report: &Report, daemon_up: bool) -> Vec<(bool, String)> {
                 v.push((
                     true,
                     t!(
-                        "cli-settings-warning-0-is-accessible-to",
+                        "doctor-settings-permissions",
                         path = path.display(),
                         mode = format!("{mode:o}"),
                         want = want
@@ -63,7 +57,7 @@ pub fn lines(report: &Report, daemon_up: bool) -> Vec<(bool, String)> {
             }
             Note::LeftoverApiKey(p) => v.push((
                 true,
-                t!("cli-settings-is-no-longer-used-soloist", path = p.display()),
+                t!("doctor-settings-obsolete-file", path = p.display()),
             )),
         }
     }

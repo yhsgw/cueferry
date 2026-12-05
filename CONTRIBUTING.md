@@ -25,6 +25,7 @@ Please have a native speaker review a translation before sending it.
 
 ### Rules for the text
 
+- Key names are `<area>-<what>`, short (40 characters at most) and not a copy of the English text, so a key does not change when the wording does. The area says where the text is shown: `cmd-` (command output), `doctor-` (`cueferry doctor`), `tui-` (the TUI), `api-` (Spotify Web API errors), `auth-` (login and token errors), `ipc-` (client-daemon errors), `daemon-` (the daemon), `backend-` (the playback backend, Soloist), `err-` (shared errors). Do not add a number to tell two keys apart; say how they differ (`tui-hint-search`, `tui-hint-confirm`). Name `{ $variables }` by meaning (`path`, `message`, `seconds`).
 - `--help` texts are the keys that start with `help-` (`help-<command words>`, and `help-<command words>--<argument>` for an argument).
 - Keep `%t`, `%a` and similar format codes, command names, file paths, and environment variable names unchanged.
 - The text is shown in a terminal: keep lines of the TUI short, and mind that wide characters (CJK) take two columns.

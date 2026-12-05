@@ -61,7 +61,7 @@ fn soloist_data_dir() -> Result<PathBuf, String> {
     {
         return Ok(PathBuf::from(x).join("soloist"));
     }
-    let home = std::env::var("HOME").map_err(|_| ts!("d-home-is-not-set").to_string())?;
+    let home = std::env::var("HOME").map_err(|_| ts!("daemon-start-no-home").to_string())?;
     Ok(PathBuf::from(home).join(".local/share/soloist"))
 }
 
@@ -69,13 +69,13 @@ fn soloist_data_dir() -> Result<PathBuf, String> {
 fn client_id() -> Result<String, String> {
     use cueferry_proto::config::{ClientIdError, client_id};
     client_id().map(|(id, _)| id).map_err(|e| match e {
-        ClientIdError::NoConfigDir => ts!("d-home-is-not-set-cueferry-client").to_string(),
+        ClientIdError::NoConfigDir => ts!("daemon-start-no-home-or-env").to_string(),
         ClientIdError::Unreadable { path, reason } => t!(
-            "d-cannot-read-reason-cueferry-doctor-shows",
+            "daemon-start-config-unreadable",
             path = path.display(),
             reason = reason
         ),
-        ClientIdError::Empty(path) => t!("d-is-empty", path = path.display()),
+        ClientIdError::Empty(path) => t!("daemon-start-config-empty", path = path.display()),
     })
 }
 
@@ -88,7 +88,7 @@ async fn start_mpris(
         std::env::var("CUEFERRY_MPRIS").as_deref(),
         Ok("0" | "off" | "false")
     ) {
-        eprintln!("{}", ts!("d-cueferryd-mpris-is-disabled-cueferry-mpris"));
+        eprintln!("{}", ts!("daemon-log-mpris-disabled"));
         return None;
     }
     let h = handler.clone();
@@ -112,21 +112,18 @@ async fn start_mpris(
             eprintln!(
                 "{}",
                 t!(
-                    "d-cueferryd-mpris-started",
+                    "daemon-log-mpris-started",
                     mpris = cueferryd::mpris::BUS_NAME
                 )
             );
             Some(m)
         }
         Ok(Err(e)) => {
-            eprintln!(
-                "{}",
-                t!("d-cueferryd-cannot-start-mpris-continuing-e", e = e)
-            );
+            eprintln!("{}", t!("daemon-log-mpris-failed", e = e));
             None
         }
         Err(_) => {
-            eprintln!("{}", ts!("d-cueferryd-mpris-startup-timed-out-continuing"));
+            eprintln!("{}", ts!("daemon-log-mpris-timeout"));
             None
         }
     }
@@ -135,7 +132,7 @@ async fn start_mpris(
 async fn run() -> Result<(), String> {
     let client_id = client_id()?;
     let runtime_base = std::env::var("XDG_RUNTIME_DIR")
-        .map_err(|_| ts!("cli-xdg-runtime-dir-is-not-set").to_string())?;
+        .map_err(|_| ts!("cmd-login-no-runtime-dir").to_string())?;
     let dir =
         prepare_runtime_dir(std::path::Path::new(&runtime_base)).map_err(|e| e.to_string())?;
     let lock = acquire_lock(&dir).map_err(|e| e.to_string())?;
@@ -229,13 +226,7 @@ async fn run() -> Result<(), String> {
         baseline.store(1, std::sync::atomic::Ordering::Relaxed);
     }
 
-    eprintln!(
-        "{}",
-        t!(
-            "d-cueferryd-started-generation-generation",
-            generation = generation
-        )
-    );
+    eprintln!("{}", t!("daemon-log-started", generation = generation));
     let server = serve(listener, handler, hub, own_uid(), Duration::from_secs(30));
 
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -249,14 +240,14 @@ async fn run() -> Result<(), String> {
     if let Some(sup) = &supervisor {
         sup.stop().await;
     }
-    eprintln!("{}", ts!("d-cueferryd-stopped"));
+    eprintln!("{}", ts!("daemon-log-stopped"));
     Ok(())
 }
 
 #[tokio::main]
 async fn main() {
     if let Err(e) = run().await {
-        eprintln!("{}", t!("d-cueferryd-error-e", e = e));
+        eprintln!("{}", t!("daemon-log-error", e = e));
         std::process::exit(1);
     }
 }

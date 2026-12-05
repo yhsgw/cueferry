@@ -173,22 +173,14 @@ impl std::fmt::Display for CommandError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotConnected => {
-                write!(f, "{}", ts!("d-not-connected-to-playback-backend-soloist"))
+                write!(f, "{}", ts!("backend-not-connected"))
             }
             Self::Rejected(m) => {
-                write!(
-                    f,
-                    "{}",
-                    t!("d-playback-backend-rejected-command-m", message = m)
-                )
+                write!(f, "{}", t!("backend-rejected", message = m))
             }
-            Self::Timeout => write!(f, "{}", ts!("d-no-response-from-playback-backend-command")),
-            Self::Lost => write!(
-                f,
-                "{}",
-                ts!("d-lost-connection-to-playback-backend-command")
-            ),
-            Self::Busy => write!(f, "{}", ts!("d-playback-backend-is-busy-with-previous")),
+            Self::Timeout => write!(f, "{}", ts!("backend-no-response")),
+            Self::Lost => write!(f, "{}", ts!("backend-connection-lost")),
+            Self::Busy => write!(f, "{}", ts!("backend-busy")),
         }
     }
 }
@@ -274,15 +266,15 @@ async fn connect(data_dir: &Path) -> Result<Ws, String> {
     let ip: IpAddr = addr
         .trim()
         .parse()
-        .map_err(|_| ts!("d-ws-addr-is-invalid").to_string())?;
+        .map_err(|_| ts!("backend-ws-addr-invalid").to_string())?;
     // A WebSocket without authentication, so it never connects to anything other than loopback.
     if !ip.is_loopback() {
-        return Err(ts!("d-ws-addr-is-not-loopback-address").into());
+        return Err(ts!("backend-ws-addr-not-loopback").into());
     }
     let port: u16 = port
         .trim()
         .parse()
-        .map_err(|_| ts!("d-ws-port-is-invalid").to_string())?;
+        .map_err(|_| ts!("backend-ws-port-invalid").to_string())?;
     let url = format!("ws://{}", std::net::SocketAddr::new(ip, port));
     match tokio::time::timeout(
         Duration::from_secs(3),
@@ -292,7 +284,7 @@ async fn connect(data_dir: &Path) -> Result<Ws, String> {
     {
         Ok(Ok((ws, _))) => Ok(ws),
         Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err(ts!("d-connection-timed-out").into()),
+        Err(_) => Err(ts!("backend-connect-timeout").into()),
     }
 }
 

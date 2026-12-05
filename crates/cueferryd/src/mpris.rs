@@ -268,7 +268,7 @@ impl Player {
         let _abort = AbortOnDrop(handle.abort_handle());
         match handle.await {
             Ok(r) => r.map_err(failed),
-            Err(e) => Err(failed(t!("d-operation-was-interrupted-e", e = e))),
+            Err(e) => Err(failed(t!("daemon-mpris-interrupted", e = e))),
         }
     }
 }

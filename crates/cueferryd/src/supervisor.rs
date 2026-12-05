@@ -175,11 +175,11 @@ async fn run(
         match spawned {
             Err(e) => {
                 let msg = match e.kind() {
-                    std::io::ErrorKind::NotFound => ts!("d-executable-was-not-found").to_string(),
+                    std::io::ErrorKind::NotFound => ts!("backend-exec-not-found").to_string(),
                     std::io::ErrorKind::PermissionDenied => {
-                        ts!("d-cannot-run-executable-permission").to_string()
+                        ts!("backend-exec-permission").to_string()
                     }
-                    k => t!("d-failed-to-start-k", k = k),
+                    k => t!("backend-start-failed", k = k),
                 };
                 *last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg);
                 attempts += 1;

@@ -31,19 +31,15 @@ impl std::fmt::Display for ClientError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unavailable(m) => {
-                write!(
-                    f,
-                    "{}",
-                    t!("proto-cannot-connect-to-cueferryd-m", message = m)
-                )
+                write!(f, "{}", t!("ipc-connect-failed", message = m))
             }
-            Self::OutcomeUnknown => write!(f, "{}", ts!("core-outcome-is-unknown-it-may-have")),
-            Self::Io(m) => write!(f, "{}", t!("proto-communication-error-m", message = m)),
+            Self::OutcomeUnknown => write!(f, "{}", ts!("api-outcome-unknown")),
+            Self::Io(m) => write!(f, "{}", t!("ipc-io-error", message = m)),
             Self::Server(b) => write!(f, "{}", b.message),
             Self::Protocol(m) => {
-                write!(f, "{}", t!("proto-protocol-error-m", message = m))
+                write!(f, "{}", t!("ipc-protocol-error", message = m))
             }
-            Self::Usage => write!(f, "{}", ts!("proto-invalid-usage")),
+            Self::Usage => write!(f, "{}", ts!("ipc-invalid-usage")),
         }
     }
 }
@@ -81,12 +77,12 @@ impl Client {
     }
 
     pub async fn read(&mut self, method: &str, params: Value) -> Result<Value, ClientError> {
-        let mut last = ClientError::Io(ts!("proto-unknown").into());
+        let mut last = ClientError::Io(ts!("ipc-unknown").into());
         for _ in 0..2 {
             match self.attempt(method, &params).await {
                 Attempt::Done(r) => return r,
                 Attempt::NotSent(e) => last = e,
-                Attempt::Lost => last = ClientError::Io(ts!("proto-connection-was-lost").into()),
+                Attempt::Lost => last = ClientError::Io(ts!("ipc-connection-lost").into()),
             }
         }
         Err(last)
@@ -126,7 +122,7 @@ impl Client {
         let req = Request::new(id, method, params.clone());
         let Ok(bytes) = encode_line(&req) else {
             return Attempt::Done(Err(ClientError::Protocol(
-                ts!("proto-request-is-too-large").into(),
+                ts!("ipc-request-too-large").into(),
             )));
         };
         let timeout = self.reply_timeout;
@@ -161,21 +157,17 @@ impl Client {
 
 fn parse_response(v: Value) -> Result<Value, ClientError> {
     if v.get("v").and_then(Value::as_u64) != Some(u64::from(PROTOCOL_VERSION)) {
-        return Err(ClientError::Protocol(
-            ts!("proto-protocol-version-mismatch").into(),
-        ));
+        return Err(ClientError::Protocol(ts!("ipc-version-mismatch").into()));
     }
     if let Some(e) = v.get("error") {
         return match serde_json::from_value::<ErrorBody>(e.clone()) {
             Ok(b) => Err(ClientError::Server(b)),
-            Err(_) => Err(ClientError::Protocol(
-                ts!("proto-cannot-parse-error-response").into(),
-            )),
+            Err(_) => Err(ClientError::Protocol(ts!("ipc-bad-error-response").into())),
         };
     }
     v.get("result")
         .cloned()
-        .ok_or_else(|| ClientError::Protocol(ts!("proto-missing-result").into()))
+        .ok_or_else(|| ClientError::Protocol(ts!("ipc-missing-result").into()))
 }
 
 /// A state subscriber. It holds a snapshot and receives updates with sequence numbers.
@@ -228,17 +220,16 @@ impl Subscriber {
                 let line = read_frame(&mut conn)
                     .await
                     .map_err(|e| ClientError::Io(e.to_string()))?
-                    .ok_or_else(|| ClientError::Io(ts!("proto-connection-was-closed").into()))?;
-                let v: Value = serde_json::from_slice(&line).map_err(|_| {
-                    ClientError::Protocol(ts!("proto-cannot-parse-response").into())
-                })?;
+                    .ok_or_else(|| ClientError::Io(ts!("ipc-connection-closed").into()))?;
+                let v: Value = serde_json::from_slice(&line)
+                    .map_err(|_| ClientError::Protocol(ts!("ipc-bad-response").into()))?;
                 if v.get("event").is_none() {
                     return Ok::<Value, ClientError>(v);
                 }
             }
         })
         .await
-        .map_err(|_| ClientError::Io(ts!("proto-no-response-to-subscription").into()))??;
+        .map_err(|_| ClientError::Io(ts!("ipc-no-subscription-reply").into()))??;
         let result = parse_response(resp)?;
         let (g, q) = (
             result["generation"].as_u64().unwrap_or(0),
@@ -255,14 +246,14 @@ impl Subscriber {
     pub async fn next_update(&mut self) -> Result<(), ClientError> {
         loop {
             let Some(conn) = self.conn.as_mut() else {
-                return Err(ClientError::Unavailable(ts!("proto-not-connected").into()));
+                return Err(ClientError::Unavailable(ts!("ipc-not-connected").into()));
             };
             let frame = read_frame(conn).await;
             let line = match frame {
                 Ok(Some(l)) => l,
                 _ => {
                     self.conn = None;
-                    return Err(ClientError::Io(ts!("proto-connection-was-lost").into()));
+                    return Err(ClientError::Io(ts!("ipc-connection-lost").into()));
                 }
             };
             let Ok(ev) = serde_json::from_slice::<crate::Event>(&line) else {

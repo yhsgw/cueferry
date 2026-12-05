@@ -148,7 +148,7 @@ async fn is_saved(client: &mut Client, uri: &str) -> Result<bool, String> {
         .map_err(|e| e.to_string())?;
     v["saved"][0]
         .as_bool()
-        .ok_or_else(|| ts!("cli-unreadable-reply").to_string())
+        .ok_or_else(|| ts!("tui-reply-unreadable").to_string())
 }
 
 /// Fetch the list of playback targets (Connect devices) (a read).
@@ -289,7 +289,7 @@ fn dispatch(
         cmd => {
             // When the queue is full, ask the user to press again (do not silently drop it).
             if cmd_tx.try_send(cmd).is_err() {
-                app.message = Some(ts!("cli-too-many-operations-in-flight-wait").into());
+                app.message = Some(ts!("tui-busy").into());
             }
         }
     }
@@ -305,7 +305,7 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             let r = client
                 .mutate("device.use", json!({"name": name}))
                 .await
-                .map(|_| t!("cli-switched-playback-device-to-name-2", name = name))
+                .map(|_| t!("tui-device-switched", name = name))
                 .map_err(|e| e.to_string());
             let ok = r.is_ok();
             if tx.send(Msg::Done(r)).await.is_err() {
@@ -322,9 +322,9 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             let (done, liked) = match r {
                 Ok(now) => (
                     Ok(if now {
-                        ts!("cli-added-to-your-favorites")
+                        ts!("tui-favorite-added")
                     } else {
-                        ts!("cli-removed-from-your-favorites")
+                        ts!("tui-favorite-removed")
                     }
                     .to_string()),
                     Some(now),
@@ -363,7 +363,7 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
                 "playback.skip_to",
                 json!({"index": index, "uri": uri}),
                 // Replaces the "Skipping ahead…" message shown when the key was pressed.
-                ts!("cli-playing-chosen-track"),
+                ts!("tui-playing-chosen"),
             ),
             Cmd::SeekMs(ms) => ("playback.seek", json!({"position_ms": ms}), ""),
             Cmd::VolumeDelta(d) => ("playback.volume", json!({"delta": d}), ""),
@@ -373,14 +373,14 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
                 let r = client
                     .mutate("playlist.add", json!({"id": id, "uris": [uri]}))
                     .await
-                    .map(|_| t!("cli-added-to-name", name = name))
+                    .map(|_| t!("tui-playlist-added", name = name))
                     .map_err(|e| e.to_string());
                 if tx.send(Msg::Done(r)).await.is_err() {
                     return;
                 }
                 continue;
             }
-            Cmd::QueueAdd(uri) => ("queue.add", json!({"uri": uri}), ts!("cli-added-to-queue")),
+            Cmd::QueueAdd(uri) => ("queue.add", json!({"uri": uri}), ts!("tui-queue-added")),
         };
         let r = client
             .mutate(method, params)
@@ -442,7 +442,7 @@ pub async fn run(socket: &Path) -> i32 {
     match load_keymap() {
         Ok(Some(m)) => app.keymap = m,
         Ok(None) => {}
-        Err(e) => app.message = Some(t!("cli-cannot-use-keys-conf-using-default", e = e)),
+        Err(e) => app.message = Some(t!("tui-keys-conf-invalid", e = e)),
     }
 
     let code = loop {

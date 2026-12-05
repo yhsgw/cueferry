@@ -116,11 +116,11 @@ impl<S: TokenStore + Send + Sync + 'static> LoginController<S> {
                 tokens
                     .replace_tokens(t)
                     .await
-                    .map_err(|_| ts!("d-cannot-save-tokens").to_string())
+                    .map_err(|_| ts!("daemon-login-save-failed").to_string())
             });
             let outcome = match inner.await {
                 Ok(r) => r,
-                Err(_) => Err(ts!("d-login-process-ended-abnormally").to_string()),
+                Err(_) => Err(ts!("daemon-login-aborted").to_string()),
             };
             *state.lock().unwrap_or_else(|e| e.into_inner()) = match outcome {
                 Ok(()) => LoginState::Done,
@@ -142,20 +142,20 @@ fn safe_code(c: &str) -> String {
 
 fn login_message(e: LoginError) -> String {
     match e {
-        LoginError::Timeout => ts!("core-authorization-did-not-complete-in-time").into(),
-        LoginError::Denied(c) => t!("d-authorization-was-denied", c = safe_code(&c)),
-        LoginError::Io(_) => ts!("d-failed-to-listen-for-login").into(),
+        LoginError::Timeout => ts!("auth-callback-timeout").into(),
+        LoginError::Denied(c) => t!("daemon-login-denied", c = safe_code(&c)),
+        LoginError::Io(_) => ts!("daemon-login-listen-error").into(),
     }
 }
 
 fn auth_message(e: AuthError) -> String {
     match e {
-        AuthError::InvalidGrant(_) => ts!("d-authorization-code-is-invalid-invalid-grant").into(),
+        AuthError::InvalidGrant(_) => ts!("daemon-login-invalid-code").into(),
         AuthError::Rejected { error, .. } => {
-            t!("d-token-exchange-was-rejected", error = safe_code(&error))
+            t!("daemon-login-exchange-rejected", error = safe_code(&error))
         }
-        AuthError::Server(s) => t!("core-spotify-server-error-http-s", status = s),
-        AuthError::Network(_) => ts!("d-cannot-reach-auth-server").into(),
-        AuthError::BadResponse(_) => ts!("d-unexpected-response-from-auth-server").into(),
+        AuthError::Server(s) => t!("api-server-error", status = s),
+        AuthError::Network(_) => ts!("daemon-login-server-unreachable").into(),
+        AuthError::BadResponse(_) => ts!("daemon-login-bad-response").into(),
     }
 }

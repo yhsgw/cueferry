@@ -53,11 +53,11 @@ fn draw_picker(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Clear, rect);
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(t!("cli-add-to-playlist", title = pick.title));
+        .title(t!("tui-picker-title", title = pick.title));
     let inner = block.inner(rect);
     f.render_widget(block, rect);
     let selected = pick.selected.min(names.len().saturating_sub(1));
-    render_list(f, inner, names, selected, ts!("cli-no-playlist-to-add-to"));
+    render_list(f, inner, names, selected, ts!("tui-picker-empty"));
 }
 
 /// Key hints (key name, description), two lines. Put higher-priority ones first (when the width is short, the later ones are dropped).
@@ -65,59 +65,59 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
     if app.mode == Mode::Input {
         return [
             vec![
-                ("Enter", ts!("cli-search")),
-                ("Esc", ts!("cli-cancel")),
-                ("Tab", ts!("cli-kind")),
-                ("↑↓", ts!("cli-select")),
+                ("Enter", ts!("tui-hint-confirm")),
+                ("Esc", ts!("tui-hint-cancel")),
+                ("Tab", ts!("tui-hint-kind")),
+                ("↑↓", ts!("tui-hint-select")),
             ],
-            vec![("Ctrl-C", ts!("cli-quit"))],
+            vec![("Ctrl-C", ts!("tui-hint-quit"))],
         ];
     }
     if app.mode == Mode::Pick {
         return [
             vec![
-                ("Enter", ts!("cli-add")),
-                ("Esc", ts!("cli-cancel")),
-                ("↑↓", ts!("cli-select")),
+                ("Enter", ts!("tui-hint-add")),
+                ("Esc", ts!("tui-hint-cancel")),
+                ("↑↓", ts!("tui-hint-select")),
             ],
-            vec![("Ctrl-C", ts!("cli-quit"))],
+            vec![("Ctrl-C", ts!("tui-hint-quit"))],
         ];
     }
-    let mut second = vec![("q", ts!("cli-quit")), ("/", ts!("cli-search-2"))];
+    let mut second = vec![("q", ts!("tui-hint-quit")), ("/", ts!("tui-hint-search"))];
     if app.can_go_back() {
-        second.push(("Esc", ts!("cli-back")));
+        second.push(("Esc", ts!("tui-hint-back")));
     }
     match app.tab {
         Tab::Search => second.extend([
-            ("[ ]", ts!("cli-kind")),
-            ("Enter", ts!("cli-play")),
-            ("a", ts!("cli-queue")),
-            ("o", ts!("cli-open")),
+            ("[ ]", ts!("tui-hint-kind")),
+            ("Enter", ts!("tui-hint-play")),
+            ("a", ts!("tui-hint-queue")),
+            ("o", ts!("tui-hint-open")),
         ]),
         Tab::Library => second.extend([
-            ("Enter", ts!("cli-open-play")),
-            ("P", ts!("cli-play")),
-            ("A/R/H", ts!("cli-albums-artists-history")),
+            ("Enter", ts!("tui-hint-open-play")),
+            ("P", ts!("tui-hint-play")),
+            ("A/R/H", ts!("tui-hint-library-lists")),
         ]),
-        Tab::Devices => second.push(("Enter", ts!("cli-play-here"))),
-        Tab::Queue => second.push(("Enter", ts!("cli-skip-to-this"))),
+        Tab::Devices => second.push(("Enter", ts!("tui-hint-play-here"))),
+        Tab::Queue => second.push(("Enter", ts!("tui-hint-skip-to"))),
     }
     second.extend([
-        ("f/F", ts!("cli-favorite")),
-        ("c/C", ts!("cli-to-playlist")),
-        ("Tab", ts!("cli-tabs")),
-        ("j/k", ts!("cli-move")),
-        ("L", ts!("cli-language")),
+        ("f/F", ts!("tui-hint-favorite")),
+        ("c/C", ts!("tui-hint-to-playlist")),
+        ("Tab", ts!("tui-hint-tabs")),
+        ("j/k", ts!("tui-hint-move")),
+        ("L", ts!("tui-hint-language")),
     ]);
     [
         vec![
-            ("space", ts!("cli-play-pause")),
-            ("n", ts!("cli-next")),
-            ("p", ts!("cli-prev")),
-            ("+/-", ts!("cli-volume")),
-            ("←/→", ts!("cli-seek")),
-            ("s", ts!("cli-shuffle-2")),
-            ("r", ts!("cli-repeat-2")),
+            ("space", ts!("tui-hint-play-pause")),
+            ("n", ts!("tui-hint-next")),
+            ("p", ts!("tui-hint-prev")),
+            ("+/-", ts!("tui-hint-volume")),
+            ("←/→", ts!("tui-hint-seek")),
+            ("s", ts!("tui-hint-shuffle")),
+            ("r", ts!("tui-hint-repeat")),
         ],
         second,
     ]
@@ -188,7 +188,7 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
             };
             (format!("{heart}{}", t.name), s)
         }
-        None => (ts!("cli-not-playing").to_string(), String::new()),
+        None => (ts!("tui-not-playing").to_string(), String::new()),
     };
     f.render_widget(
         Paragraph::new(Span::styled(
@@ -221,24 +221,24 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
         _ => "■",
     };
     let repeat = match v.repeat.as_str() {
-        "context" => ts!("cli-repeat-context"),
-        "track" => ts!("cli-repeat-track"),
-        _ => ts!("cli-repeat-off"),
+        "context" => ts!("tui-repeat-context"),
+        "track" => ts!("tui-repeat-track"),
+        _ => ts!("tui-repeat-off"),
     };
     let active = if v.is_active {
         ""
     } else {
-        ts!("cli-inactive-2")
+        ts!("tui-device-inactive")
     };
     f.render_widget(
         Paragraph::new(t!(
-            "cli-icon-volume-shuffle-repeat-active",
+            "tui-status-line",
             icon = icon,
             volume = v.volume,
             shuffle = if v.shuffle {
-                ts!("cli-on")
+                ts!("cmd-on")
             } else {
-                ts!("cli-off")
+                ts!("cmd-off")
             },
             repeat = repeat,
             device_name = if v.device_name.is_empty() {
@@ -263,10 +263,10 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
     };
     f.render_widget(
         Paragraph::new(Line::from(vec![
-            tab(ts!("cli-1-search"), Tab::Search),
-            tab(ts!("cli-2-queue"), Tab::Queue),
-            tab(ts!("cli-3-library"), Tab::Library),
-            tab(ts!("cli-4-devices"), Tab::Devices),
+            tab(ts!("tui-tab-search"), Tab::Search),
+            tab(ts!("tui-tab-queue"), Tab::Queue),
+            tab(ts!("tui-tab-library"), Tab::Library),
+            tab(ts!("tui-tab-devices"), Tab::Devices),
         ])),
         area,
     );
@@ -293,7 +293,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                     ListItem::new(s)
                 })
                 .collect();
-            render_list(f, area, items, app.selected, ts!("cli-press-to-search"));
+            render_list(f, area, items, app.selected, ts!("tui-press-to-search"));
         }
         Tab::Devices => {
             let items: Vec<ListItem> = app
@@ -303,14 +303,14 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                     let mark = if d.is_active { "*" } else { " " };
                     let vol = d.volume.map_or(String::new(), |v| format!(" {v}%"));
                     let locked = if d.is_restricted {
-                        ts!("cli-restricted")
+                        ts!("tui-tag-restricted")
                     } else {
                         ""
                     };
                     ListItem::new(format!("{mark} {} ({}){vol}{locked}", d.name, d.kind))
                 })
                 .collect();
-            render_list(f, area, items, app.selected, ts!("cli-no-devices-2"));
+            render_list(f, area, items, app.selected, ts!("tui-devices-none"));
         }
         Tab::Queue => {
             let items: Vec<ListItem> = app
@@ -328,9 +328,9 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                 .collect();
             // While another device is playing, the queue is not fetched (it is not empty).
             let empty = if app.view.control == "remote" {
-                ts!("cli-queue-cannot-be-shown-while-playing")
+                ts!("tui-queue-unavailable-remote")
             } else {
-                ts!("cli-queue-is-empty-2")
+                ts!("tui-queue-empty")
             };
             render_list(f, area, items, app.selected, empty);
         }
@@ -340,17 +340,17 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                 .iter()
                 .map(|p| {
                     let mut s = match p.total_items {
-                        Some(n) => t!("cli-n-tracks", name = p.name, n = n),
+                        Some(n) => t!("tui-playlist-track-count", name = p.name, n = n),
                         None => p.name.clone(),
                     };
                     // The contents cannot be fetched (someone else's). Enter plays without opening it.
                     if p.readable == Some(false) {
-                        s.push_str(ts!("cli-play-only"));
+                        s.push_str(ts!("tui-tag-play-only"));
                     }
                     ListItem::new(s)
                 })
                 .collect();
-            render_list(f, area, items, app.selected, ts!("cli-no-playlists-2"));
+            render_list(f, area, items, app.selected, ts!("tui-playlists-none"));
         }
     }
 }
@@ -367,7 +367,7 @@ fn draw_kinds(f: &mut Frame, app: &App, area: Rect) {
         spans.push(Span::styled(format!(" {} ", k.label()), style));
     }
     spans.push(Span::styled(
-        ts!("cli-switches-kind"),
+        ts!("tui-kind-hint"),
         Style::default().fg(Color::DarkGray),
     ));
     f.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -397,12 +397,12 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let mut spans: Vec<Span> = Vec::new();
     if app.link == Link::Disconnected {
         spans.push(Span::styled(
-            ts!("cli-disconnected-cannot-connect-to-cueferryd-display"),
+            ts!("tui-banner-disconnected"),
             Style::default().fg(Color::Red),
         ));
     } else if !app.view.backend_connected {
         spans.push(Span::styled(
-            ts!("cli-soloist-not-connected"),
+            ts!("tui-banner-no-backend"),
             Style::default().fg(Color::Yellow),
         ));
     }

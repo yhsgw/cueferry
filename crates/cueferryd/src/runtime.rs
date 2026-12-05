@@ -26,17 +26,13 @@ impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnsafeDirectory(m) => {
-                write!(
-                    f,
-                    "{}",
-                    t!("d-runtime-directory-is-not-safe-m", message = m)
-                )
+                write!(f, "{}", t!("daemon-runtime-dir-unsafe", message = m))
             }
             Self::UnsafeSocketPath(m) => {
-                write!(f, "{}", t!("d-socket-path-is-not-safe-m", message = m))
+                write!(f, "{}", t!("daemon-socket-path-unsafe", message = m))
             }
-            Self::AlreadyRunning => write!(f, "{}", ts!("d-cueferryd-is-already-running")),
-            Self::Io(m) => write!(f, "{}", t!("core-i-o-error-m", message = m)),
+            Self::AlreadyRunning => write!(f, "{}", ts!("daemon-already-running")),
+            Self::Io(m) => write!(f, "{}", t!("err-io", message = m)),
         }
     }
 }
@@ -72,15 +68,17 @@ pub fn prepare_runtime_dir(base: &Path) -> Result<PathBuf, StartError> {
     let m = std::fs::symlink_metadata(&dir).map_err(|e| StartError::Io(e.to_string()))?;
     if !m.file_type().is_dir() {
         return Err(StartError::UnsafeDirectory(
-            ts!("d-not-directory-e-g-symbolic-link").into(),
+            ts!("daemon-unsafe-not-directory").into(),
         ));
     }
     if m.uid() != own_uid() {
-        return Err(StartError::UnsafeDirectory(ts!("d-wrong-owner").into()));
+        return Err(StartError::UnsafeDirectory(
+            ts!("daemon-unsafe-wrong-owner").into(),
+        ));
     }
     if m.permissions().mode() & 0o777 != 0o700 {
         return Err(StartError::UnsafeDirectory(
-            ts!("d-permissions-are-not-0700").into(),
+            ts!("daemon-unsafe-permissions").into(),
         ));
     }
     Ok(dir)
@@ -114,7 +112,7 @@ pub fn bind_socket(dir: &Path, _lock: &InstanceLock) -> Result<UnixListener, Sta
         }
         Ok(_) => {
             return Err(StartError::UnsafeSocketPath(
-                ts!("d-not-socket-or-file-owned-by").into(),
+                ts!("daemon-unsafe-not-socket").into(),
             ));
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

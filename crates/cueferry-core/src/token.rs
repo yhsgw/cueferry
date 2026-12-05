@@ -43,25 +43,17 @@ pub enum AuthError {
 impl std::fmt::Display for AuthError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidGrant(d) => write!(
-                f,
-                "{}",
-                t!("core-authorization-is-invalid-invalid-grant-d", detail = d)
-            ),
+            Self::InvalidGrant(d) => write!(f, "{}", t!("auth-invalid-grant", detail = d)),
             Self::Rejected { error, description } => {
                 write!(
                     f,
                     "{}",
-                    t!(
-                        "core-rejected-error-description",
-                        error = error,
-                        description = description
-                    )
+                    t!("auth-rejected", error = error, description = description)
                 )
             }
-            Self::Server(s) => write!(f, "{}", t!("core-spotify-server-error-http-s", status = s)),
-            Self::Network(m) => write!(f, "{}", t!("core-communication-failed-m", message = m)),
-            Self::BadResponse(m) => write!(f, "{}", t!("core-unexpected-response-m", message = m)),
+            Self::Server(s) => write!(f, "{}", t!("api-server-error", status = s)),
+            Self::Network(m) => write!(f, "{}", t!("api-network", message = m)),
+            Self::BadResponse(m) => write!(f, "{}", t!("api-bad-response", message = m)),
         }
     }
 }
@@ -183,7 +175,7 @@ pub async fn refresh_tokens(
 ) -> Result<Tokens, AuthError> {
     let Some(rt) = old.refresh_token.as_deref() else {
         return Err(AuthError::InvalidGrant(
-            ts!("core-no-refresh-token").to_string(),
+            ts!("auth-no-refresh-token").to_string(),
         ));
     };
     let parsed = post_token(http, endpoint, &refresh_form(client_id, rt)).await?;

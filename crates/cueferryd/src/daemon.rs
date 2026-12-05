@@ -156,29 +156,24 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             .filter(|i| *i < cueferry_proto::SKIP_TO_MAX_ROWS as u64)
             .ok_or_else(|| {
                 bad(&t!(
-                    "d-index-must-be-integer-from-0",
-                    u64 = cueferry_proto::SKIP_TO_MAX_ROWS as u64 - 1
+                    "daemon-arg-index",
+                    max = cueferry_proto::SKIP_TO_MAX_ROWS as u64 - 1
                 ))
             })?;
         let uri = p["uri"]
             .as_str()
-            .ok_or_else(|| bad(ts!("d-uri-must-be-string")))?;
-        let hub = self.hub.as_ref().ok_or_else(|| {
-            (
-                ErrorCode::Unavailable,
-                ts!("d-playback-state-is-not-available-so").into(),
-            )
-        })?;
+            .ok_or_else(|| bad(ts!("daemon-arg-uri-string")))?;
+        let hub = self
+            .hub
+            .as_ref()
+            .ok_or_else(|| (ErrorCode::Unavailable, ts!("daemon-skip-no-state").into()))?;
         let _one_at_a_time = self.skip_lock.lock().await;
         // Decide the target once, before looking at the queue, so the row is checked against the queue of the device
         // that receives the skips, and every skip goes to that device.
         let remote = self.use_remote().await;
         let (_, _, state) = hub.snapshot();
         if !queue_row_is(&state, remote, index as usize, uri) {
-            return Err((
-                ErrorCode::NotFound,
-                ts!("d-queue-has-changed-or-is-not").into(),
-            ));
+            return Err((ErrorCode::NotFound, ts!("daemon-skip-queue-changed").into()));
         }
         let total = index + 1;
         let mut failure = None;
@@ -190,12 +185,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             };
             if let Err((code, msg)) = r {
                 let msg = if done > 0 {
-                    t!(
-                        "d-msg-stopped-after-done-of-total",
-                        msg = msg,
-                        done = done,
-                        total = total
-                    )
+                    t!("daemon-skip-partial", msg = msg, done = done, total = total)
                 } else {
                     msg
                 };
@@ -210,12 +200,10 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     }
 
     async fn backend_cmd(&self, command: &str, params: Value) -> Result<(), HandlerError> {
-        let b = self.backend.as_ref().ok_or_else(|| {
-            (
-                ErrorCode::Unavailable,
-                ts!("d-playback-backend-is-not-configured").into(),
-            )
-        })?;
+        let b = self
+            .backend
+            .as_ref()
+            .ok_or_else(|| (ErrorCode::Unavailable, ts!("daemon-no-backend").into()))?;
         b.command(command, params).await.map_err(map_command_error)
     }
     /// Diagnostic information. Even if one fetch fails, the whole does not fail; it returns what can be determined.
@@ -224,14 +212,8 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         let (logged_in, auth_problem) = match self.tokens.access_token().await {
             Ok(_) => (json!(true), Value::Null),
             Err(TokenError::NeedsLogin) => (json!(false), Value::Null),
-            Err(TokenError::Auth(_)) => (
-                Value::Null,
-                json!(ts!("d-cannot-reach-spotify-auth-server-check")),
-            ),
-            Err(TokenError::Store(_)) => (
-                Value::Null,
-                json!(ts!("d-cannot-use-token-store-keyring-check")),
-            ),
+            Err(TokenError::Auth(_)) => (Value::Null, json!(ts!("daemon-auth-unreachable"))),
+            Err(TokenError::Store(_)) => (Value::Null, json!(ts!("daemon-keyring-locked"))),
         };
         // Permissions added by an upgrade are missing from a login made before it.
         let missing_scopes: Vec<&str> = match self.tokens.granted_scope().await {
@@ -294,12 +276,9 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     }
 
     fn api(&self) -> Result<&ApiClient<S>, (ErrorCode, String)> {
-        self.api.as_deref().ok_or_else(|| {
-            (
-                ErrorCode::Unavailable,
-                ts!("d-api-client-is-not-configured").into(),
-            )
-        })
+        self.api
+            .as_deref()
+            .ok_or_else(|| (ErrorCode::Unavailable, ts!("daemon-no-api-client").into()))
     }
 }
 
@@ -310,13 +289,13 @@ fn map_token_error(e: TokenError) -> HandlerError {
     match e {
         TokenError::NeedsLogin => (
             ErrorCode::Unauthenticated,
-            ts!("core-login-required").into(),
+            ts!("auth-login-required").into(),
         ),
         TokenError::Auth(_) => (
             ErrorCode::Unavailable,
-            ts!("core-cannot-reach-spotify-auth-server").into(),
+            ts!("auth-server-unreachable").into(),
         ),
-        TokenError::Store(_) => (ErrorCode::Internal, ts!("d-cannot-use-token-store").into()),
+        TokenError::Store(_) => (ErrorCode::Internal, ts!("daemon-token-store").into()),
     }
 }
 
@@ -366,7 +345,7 @@ fn str_param<'a>(p: &'a Value, key: &str) -> Result<&'a str, HandlerError> {
     p[key]
         .as_str()
         .filter(|s| !s.is_empty())
-        .ok_or((ErrorCode::BadRequest, t!("d-key-is-required", key = key)))
+        .ok_or((ErrorCode::BadRequest, t!("daemon-arg-required", key = key)))
 }
 
 /// A playlist specifier. Accepts an ID or `spotify:playlist:<id>` (the contents are validated in the API layer).
@@ -374,7 +353,7 @@ fn playlist_id(p: &Value) -> Result<String, HandlerError> {
     let raw = p["id"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| bad(ts!("d-id-is-required")))?;
+        .ok_or_else(|| bad(ts!("daemon-arg-id-required")))?;
     Ok(raw
         .strip_prefix("spotify:playlist:")
         .unwrap_or(raw)
@@ -386,7 +365,7 @@ fn id_param(p: &Value, kind: &str) -> Result<String, HandlerError> {
     let raw = p["id"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| bad(ts!("d-id-is-required")))?;
+        .ok_or_else(|| bad(ts!("daemon-arg-id-required")))?;
     Ok(raw
         .strip_prefix(&format!("spotify:{kind}:"))
         .unwrap_or(raw)
@@ -396,12 +375,12 @@ fn id_param(p: &Value, kind: &str) -> Result<String, HandlerError> {
 fn uris_param(p: &Value) -> Result<Vec<String>, HandlerError> {
     let a = p["uris"]
         .as_array()
-        .ok_or_else(|| bad(ts!("d-uris-is-required-array")))?;
+        .ok_or_else(|| bad(ts!("daemon-arg-uris-required")))?;
     a.iter()
         .map(|v| {
             v.as_str()
                 .map(str::to_string)
-                .ok_or_else(|| bad(ts!("d-uris-must-be-array-of-strings")))
+                .ok_or_else(|| bad(ts!("daemon-arg-uris-strings")))
         })
         .collect()
 }
@@ -418,7 +397,7 @@ fn opt_u32(p: &Value, key: &str) -> Result<Option<u32>, HandlerError> {
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
             .map(Some)
-            .ok_or_else(|| bad(&t!("d-key-must-be-integer-of-0", key = key))),
+            .ok_or_else(|| bad(&t!("daemon-arg-min-integer", key = key))),
     }
 }
 
@@ -429,7 +408,7 @@ fn opt_str<'a>(p: &'a Value, key: &str) -> Result<Option<&'a str>, HandlerError>
         Some(v) => v
             .as_str()
             .map(Some)
-            .ok_or_else(|| bad(&t!("d-key-must-be-string", key = key))),
+            .ok_or_else(|| bad(&t!("daemon-arg-string", key = key))),
     }
 }
 
@@ -439,7 +418,7 @@ fn parse_kind(p: &Value) -> Result<SearchKind, HandlerError> {
         "album" => Ok(SearchKind::Album),
         "artist" => Ok(SearchKind::Artist),
         "playlist" => Ok(SearchKind::Playlist),
-        _ => Err((ErrorCode::BadRequest, ts!("d-invalid-kind").into())),
+        _ => Err((ErrorCode::BadRequest, ts!("daemon-arg-kind").into())),
     }
 }
 
@@ -459,27 +438,23 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 Ok(json!({}))
             }
             "auth.login_start" => {
-                let login = self.login.as_ref().ok_or_else(|| {
-                    (
-                        ErrorCode::Unavailable,
-                        ts!("d-login-is-not-configured").into(),
-                    )
-                })?;
+                let login = self
+                    .login
+                    .as_ref()
+                    .ok_or_else(|| (ErrorCode::Unavailable, ts!("daemon-no-login").into()))?;
                 let url = login.start().await.map_err(|e| match e {
                     LoginStartError::Bind(m) => (
                         ErrorCode::Unavailable,
-                        t!("d-cannot-start-listening-for-login-is", message = m),
+                        t!("daemon-login-listen-failed", message = m),
                     ),
                 })?;
                 Ok(json!({"url": url}))
             }
             "auth.login_status" => {
-                let login = self.login.as_ref().ok_or_else(|| {
-                    (
-                        ErrorCode::Unavailable,
-                        ts!("d-login-is-not-configured").into(),
-                    )
-                })?;
+                let login = self
+                    .login
+                    .as_ref()
+                    .ok_or_else(|| (ErrorCode::Unavailable, ts!("daemon-no-login").into()))?;
                 Ok(match login.status() {
                     LoginState::Idle => json!({"state": "idle"}),
                     LoginState::Waiting { .. } => json!({"state": "waiting"}),
@@ -511,7 +486,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             "playback.play" => {
                 // If `uri` is present, reject it unless it is a string (do not treat a mistake as a resume).
                 if p.get("uri").is_some() && !p["uri"].is_string() {
-                    return Err(bad(ts!("d-uri-must-be-string")));
+                    return Err(bad(ts!("daemon-arg-uri-string")));
                 }
                 match p["uri"].as_str() {
                     Some(uri) => {
@@ -519,7 +494,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                         if !cueferry_core::api::valid_playable_uri(uri)
                             && !cueferry_core::api::valid_context_uri(uri)
                         {
-                            return Err(bad(ts!("d-uri-must-be-spotify-track-episode")));
+                            return Err(bad(ts!("daemon-arg-uri-kind")));
                         }
                         if self.use_remote().await {
                             return self.remote_op(Op::Play(Some(uri.to_string()))).await;
@@ -563,7 +538,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             "playback.seek" => {
                 let ms = p["position_ms"]
                     .as_u64()
-                    .ok_or_else(|| bad(ts!("d-position-ms-is-required")))?;
+                    .ok_or_else(|| bad(ts!("daemon-arg-position-required")))?;
                 if self.use_remote().await {
                     return self.remote_op(Op::Seek(ms)).await;
                 }
@@ -578,12 +553,12 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                     (Some(_), None) => p["volume"]
                         .as_u64()
                         .filter(|v| *v <= 100)
-                        .ok_or_else(|| bad(ts!("d-volume-must-be-0-100")))?,
+                        .ok_or_else(|| bad(ts!("daemon-arg-volume-range")))?,
                     (None, Some(_)) => {
                         let d = p["delta"]
                             .as_i64()
                             .filter(|d| (-100..=100).contains(d))
-                            .ok_or_else(|| bad(ts!("d-delta-must-be-integer-from-100")))?;
+                            .ok_or_else(|| bad(ts!("daemon-arg-delta-range")))?;
                         let base = match &remote {
                             Some(pl) => pl["device"]["volume_percent"].as_u64(),
                             None => self.hub.as_ref().and_then(|h| {
@@ -594,13 +569,13 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                         .ok_or_else(|| {
                             (
                                 ErrorCode::Unavailable,
-                                ts!("d-volume-cannot-be-changed-because-current").to_string(),
+                                ts!("daemon-volume-unknown").to_string(),
                             )
                         })?;
                         (base as i64 + d).clamp(0, 100) as u64
                     }
                     _ => {
-                        return Err(bad(ts!("d-specify-exactly-one-of-volume-and")));
+                        return Err(bad(ts!("daemon-arg-volume-or-delta")));
                     }
                 };
                 if remote.is_some() {
@@ -612,7 +587,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             "playback.shuffle" => {
                 let on = p["enabled"]
                     .as_bool()
-                    .ok_or_else(|| bad(ts!("d-enabled-is-required")))?;
+                    .ok_or_else(|| bad(ts!("daemon-arg-enabled-required")))?;
                 if self.use_remote().await {
                     return self.remote_op(Op::Shuffle(on)).await;
                 }
@@ -627,7 +602,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                     Some("context") => (true, false),
                     Some("track") => (false, true),
                     _ => {
-                        return Err(bad(ts!("d-mode-must-be-off-context-track")));
+                        return Err(bad(ts!("daemon-arg-repeat-mode")));
                     }
                 };
                 if self.use_remote().await {
@@ -650,7 +625,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                     if let Err((code, msg)) = self.backend_cmd(cmd, json!({"enabled": en})).await {
                         // If the second fails, the first has already taken effect. Tell the user it is a partial state.
                         let msg = if i > 0 {
-                            t!("d-msg-repeat-change-is-only-partly", msg = msg)
+                            t!("daemon-repeat-partial", msg = msg)
                         } else {
                             msg
                         };
@@ -665,29 +640,22 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 let devices = api.devices().await.map_err(map_api_error)?;
                 let named: Vec<_> = devices.iter().filter(|d| d.name == name).collect();
                 if named.is_empty() {
-                    return Err((
-                        ErrorCode::NotFound,
-                        ts!("d-no-device-with-that-name").into(),
-                    ));
+                    return Err((ErrorCode::NotFound, ts!("daemon-device-not-found").into()));
                 }
                 // If devices share a name, choose one that can be controlled. If several can be controlled, it is ambiguous, so reject it.
                 let usable: Vec<_> = named.iter().filter(|d| !d.is_restricted).collect();
                 let d = match usable.as_slice() {
                     [] => {
-                        return Err((
-                            ErrorCode::Forbidden,
-                            ts!("d-that-device-cannot-be-controlled-restricted").into(),
-                        ));
+                        return Err((ErrorCode::Forbidden, ts!("daemon-device-restricted").into()));
                     }
                     [one] => **one,
                     _ => {
-                        return Err(bad(ts!("d-multiple-devices-have-same-name-rename")));
+                        return Err(bad(ts!("daemon-device-ambiguous")));
                     }
                 };
-                let id = d
-                    .id
-                    .as_deref()
-                    .ok_or_else(|| (ErrorCode::NotFound, ts!("d-cannot-get-device-id").into()))?;
+                let id =
+                    d.id.as_deref()
+                        .ok_or_else(|| (ErrorCode::NotFound, ts!("daemon-device-no-id").into()))?;
                 // Like the official app: if something is playing now, keep playing on the new device
                 // (Spotify stops the old one). If paused or idle, `play: false` keeps it that way.
                 // If the state cannot be read, do not guess: switch without starting sound.
@@ -738,7 +706,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                         // (the contents of a playlist you neither own nor collaborate on cannot be fetched).
                         ApiError::Forbidden(m) if !m.to_lowercase().contains("scope") => (
                             ErrorCode::ContentUnavailable,
-                            t!("d-this-playlist-s-contents-cannot-be", id = id),
+                            t!("daemon-playlist-unavailable", id = id),
                         ),
                         e => map_api_error(e),
                     })?;
@@ -767,17 +735,18 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             }
             "playlist.move" => {
                 let id = playlist_id(p)?;
-                let from = opt_u32(p, "from")?.ok_or_else(|| bad(ts!("d-from-is-required")))?;
-                let to = opt_u32(p, "to")?.ok_or_else(|| bad(ts!("d-to-is-required")))?;
+                let from =
+                    opt_u32(p, "from")?.ok_or_else(|| bad(ts!("daemon-arg-from-required")))?;
+                let to = opt_u32(p, "to")?.ok_or_else(|| bad(ts!("daemon-arg-to-required")))?;
                 let count = u32_param(p, "count", 1)?;
                 if count == 0 {
-                    return Err(bad(ts!("d-count-must-be-1-or-more")));
+                    return Err(bad(ts!("daemon-arg-count")));
                 }
                 // The user's value is the "position after the move". The API's `insert_before` is a position in the original order,
                 // so when moving later, shift it later by the number of items moved (reject a value that overflows).
                 let insert_before = if to > from {
                     to.checked_add(count)
-                        .ok_or_else(|| bad(ts!("d-to-is-too-large")))?
+                        .ok_or_else(|| bad(ts!("daemon-arg-to-too-large")))?
                 } else {
                     to
                 };
@@ -801,7 +770,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 // The visibility is required. Do not treat omission as public.
                 let public = p["public"]
                     .as_bool()
-                    .ok_or_else(|| bad(ts!("d-specify-public-explicitly-true-or-false")))?;
+                    .ok_or_else(|| bad(ts!("daemon-arg-public-required")))?;
                 let created = self
                     .api()?
                     .create_playlist(name, public, opt_str(p, "description")?)
@@ -888,7 +857,10 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                     .map_err(map_api_error)?;
                 Ok(json!({"saved": saved}))
             }
-            _ => Err((ErrorCode::UnknownMethod, ts!("d-unsupported-method").into())),
+            _ => Err((
+                ErrorCode::UnknownMethod,
+                ts!("daemon-unsupported-method").into(),
+            )),
         }
     }
 }
