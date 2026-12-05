@@ -81,6 +81,14 @@ impl PlaybackState {
                     self.device_name = n.to_string();
                 }
             }
+            // Sent when this device becomes (or stops being) the playback target. While paused it is the only
+            // event that says so.
+            Some("device_changed") => {
+                self.is_active = ev["is_active"].as_bool().unwrap_or(self.is_active);
+                if let Some(n) = ev["device_name"].as_str() {
+                    self.device_name = n.to_string();
+                }
+            }
             Some("playback_state") => {
                 if let Some(st) = ev["status"].as_str() {
                     self.status = st.to_string();
