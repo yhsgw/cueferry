@@ -71,7 +71,7 @@ cueferry completions bash|zsh|fish      # shell completion scripts
 - The bottom of the TUI always shows two lines of key hints, like nano (key names in reverse video; the content changes by tab and while typing; on a narrow terminal, lower-priority hints are dropped first).
 - Choosing where to play (speaker): list with `cueferry device list`, switch with `cueferry device use <name>`. In the TUI, open the "Devices" tab with `4` (or `Tab`) and press `Enter`; `*` marks the current target. Like the official app, if music is playing it keeps playing on the new device (the old one stops); if paused, it stays paused.
   - When a device **other than this PC (Soloist)** (an Echo, a phone, and so on) is active, `cueferry`'s play/pause, next/previous, seek, volume, shuffle, repeat, and play-a-track also act on that device (through Spotify's Web API). Now Playing also shows that device's state.
-  - The state of other devices is fetched only while the TUI is open (about every 3 seconds) and right after an operation or a switch, to avoid using up the Web API quota. MPRIS does no periodic fetching.
+  - The state of other devices is fetched only while the TUI or `cueferry watch` is running (about every 3 seconds) and right after an operation or a switch, to avoid using up the Web API quota. MPRIS does no periodic fetching.
   - The queue of another device is shown too (fetched with `GET /me/player/queue` only when the track changes or right after an operation, to save the quota). The target device must have Spotify running (it must appear in the device list).
 - TUI keys: `space` play/pause, `n`/`p` next/previous, `+`/`-` volume (1% steps), `←`/`→` seek, `Tab`/`1`–`4` tabs, `q` quit.
   - Search: `/` starts typing. **Search runs automatically 0.4 seconds after you stop typing** (`Enter` confirms; `↑`/`↓` select results while typing).
@@ -98,7 +98,7 @@ The output of `cueferry`, its errors, `--help`, the TUI, and the error messages 
 
 ## Audio quality (lossless)
 - Soloist supports lossless (up to 24-bit/44.1 kHz, Premium), according to its official README.
-- **`cueferry` cannot choose the audio quality.** Neither Soloist's WebSocket API (all 15 commands in the official reference) nor its command-line options have a quality setting, and the Web API has no way to change a playback device's quality. There is also no field that shows the quality being streamed (a feature request exists).
+- **`cueferry` cannot choose the audio quality.** Neither Soloist's WebSocket API (as listed in the official reference) nor its command-line options have a quality setting, and the Web API has no way to change a playback device's quality. There is also no field that shows the quality being streamed (a feature request exists).
 - Users report that the setting is in the Connect device menu of another Spotify app (phone or desktop): "if you do not select Lossless, it falls back to 160". This is not confirmed as an official procedure, and some report that Android does not show the setting. If it does not work, wait for a future Soloist update.
 - There is currently no way to verify that the audio actually arrives as lossless.
 
