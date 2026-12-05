@@ -574,6 +574,24 @@ mod tests {
     }
 
     #[test]
+    fn device_changed_updates_whether_this_device_is_active() {
+        let mut s = PlaybackState::default();
+        s.apply(&json!({"type": "auth_state", "logged_in": true,
+            "is_active": false, "device_name": "cueferry-soloist"}));
+        assert!(s.apply(&json!({"type": "device_changed",
+            "is_active": true, "device_name": "cueferry-soloist"})));
+        assert!(s.is_active);
+        // Playback moved to another device while paused: no other event says so.
+        assert!(s.apply(&json!({"type": "device_changed",
+            "is_active": false, "device_name": "cueferry-soloist"})));
+        assert!(!s.is_active);
+        assert_eq!(s.device_name, "cueferry-soloist");
+        // The same event again changes nothing.
+        assert!(!s.apply(&json!({"type": "device_changed",
+            "is_active": false, "device_name": "cueferry-soloist"})));
+    }
+
+    #[test]
     fn unknown_malformed_and_no_op_events_report_no_change() {
         let mut s = PlaybackState::default();
         assert!(!s.apply(&json!({"type": "command_result", "command": "play"})));
