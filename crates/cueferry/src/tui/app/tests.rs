@@ -121,10 +121,8 @@ fn q_goes_back_inside_a_list_and_quits_at_the_root() {
 #[test]
 fn q_closes_nested_lists_one_level_at_a_time_then_quits() {
     let mut a = App::new();
-    a.tab = Tab::Home;
-    a.on_home(Ok(albums()));
-    let (token, kind) = open_home_list(&mut a, 'm');
-    a.on_browse_albums(token, kind, "", Ok(items()), Some(mix_albums()));
+    let (token, kind) = open_home_list(&mut a);
+    a.on_browse_items(token, kind, "", Ok(items()));
     assert_eq!(a.handle_key(key('q')), None);
     assert!(!a.list_open());
     assert_eq!(a.handle_key(key('q')), Some(Cmd::Quit), "Home root quits");
@@ -307,29 +305,6 @@ fn opening_a_list_supersedes_a_search_in_flight_and_the_term_can_be_sent_again()
     };
     assert_eq!(query, "abc");
     assert_ne!(again, id);
-}
-
-#[test]
-fn a_cached_home_list_also_supersedes_a_search_in_flight() {
-    let mut a = App::new();
-    a.tab = Tab::Home;
-    a.on_home(Ok(albums()));
-    // Prime the cache of the mix, then go back to the Home root.
-    let (token, kind) = open_home_list(&mut a, 'm');
-    a.on_browse_albums(token, kind, "", Ok(items()), Some(mix_albums()));
-    a.handle_key(code(KeyCode::Esc));
-    let id = search_abc(&mut a);
-    a.handle_key(key('1'));
-    // `m` shows the cached list at once (no request), which still supersedes the search.
-    assert_eq!(a.handle_key(key('m')), None);
-    assert!(a.list_open());
-    a.on_search_result(id, items());
-    assert!(a.results.is_empty(), "the old search is ignored");
-    a.handle_key(key('/'));
-    assert!(
-        matches!(a.handle_key(code(KeyCode::Enter)), Some(Cmd::Search { .. })),
-        "the same term is sent again"
-    );
 }
 
 #[test]
@@ -1724,10 +1699,8 @@ fn ctrl(c: char) -> KeyEvent {
 /// The Home tab with a list opened from it (`q` would close it, and a digit would change the tab).
 fn app_on_library_with_an_open_list() -> App {
     let mut a = App::new();
-    a.tab = Tab::Home;
-    a.on_home(Ok(albums()));
-    let (token, kind) = open_home_list(&mut a, 'm');
-    a.on_browse_albums(token, kind, "", Ok(items()), Some(mix_albums()));
+    let (token, kind) = open_home_list(&mut a);
+    a.on_browse_items(token, kind, "", Ok(items()));
     assert!(a.list_open());
     a
 }
@@ -2298,64 +2271,65 @@ fn the_menu_filter_matches_the_key_as_shown_after_rebinding() {
 }
 
 #[test]
-fn home_m_and_t_open_the_mix_and_the_top_artists_inside_home_and_esc_comes_back() {
-    for (k, want) in [('m', Browse::TopMix), ('t', Browse::TopArtists)] {
+fn library_t_opens_the_top_artists_inside_library_and_esc_comes_back() {
+    let mut a = App::new();
+    a.on_playlists(playlists());
+    a.handle_key(key('4'));
+    let Some(Cmd::OpenBrowse {
+        token, kind, id, ..
+    }) = a.handle_key(key('t'))
+    else {
+        panic!("t should open a list on the Library tab");
+    };
+    assert_eq!((kind, id.as_str()), (Browse::TopArtists, ""));
+    a.on_browse_items(token, kind, "", Ok(items()));
+    assert_eq!(a.tab, Tab::Library);
+    assert_eq!(a.shown_items().unwrap().len(), items().len());
+    a.handle_key(code(KeyCode::Esc));
+    assert_eq!((a.tab, a.list_open()), (Tab::Library, false));
+}
+
+#[test]
+fn library_t_asks_every_time_and_does_nothing_inside_a_list() {
+    let mut a = App::new();
+    a.tab = Tab::Library;
+    let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('t')) else {
+        panic!("t should ask");
+    };
+    a.on_browse_items(token, kind, "", Ok(items()));
+    assert_eq!(a.handle_key(key('t')), None, "inside a list");
+    a.handle_key(code(KeyCode::Esc));
+    assert!(
+        matches!(a.handle_key(key('t')), Some(Cmd::OpenBrowse { .. })),
+        "no cache: it asks again"
+    );
+}
+
+#[test]
+fn t_does_nothing_outside_the_library() {
+    for tab in [Tab::Home, Tab::Search, Tab::Queue, Tab::Devices] {
         let mut a = App::new();
-        a.tab = Tab::Home;
+        a.tab = tab;
         a.on_home(Ok(albums()));
-        let Some(Cmd::OpenBrowse {
-            token, kind, id, ..
-        }) = a.handle_key(key(k))
-        else {
-            panic!("{k} should open a list");
-        };
-        assert_eq!((kind, id.as_str()), (want, ""));
-        a.on_browse_items(token, kind, "", Ok(items()));
-        assert_eq!(a.tab, Tab::Home);
-        assert_eq!(a.shown_items().unwrap().len(), items().len());
-        a.handle_key(code(KeyCode::Esc));
-        assert_eq!((a.tab, a.list_open()), (Tab::Home, false));
+        assert_eq!(a.handle_key(key('t')), None, "{tab:?}");
     }
 }
 
 #[test]
-fn m_and_t_do_nothing_outside_home() {
+fn m_d_w_and_v_do_nothing_on_home() {
     let mut a = App::new();
-    assert_eq!(a.handle_key(key('t')), None);
-    assert_eq!(a.handle_key(key('m')), None);
-}
-
-fn mix_albums() -> Vec<Item> {
-    vec![
-        Item {
-            name: "Al7".into(),
-            uri: "spotify:album:A7".into(),
-            detail: Some("Origa".into()),
-            album: None,
-        },
-        Item {
-            name: "Al8".into(),
-            uri: "spotify:album:A8".into(),
-            detail: None,
-            album: None,
-        },
-    ]
-}
-
-/// Open the mix from Home with its albums.
-fn open_mix_with_albums(a: &mut App) {
     a.tab = Tab::Home;
     a.on_home(Ok(albums()));
-    let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('m')) else {
-        panic!("m should open the mix");
-    };
-    a.on_browse_albums(token, kind, "", Ok(items()), Some(mix_albums()));
+    for c in ['m', 'd', 'w', 'v'] {
+        assert_eq!(a.handle_key(key(c)), None, "{c}");
+    }
 }
 
 #[test]
-fn the_mix_stays_in_home_when_the_user_visits_other_tabs() {
+fn a_list_opened_in_home_stays_there_when_the_user_visits_other_tabs() {
     let mut a = App::new();
-    open_mix_with_albums(&mut a);
+    let (token, kind) = open_home_list(&mut a);
+    a.on_browse_items(token, kind, "", Ok(items()));
     a.handle_key(key('j'));
     a.handle_key(key('3'));
     a.handle_key(key('2'));
@@ -2364,46 +2338,11 @@ fn the_mix_stays_in_home_when_the_user_visits_other_tabs() {
     assert!(a.results.is_empty());
     assert_eq!(a.handle_key(key(']')), None);
     assert_ne!(a.message.as_deref(), Some(ts!("tui-kind-not-for-lists")));
-    // Home still has the mix open, with the cursor where it was.
+    // Home still has the list open, with the cursor where it was.
     a.handle_key(key('1'));
     assert!(a.list_open());
     assert_eq!(a.selected, 1);
     assert_eq!(a.shown_items().unwrap(), items().as_slice());
-}
-
-#[test]
-fn v_groups_the_mix_by_album_and_back() {
-    let mut a = App::new();
-    open_mix_with_albums(&mut a);
-    a.handle_key(key('j'));
-    assert_eq!(a.handle_key(key('v')), None);
-    assert_eq!(a.shown_items().unwrap(), mix_albums().as_slice());
-    assert_eq!(
-        a.selected, 0,
-        "the cursor starts at the top of the new view"
-    );
-    // Enter plays the album; o opens its tracks inside the mix's list.
-    assert_eq!(
-        a.handle_key(code(KeyCode::Enter)),
-        Some(Cmd::Play(Some("spotify:album:A7".into())))
-    );
-    let Some(Cmd::OpenBrowse { kind, id, .. }) = a.handle_key(key('o')) else {
-        panic!("o should open the album");
-    };
-    assert_eq!((kind, id.as_str()), (Browse::Album, "A7"));
-    assert_eq!(a.handle_key(key('v')), None);
-    assert_eq!(a.shown_items().unwrap(), items().as_slice());
-}
-
-#[test]
-fn v_does_nothing_in_a_list_without_albums() {
-    let mut a = App::new();
-    opened_from_library(&mut a);
-    assert_eq!(a.handle_key(key('v')), None);
-    assert!(!a.menu_entries().iter().any(|m| m.key == "v"));
-    let mut b = App::new();
-    open_mix_with_albums(&mut b);
-    assert!(b.menu_entries().iter().any(|m| m.key == "v"));
 }
 
 #[test]
@@ -2514,14 +2453,10 @@ fn o_on_a_track_opens_its_album_and_does_nothing_without_one() {
 }
 
 #[test]
-fn five_m_o_opens_the_album_of_the_mix_track_without_g() {
+fn o_opens_the_album_of_a_track_in_a_list_opened_from_home() {
     let mut a = App::new();
-    a.tab = Tab::Home;
-    a.on_home(Ok(albums()));
-    let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('m')) else {
-        panic!("m should open the mix");
-    };
-    a.on_browse_albums(token, kind, "", Ok(track_with_album()), Some(mix_albums()));
+    let (token, kind) = open_home_list(&mut a);
+    a.on_browse_items(token, kind, "", Ok(track_with_album()));
     let Some(Cmd::OpenBrowse { kind, id, .. }) = a.handle_key(key('o')) else {
         panic!("o should open the album");
     };
@@ -2595,12 +2530,8 @@ fn three_tracks() -> Vec<Item> {
 #[test]
 fn p_in_a_list_plays_from_the_selected_row_to_the_end() {
     let mut a = App::new();
-    a.tab = Tab::Home;
-    a.on_home(Ok(albums()));
-    let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('m')) else {
-        panic!("m should open the mix");
-    };
-    a.on_browse_albums(token, kind, "", Ok(three_tracks()), Some(mix_albums()));
+    let (token, kind) = open_home_list(&mut a);
+    a.on_browse_items(token, kind, "", Ok(three_tracks()));
     a.handle_key(key('j'));
     assert_eq!(
         a.handle_key(key('P')),
@@ -2675,102 +2606,14 @@ fn the_menu_offers_play_from_here_only_on_a_track_row() {
     assert!(visible_keys(&a).contains(&"P"));
 }
 
-fn open_home_list(a: &mut App, k: char) -> (u64, Browse) {
+/// On Home, open the first album with `o`. Returns the request number and the kind asked for.
+fn open_home_list(a: &mut App) -> (u64, Browse) {
     a.tab = Tab::Home;
     a.on_home(Ok(albums()));
-    let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key(k)) else {
-        panic!("{k} should ask for a list");
+    let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('o')) else {
+        panic!("o should open the album");
     };
     (token, kind)
-}
-
-#[test]
-fn home_d_and_w_ask_for_forgotten_favorites_and_new_releases() {
-    let mut a = App::new();
-    let (_, kind) = open_home_list(&mut a, 'd');
-    assert_eq!(kind, Browse::Rediscover);
-    let mut b = App::new();
-    let (_, kind) = open_home_list(&mut b, 'w');
-    assert_eq!(kind, Browse::NewReleases);
-    // Only on the Home root.
-    let mut c = App::new();
-    assert_eq!(c.handle_key(key('d')), None);
-    assert_eq!(c.handle_key(key('w')), None);
-}
-
-#[test]
-fn a_discovery_list_is_kept_for_a_few_minutes_so_the_quota_is_not_spent_again() {
-    let mut a = App::new();
-    a.now_ms = 1_000;
-    let (token, kind) = open_home_list(&mut a, 'w');
-    a.on_browse_items(token, kind, "", Ok(items()));
-    a.handle_key(code(KeyCode::Esc));
-    // Soon after: shown again at once, nothing is asked.
-    a.now_ms = 60_000;
-    assert_eq!(a.handle_key(key('w')), None);
-    assert_eq!(a.shown_items().unwrap(), items().as_slice());
-    a.handle_key(code(KeyCode::Esc));
-    // Much later: asked again.
-    a.now_ms = 1_000 + 301_000;
-    assert!(matches!(
-        a.handle_key(key('w')),
-        Some(Cmd::OpenBrowse { .. })
-    ));
-}
-
-#[test]
-fn a_failed_discovery_is_not_kept_and_each_kind_has_its_own_cache() {
-    let mut a = App::new();
-    let (token, kind) = open_home_list(&mut a, 'd');
-    a.on_browse_items(token, kind, "", Err("boom".into()));
-    assert!(!a.list_open());
-    assert!(matches!(
-        a.handle_key(key('d')),
-        Some(Cmd::OpenBrowse { .. })
-    ));
-    let mut b = App::new();
-    let (token, kind) = open_home_list(&mut b, 'm');
-    b.on_browse_items(token, kind, "", Ok(items()));
-    b.handle_key(code(KeyCode::Esc));
-    assert!(matches!(
-        b.handle_key(key('t')),
-        Some(Cmd::OpenBrowse { .. })
-    ));
-}
-
-#[test]
-fn the_cached_mix_keeps_its_album_grouping() {
-    let mut a = App::new();
-    let (token, kind) = open_home_list(&mut a, 'm');
-    a.on_browse_albums(token, kind, "", Ok(items()), Some(mix_albums()));
-    a.handle_key(code(KeyCode::Esc));
-    assert_eq!(a.handle_key(key('m')), None);
-    assert_eq!(a.handle_key(key('v')), None);
-    assert_eq!(a.shown_items().unwrap(), mix_albums().as_slice());
-}
-
-#[test]
-fn v_remembers_the_row_of_each_view() {
-    let mut a = App::new();
-    a.tab = Tab::Home;
-    a.on_home(Ok(albums()));
-    let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('m')) else {
-        panic!("m should open the mix");
-    };
-    a.on_browse_albums(token, kind, "", Ok(three_tracks()), Some(mix_albums()));
-    a.handle_key(key('j'));
-    a.handle_key(key('j'));
-    assert_eq!(a.selected, 2);
-    a.handle_key(key('v'));
-    assert_eq!(a.selected, 0, "the albums start at the top");
-    a.handle_key(key('j'));
-    a.handle_key(key('v'));
-    assert_eq!(
-        a.selected, 2,
-        "the tracks come back to the row they were on"
-    );
-    a.handle_key(key('v'));
-    assert_eq!(a.selected, 1, "and so do the albums");
 }
 
 #[test]
@@ -2808,37 +2651,6 @@ fn a_remembered_cursor_is_clamped_when_the_list_got_shorter() {
     a.on_search_result(id, three_tracks()[..1].to_vec());
     a.handle_key(key('2'));
     assert_eq!(a.selected, 0);
-}
-
-#[test]
-fn showing_a_cached_list_cancels_a_request_that_is_still_on_its_way() {
-    let mut a = App::new();
-    // `t` was fetched earlier and is cached.
-    let (token, kind) = open_home_list(&mut a, 't');
-    a.on_browse_items(token, kind, "", Ok(items()));
-    a.handle_key(code(KeyCode::Esc));
-    // `d` is asked for (not cached); before it arrives, the cached `t` is shown.
-    let Some(Cmd::OpenBrowse { token: late, .. }) = a.handle_key(key('d')) else {
-        panic!("d should ask for a list");
-    };
-    assert_eq!(a.handle_key(key('t')), None);
-    assert!(a.list_open());
-    // The answer to `d` arrives now: it is not wanted any more.
-    a.on_browse_items(late, Browse::Rediscover, "", Ok(three_tracks()));
-    assert_eq!(a.shown_items().unwrap(), items().as_slice());
-    a.handle_key(code(KeyCode::Esc));
-    assert!(!a.list_open(), "no second list was opened");
-}
-
-#[test]
-fn a_cached_list_has_the_title_it_had_the_first_time() {
-    let mut a = App::new();
-    let (token, kind) = open_home_list(&mut a, 'w');
-    a.on_browse_items(token, kind, "", Ok(items()));
-    let first = a.list_view().unwrap().title.clone();
-    a.handle_key(code(KeyCode::Esc));
-    a.handle_key(key('w'));
-    assert_eq!(a.list_view().unwrap().title, first);
 }
 
 #[test]
@@ -2905,11 +2717,7 @@ fn every_tab_has_a_distinct_label() {
 fn p_never_sends_a_uri_the_daemon_would_refuse() {
     // The daemon refuses a whole list when one URI is malformed, so the TUI must not offer such a row.
     let mut a = App::new();
-    a.tab = Tab::Home;
-    a.on_home(Ok(albums()));
-    let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('m')) else {
-        panic!("m should open the mix");
-    };
+    let (token, kind) = open_home_list(&mut a);
     let rows: Vec<Item> = [
         "spotify:track:T1",
         "spotify:track:",
@@ -2924,7 +2732,7 @@ fn p_never_sends_a_uri_the_daemon_would_refuse() {
         album: None,
     })
     .collect();
-    a.on_browse_albums(token, kind, "", Ok(rows), None);
+    a.on_browse_items(token, kind, "", Ok(rows));
     let Some(Cmd::PlayTracks(uris)) = a.handle_key(key('P')) else {
         panic!("P should play from the first row");
     };

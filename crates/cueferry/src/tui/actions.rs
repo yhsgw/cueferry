@@ -115,14 +115,6 @@ pub fn actions(app: &App) -> Vec<Action> {
                 same(52, "o", ts!("tui-hint-open")),
             ),
         ]);
-        if app.list_view().is_some_and(|l| l.albums.is_some()) {
-            v.push(act(
-                "v",
-                ts!("tui-hint-group"),
-                Some(c('v')),
-                same(54, "v", ts!("tui-hint-group")),
-            ));
-        }
     } else {
         match app.tab {
             Tab::Search => v.extend([
@@ -165,10 +157,11 @@ pub fn actions(app: &App) -> Vec<Action> {
                     "A",
                     ts!("tui-opened-saved-albums"),
                     Some(c('A')),
-                    same(52, "A/R/H", ts!("tui-hint-library-lists")),
+                    same(52, "A/R/H/t", ts!("tui-hint-library-lists")),
                 ),
                 act("R", ts!("tui-opened-followed-artists"), Some(c('R')), None),
                 act("H", ts!("tui-opened-recent"), Some(c('H')), None),
+                act("t", ts!("tui-hint-top-artists"), Some(c('t')), None),
             ]),
             Tab::Devices => v.push(enter(ts!("tui-hint-play-here"), 50)),
             Tab::Queue => v.push(enter(ts!("tui-hint-skip-to"), 50)),
@@ -180,15 +173,6 @@ pub fn actions(app: &App) -> Vec<Action> {
                     Some(c('o')),
                     same(51, "o", ts!("tui-hint-open-album")),
                 ),
-                act(
-                    "m",
-                    ts!("tui-hint-mix"),
-                    Some(c('m')),
-                    same(52, "m/t/d/w", ts!("tui-hint-discover")),
-                ),
-                act("t", ts!("tui-hint-top-artists"), Some(c('t')), None),
-                act("d", ts!("tui-hint-rediscover"), Some(c('d')), None),
-                act("w", ts!("tui-hint-new-releases"), Some(c('w')), None),
             ]),
         }
     }
@@ -407,7 +391,7 @@ mod tests {
     fn what_depends_on_a_list_is_offered_only_while_one_is_open() {
         let mut a = app_on(Tab::Library);
         let keys = |a: &App| -> Vec<&'static str> { actions(a).iter().map(|x| x.key).collect() };
-        assert!(keys(&a).contains(&"H") && !keys(&a).contains(&"v") && !keys(&a).contains(&"Esc"));
+        assert!(keys(&a).contains(&"H") && keys(&a).contains(&"t") && !keys(&a).contains(&"Esc"));
         a.tab = Tab::Home;
         a.on_home(Ok(vec![Item {
             name: "x".into(),
@@ -415,7 +399,7 @@ mod tests {
             detail: None,
             album: None,
         }]));
-        assert!(keys(&a).contains(&"m") && !keys(&a).contains(&"v"));
+        assert!(!keys(&a).contains(&"t") && !keys(&a).contains(&"m"));
     }
 
     #[test]

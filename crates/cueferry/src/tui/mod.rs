@@ -25,14 +25,8 @@ enum Msg {
     Search(u64, Result<Vec<Item>, String>),
     Playlists(Result<Vec<Playlist>, String>),
     PlaylistItems(u64, String, Result<Vec<Item>, String>),
-    /// An opened list: the rows, and the same rows grouped by album if the answer has them (the mix).
-    BrowseItems(
-        u64,
-        app::Browse,
-        String,
-        Result<Vec<Item>, String>,
-        Option<Vec<Item>>,
-    ),
+    /// An opened list (an album, an artist, or a list of yours): the token, the kind, the title, and the rows.
+    BrowseItems(u64, app::Browse, String, Result<Vec<Item>, String>),
     Devices(Result<Vec<Device>, String>),
     /// The recently played albums for the Home tab.
     Home(Result<Vec<Item>, String>),
@@ -275,31 +269,22 @@ fn spawn_open_browse(
             app::Browse::SavedAlbums => "library.albums",
             app::Browse::FollowedArtists => "library.artists",
             app::Browse::Recent => "history.recent",
-            app::Browse::TopMix => "top.mix",
             app::Browse::TopArtists => "top.artists",
-            app::Browse::Rediscover => "top.rediscover",
-            app::Browse::NewReleases => "discover.releases",
         };
         let r = Client::new(socket)
             .read(method, json!({"id": id, "limit": 50}))
             .await
-            .map(|v| {
-                // Some answers (the mix) also carry the same rows grouped by album.
-                let albums = v["albums"].is_array().then(|| items_in(&v["albums"]));
-                (items_of(&v), v["total"].as_u64(), albums)
-            })
+            .map(|v| (items_of(&v), v["total"].as_u64()))
             .map_err(|e| e.to_string());
         // A list longer than one page shows how many of how many (the first 50 only).
-        let (r, name, albums) = match r {
-            Ok((items, total, albums)) => {
+        let (r, name) = match r {
+            Ok((items, total)) => {
                 let name = browse_title(&name, items.len(), total);
-                (Ok(items), name, albums)
+                (Ok(items), name)
             }
-            Err(e) => (Err(e), name, None),
+            Err(e) => (Err(e), name),
         };
-        let _ = tx
-            .send(Msg::BrowseItems(token, kind, name, r, albums))
-            .await;
+        let _ = tx.send(Msg::BrowseItems(token, kind, name, r)).await;
     });
 }
 
@@ -564,9 +549,7 @@ pub async fn run(socket: &Path) -> i32 {
                 Msg::Devices(Ok(l)) => app.on_devices(l),
                 Msg::Devices(Err(e)) => app.on_devices_error(e),
                 Msg::PlaylistItems(token, name, r) => app.on_playlist_items(token, &name, r),
-                Msg::BrowseItems(token, kind, name, r, albums) => {
-                    app.on_browse_albums(token, kind, &name, r, albums)
-                }
+                Msg::BrowseItems(token, kind, name, r) => app.on_browse_items(token, kind, &name, r),
                 Msg::Diagnosis(b) => app.on_diagnosis(b),
                 Msg::Liked(uri, saved) => app.on_liked(&uri, saved),
                 Msg::Search(id, Ok(items)) => app.on_search_result(id, items),

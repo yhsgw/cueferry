@@ -2,7 +2,7 @@
 //!
 //! `Handler::handle` below is the one place that lists every method name; each arm either is short or calls a
 //! handler method. The handlers live in `daemon/playback.rs` (playback and device switching), `daemon/library.rs`
-//! (playlists, library, browsing, discovery) and the parameter checks in `daemon/params.rs`.
+//! (playlists, library, browsing) and the parameter checks in `daemon/params.rs`.
 
 use crate::hub::Hub;
 use crate::login::{LoginController, LoginStartError, LoginState};
@@ -330,9 +330,6 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             "history.albums" => self.history_albums(p).await,
             "top.artists" => self.top_items(p, true).await,
             "top.tracks" => self.top_items(p, false).await,
-            "top.rediscover" => self.top_rediscover(p).await,
-            "discover.releases" => self.discover_releases(p).await,
-            "top.mix" => self.top_mix(p).await,
             "library.save" => self.library_save(p).await,
             "library.remove" => self.library_remove(p).await,
             "library.contains" => self.library_contains(p).await,

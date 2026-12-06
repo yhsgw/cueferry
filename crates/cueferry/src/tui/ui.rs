@@ -516,16 +516,6 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                     ListItem::new(s)
                 })
                 .collect();
-            // One line that says what the tab can do (no request), then the albums.
-            let parts = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Length(1), Constraint::Min(0)])
-                .split(area);
-            f.render_widget(
-                Paragraph::new(fit_guide(ts!("tui-home-guide"), parts[0].width))
-                    .style(Style::default().fg(Color::DarkGray)),
-                parts[0],
-            );
             let empty = if app.home_loading() {
                 ts!("tui-home-loading")
             } else if app.home_failed() {
@@ -533,7 +523,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             } else {
                 ts!("tui-home-empty")
             };
-            render_list(f, parts[1], items, app.selected, empty);
+            render_list(f, area, items, app.selected, empty);
         }
         Tab::Library => {
             let items: Vec<ListItem> = app
@@ -562,24 +552,16 @@ fn draw_list_view(f: &mut Frame, app: &App, view: &crate::tui::app::ListView, ar
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(0)])
         .split(area);
-    let mut spans = vec![
+    let spans = vec![
         Span::styled(
             format!(" {} ", view.title),
             Style::default().add_modifier(Modifier::REVERSED),
         ),
         Span::styled(ts!("tui-list-hint"), Style::default().fg(Color::DarkGray)),
     ];
-    if view.albums.is_some() {
-        let hint = if view.by_album {
-            ts!("tui-list-group-tracks")
-        } else {
-            ts!("tui-list-group-albums")
-        };
-        spans.push(Span::styled(hint, Style::default().fg(Color::DarkGray)));
-    }
     f.render_widget(Paragraph::new(Line::from(spans)), parts[0]);
     let items: Vec<ListItem> = view
-        .shown()
+        .items
         .iter()
         .map(|it| {
             let mut s = it.name.clone();
@@ -646,23 +628,6 @@ fn render_list(f: &mut Frame, area: Rect, items: Vec<ListItem>, selected: usize,
         .highlight_symbol("> ")
         .highlight_style(Style::default().add_modifier(Modifier::BOLD));
     f.render_stateful_widget(list, area, &mut st);
-}
-
-/// The guide line of the Home tab (`item · item · …`), cut at the end by whole items so that none is left half shown.
-fn fit_guide(guide: &str, width: u16) -> String {
-    let mut out = String::new();
-    for item in guide.split(" · ") {
-        let next = if out.is_empty() {
-            item.to_string()
-        } else {
-            format!("{out} · {item}")
-        };
-        if Span::raw(next.clone()).width() > width as usize {
-            break;
-        }
-        out = next;
-    }
-    out
 }
 
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {

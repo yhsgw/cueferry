@@ -117,8 +117,6 @@ const DIAGNOSE_EVERY_MS: u64 = 5_000;
 const DEVICE_RELOAD_MS: u64 = 500;
 /// How long the Home list is kept before it is fetched again (milliseconds).
 const HOME_TTL_MS: u64 = 60_000;
-/// How long a Home discovery list (mix, top artists, ...) is kept before it is asked for again (milliseconds).
-const DISCOVERY_TTL_MS: u64 = 300_000;
 const DEVICE_RELOAD_RETRIES: u8 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,24 +176,8 @@ pub enum Browse {
     FollowedArtists,
     /// The recently played tracks (no ID).
     Recent,
-    /// A mix made from your top tracks (no ID).
-    TopMix,
     /// Your top artists (no ID).
     TopArtists,
-    /// Long-term favorites you have not played lately (no ID).
-    Rediscover,
-    /// What your top artists released lately (no ID).
-    NewReleases,
-}
-
-impl Browse {
-    /// The lists on Home that cost Spotify requests and are kept for a few minutes.
-    fn is_discovery(self) -> bool {
-        matches!(
-            self,
-            Browse::TopMix | Browse::TopArtists | Browse::Rediscover | Browse::NewReleases
-        )
-    }
 }
 
 /// A request to `cueferryd` that comes from a key press.
@@ -292,39 +274,11 @@ pub struct Item {
     pub album: Option<(String, String)>,
 }
 
-/// A list opened from a tab (a playlist, an album, a mix, ...). It is shown in that tab, over the tab's own content.
+/// A list opened from a tab (a playlist, an album, top artists, ...). It is shown in that tab, over the tab's own content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListView {
     pub title: String,
     pub items: Vec<Item>,
-    /// The same content grouped by album (a mix only). `g` switches between the two.
-    pub albums: Option<Vec<Item>>,
-    pub by_album: bool,
-    /// The cursor of the view that is not shown (tracks or albums), so `g` comes back to the same row.
-    other_cursor: usize,
-}
-
-impl ListView {
-    /// The rows being shown.
-    pub fn shown(&self) -> &[Item] {
-        match (&self.albums, self.by_album) {
-            (Some(a), true) => a,
-            _ => &self.items,
-        }
-    }
-}
-
-/// A Home discovery list asked for lately, kept so that asking again soon does not spend Spotify requests.
-#[derive(Debug, Clone)]
-struct Discovered {
-    kind: Browse,
-    /// When it arrived (`now_ms`).
-    at_ms: u64,
-    /// The title the list was shown with.
-    title: String,
-    items: Vec<Item>,
-    /// The same rows grouped by album, if it has them.
-    albums: Option<Vec<Item>>,
 }
 
 /// One opened list, with the cursor of what is below it (the tab's own content, or the list it was opened from).
@@ -374,8 +328,6 @@ pub struct App {
     pub results: Vec<Item>,
     /// The lists opened in the Search, Library, and Home tabs. Each tab keeps its own, so leaving and coming back finds them as they were.
     stacks: [Stack; 3],
-    /// The Home discovery lists asked for lately: what, when (`now_ms`), the rows, and the rows by album.
-    discovery: Vec<Discovered>,
     /// The tab the latest opened list was asked for (the answer is shown there even if the user has moved on).
     open_tab: Tab,
     pub selected: usize,
@@ -449,7 +401,6 @@ impl App {
             search_failed: false,
             results: Vec::new(),
             stacks: Default::default(),
-            discovery: Vec::new(),
             open_tab: Tab::Search,
             selected: 0,
             last_search_id: 0,
@@ -604,10 +555,10 @@ impl App {
     /// A result whose `token` is not the latest (another search or action came later) is discarded.
     pub fn on_playlist_items(&mut self, token: u64, name: &str, r: Result<Vec<Item>, String>) {
         let message = t!("tui-opened-playlist", name = name);
-        self.on_opened(token, message, r, None);
+        self.on_opened(token, message, r);
     }
 
-    /// The answer to opening an album or an artist (the same handling as a playlist).
+    /// The answer to opening an album, an artist, or a list of yours (the same handling as a playlist).
     pub fn on_browse_items(
         &mut self,
         token: u64,
@@ -615,53 +566,18 @@ impl App {
         name: &str,
         r: Result<Vec<Item>, String>,
     ) {
-        self.on_browse_albums(token, kind, name, r, None);
-    }
-
-    /// Like `on_browse_items`, with the same content grouped by album (the mix).
-    pub fn on_browse_albums(
-        &mut self,
-        token: u64,
-        kind: Browse,
-        name: &str,
-        r: Result<Vec<Item>, String>,
-        albums: Option<Vec<Item>>,
-    ) {
         let message = match kind {
             Browse::Album => t!("tui-opened-album", name = name),
             Browse::Artist => t!("tui-opened-artist", name = name),
             Browse::SavedAlbums => ts!("tui-opened-saved-albums").to_string(),
             Browse::FollowedArtists => ts!("tui-opened-followed-artists").to_string(),
             Browse::Recent => ts!("tui-opened-recent").to_string(),
-            Browse::TopMix => ts!("tui-opened-top-mix").to_string(),
             Browse::TopArtists => ts!("tui-opened-top-artists").to_string(),
-            Browse::Rediscover => ts!("tui-opened-rediscover").to_string(),
-            Browse::NewReleases => ts!("tui-opened-new-releases").to_string(),
         };
-        // Keep a discovery list that arrived (and is still wanted), so asking again soon does not spend requests.
-        if kind.is_discovery()
-            && token == self.last_search_id
-            && let Ok(items) = &r
-        {
-            self.discovery.retain(|d| d.kind != kind);
-            self.discovery.push(Discovered {
-                kind,
-                at_ms: self.now_ms,
-                title: message.clone(),
-                items: items.clone(),
-                albums: albums.clone(),
-            });
-        }
-        self.on_opened(token, message, r, albums);
+        self.on_opened(token, message, r);
     }
 
-    fn on_opened(
-        &mut self,
-        token: u64,
-        message: String,
-        r: Result<Vec<Item>, String>,
-        albums: Option<Vec<Item>>,
-    ) {
+    fn on_opened(&mut self, token: u64, message: String, r: Result<Vec<Item>, String>) {
         if token != self.last_search_id {
             return;
         }
@@ -671,9 +587,6 @@ impl App {
                 let view = ListView {
                     title: message,
                     items,
-                    albums,
-                    by_album: false,
-                    other_cursor: 0,
                 };
                 self.push_view(self.open_tab, view);
             }
@@ -735,17 +648,10 @@ impl App {
             .map(|l| &l.view)
     }
 
-    fn list_view_mut(&mut self) -> Option<&mut ListView> {
-        self.stacks[stack_index(self.tab)?]
-            .levels
-            .last_mut()
-            .map(|l| &mut l.view)
-    }
-
     /// The rows of the item list on screen: an opened list, or the search results. `None` on tabs that show something else.
     fn shown_items(&self) -> Option<&[Item]> {
         match self.list_view() {
-            Some(v) => Some(v.shown()),
+            Some(v) => Some(&v.items),
             None if self.tab == Tab::Search => Some(&self.results),
             None => None,
         }
@@ -1119,7 +1025,7 @@ impl App {
 
     fn list_len(&self) -> usize {
         if let Some(v) = self.list_view() {
-            return v.shown().len();
+            return v.items.len();
         }
         match self.tab {
             Tab::Search => self.results.len(),

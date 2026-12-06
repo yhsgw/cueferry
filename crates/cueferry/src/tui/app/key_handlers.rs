@@ -357,13 +357,14 @@ impl App {
                 self.selected = self.list_len().saturating_sub(1);
                 None
             }
-            // In the library, play the playlist (one whose contents cannot be read can still be played).
-            KeyCode::Char(c @ ('A' | 'R' | 'H'))
+            // In the library, open your saved albums, followed artists, history, or top artists in the Library tab.
+            KeyCode::Char(c @ ('A' | 'R' | 'H' | 't'))
                 if self.tab == Tab::Library && !self.list_open() =>
             {
                 let kind = match c {
                     'A' => Browse::SavedAlbums,
                     'R' => Browse::FollowedArtists,
+                    't' => Browse::TopArtists,
                     _ => Browse::Recent,
                 };
                 Some(Cmd::OpenBrowse {
@@ -442,52 +443,6 @@ impl App {
                 let it = self.home.get(self.selected)?;
                 Some(Cmd::Play(Some(it.uri.clone())))
             }
-            // Your own mix and your top artists, opened in the results list (Esc comes back here).
-            KeyCode::Char(c @ ('m' | 't' | 'd' | 'w'))
-                if self.tab == Tab::Home && !self.list_open() =>
-            {
-                let kind = match c {
-                    'm' => Browse::TopMix,
-                    't' => Browse::TopArtists,
-                    'd' => Browse::Rediscover,
-                    _ => Browse::NewReleases,
-                };
-                // Asked for a few minutes ago: show that again instead of asking Spotify.
-                if let Some(Discovered {
-                    title,
-                    items,
-                    albums,
-                    ..
-                }) = self
-                    .discovery
-                    .iter()
-                    .find(|d| {
-                        d.kind == kind && self.now_ms.saturating_sub(d.at_ms) <= DISCOVERY_TTL_MS
-                    })
-                    .cloned()
-                {
-                    // The same as a fresh answer: this also cancels a request that is still on its way.
-                    self.begin_open();
-                    self.message = Some(title.clone());
-                    self.push_view(
-                        Tab::Home,
-                        ListView {
-                            title,
-                            items,
-                            albums,
-                            by_album: false,
-                            other_cursor: 0,
-                        },
-                    );
-                    return None;
-                }
-                Some(Cmd::OpenBrowse {
-                    token: self.begin_open(),
-                    kind,
-                    id: String::new(),
-                    name: String::new(),
-                })
-            }
             // Open the tracks of the selected album in the results list (Esc comes back here).
             KeyCode::Char('o') if self.tab == Tab::Home && !self.list_open() => {
                 let it = self.home.get(self.selected)?;
@@ -532,17 +487,6 @@ impl App {
                     self.message = Some(ts!("tui-only-tracks-queue").into());
                     None
                 }
-            }
-            // `v` switches a mix between tracks and albums (the view).
-            KeyCode::Char('v') if self.list_view().is_some_and(|v| v.albums.is_some()) => {
-                let here = self.selected;
-                // Each view keeps its own row.
-                let there = self.list_view_mut().map(|v| {
-                    v.by_album = !v.by_album;
-                    std::mem::replace(&mut v.other_cursor, here)
-                });
-                self.selected = there.unwrap_or(0).min(self.list_len().saturating_sub(1));
-                None
             }
             // Close the newest list of this tab.
             KeyCode::Esc => self.close_list(),

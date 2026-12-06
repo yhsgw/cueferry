@@ -1,4 +1,4 @@
-//! Request handlers for playlists, the library, browsing, history and discovery. All of them use the Web API.
+//! Request handlers for playlists, the library, browsing and history. All of them use the Web API.
 
 use super::*;
 
@@ -197,33 +197,6 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             api.top_tracks(range, limit).await
         };
         Ok(json!(page.map_err(map_api_error)?))
-    }
-
-    pub(super) async fn top_rediscover(&self, p: &Value) -> Result<Value, HandlerError> {
-        let r = self
-            .api()?
-            .top_rediscover(u32_param(p, "limit", 50)?)
-            .await
-            .map_err(map_api_error)?;
-        Ok(json!({"items": r.tracks, "albums": r.albums}))
-    }
-
-    pub(super) async fn discover_releases(&self, p: &Value) -> Result<Value, HandlerError> {
-        let items = self
-            .api()?
-            .new_releases(u32_param(p, "artists", 5)?, u32_param(p, "limit", 30)?)
-            .await
-            .map_err(map_api_error)?;
-        Ok(json!({"items": items}))
-    }
-
-    pub(super) async fn top_mix(&self, p: &Value) -> Result<Value, HandlerError> {
-        let mix = self
-            .api()?
-            .top_mix(u32_param(p, "limit", 50)?)
-            .await
-            .map_err(map_api_error)?;
-        Ok(json!({"items": mix.tracks, "albums": mix.albums}))
     }
 
     pub(super) async fn library_save(&self, p: &Value) -> Result<Value, HandlerError> {

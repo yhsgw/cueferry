@@ -431,27 +431,22 @@ fn dev(name: &str, active: bool, restricted: bool) -> crate::tui::app::Device {
 }
 
 #[test]
-fn home_shows_the_guide_line_in_every_state() {
+fn home_shows_loading_empty_failed_and_ready_states() {
     let mut a = app();
     a.start_on_home();
     let loading = render(&a, 100, 20);
     assert!(loading.contains("Loading"), "{loading}");
-    assert!(
-        loading.contains("Mix") && loading.contains("New releases"),
-        "{loading}"
-    );
     a.on_home(Ok(vec![]));
     let empty = render(&a, 100, 20);
-    assert!(empty.contains("No play history yet"), "{empty}");
+    assert!(empty.contains("Nothing played yet"), "{empty}");
     assert!(!empty.contains("Loading"), "{empty}");
-    assert!(empty.contains("Mix"), "{empty}");
+    assert!(!empty.contains("Mix"), "{empty}");
     let mut f = app();
     f.start_on_home();
     f.on_home(Err("boom".into()));
     let failed = render(&f, 100, 20);
     assert!(failed.contains("Press 1 to retry"), "{failed}");
-    assert!(!failed.contains("No play history yet"), "{failed}");
-    assert!(failed.contains("Mix"), "{failed}");
+    assert!(!failed.contains("Nothing played yet"), "{failed}");
     assert!(!failed.contains("Loading"), "{failed}");
     let mut r = app();
     r.start_on_home();
@@ -462,33 +457,11 @@ fn home_shows_the_guide_line_in_every_state() {
         album: None,
     }]));
     let ready = render(&r, 100, 20);
-    assert!(
-        ready.contains("Album A — Artist") && ready.contains("Mix"),
-        "{ready}"
-    );
+    assert!(ready.contains("Album A — Artist"), "{ready}");
 }
 
 #[test]
-fn the_home_guide_drops_whole_items_from_the_end() {
-    // Full-width text on purpose: widths are counted in columns, not in characters.
-    let g = "m ミックス · t よく聴くアーティスト · d 最近聴いていない · w 新作";
-    assert_eq!(fit_guide(g, 200), g);
-    let w = |s: &str| Span::raw(s.to_string()).width();
-    for width in 0..=60u16 {
-        let out = fit_guide(g, width);
-        assert!(w(&out) <= width as usize, "{width}: {out:?}");
-        // Only whole items remain: the output is a prefix made of complete items.
-        assert!(
-            out.is_empty() || g == out || g.starts_with(&format!("{out} · ")),
-            "{width}: {out:?}"
-        );
-    }
-    assert_eq!(fit_guide(g, 10), "m ミックス");
-    assert_eq!(fit_guide(g, 9), "", "not even the first item fits");
-}
-
-#[test]
-fn the_home_guide_is_cut_on_a_narrow_screen_without_panicking() {
+fn home_does_not_panic_on_a_narrow_screen() {
     let mut a = app();
     a.start_on_home();
     for w in [10u16, 20, 30, 40] {
@@ -695,14 +668,19 @@ fn favorites_and_playlists_are_in_the_launcher_not_in_the_key_help() {
 }
 
 #[test]
-fn a_list_opened_in_home_shows_its_title_and_the_group_hint() {
+fn a_list_opened_in_home_shows_its_title_and_the_hint() {
     let mut a = app();
     a.tab = Tab::Home;
-    a.on_home(Ok(vec![]));
+    a.on_home(Ok(vec![Item {
+        name: "Album A".into(),
+        uri: "spotify:album:A1".into(),
+        detail: None,
+        album: None,
+    }]));
     let Some(Cmd::OpenBrowse { token, kind, .. }) =
-        a.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE))
+        a.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE))
     else {
-        panic!("m should open the mix");
+        panic!("o should open the album");
     };
     let rows = vec![Item {
         name: "song".into(),
@@ -710,11 +688,11 @@ fn a_list_opened_in_home_shows_its_title_and_the_group_hint() {
         detail: Some("Origa".into()),
         album: None,
     }];
-    a.on_browse_albums(token, kind, "", Ok(rows), Some(vec![]));
+    a.on_browse_items(token, kind, "Album A", Ok(rows));
     let s = render(&a, 90, 20);
-    assert!(s.contains("Your mix"), "{s}");
+    assert!(s.contains("Album A"), "{s}");
     assert!(s.contains("song — Origa"), "{s}");
-    assert!(s.contains("v: group by album"), "{s}");
+    assert!(!s.contains("group by album"), "{s}");
     assert!(s.contains("Esc"), "{s}");
     assert!(!s.contains("[ ] switches the kind"), "{s}");
     // The Search tab is not affected.
@@ -745,22 +723,12 @@ fn a_list_in_the_library_is_drawn_and_tiny_screens_do_not_panic() {
     }
 }
 
-/// The code relies on the shape of a few messages in every language: the home guide is `key label` items joined by " · "
-/// (cut by whole items), and each tab label starts with its number key.
+/// The code relies on the shape of a few messages in every language: each tab label starts with its number key.
 #[test]
 fn every_language_keeps_the_shape_the_tui_relies_on() {
-    use cueferry_i18n::{Lang, t_in};
+    use cueferry_i18n::Lang;
     let w = |s: &str| Span::raw(s.to_string()).width();
     for lang in Lang::all() {
-        let guide = t_in!(lang, "tui-home-guide");
-        let keys: Vec<&str> = guide
-            .split(" · ")
-            .map(|item| item.split(' ').next().unwrap())
-            .collect();
-        assert_eq!(keys, ["m", "t", "d", "w"], "{}: {guide}", lang.code());
-        // The first item always fits on a normal 80-column screen, and a wide screen shows the whole guide.
-        assert_eq!(fit_guide(&guide, 200), guide, "{}", lang.code());
-        assert!(!fit_guide(&guide, 80).is_empty(), "{}", lang.code());
         for (n, key) in [
             ("1", "tui-tab-home"),
             ("2", "tui-tab-search"),
