@@ -55,6 +55,10 @@ Where things are:
 - TUI: state and the request-number rules in `tui/app.rs`, keys in `tui/app/key_handlers.rs`, drawing in `tui/ui.rs`, the action table in `tui/actions.rs`, the I/O loop in `tui/mod.rs`.
 - Tests: a unit test sits next to its module (`foo/tests.rs`). Integration tests are in `crates/cueferryd/tests/` (named by behavior; `common/` has the shared fixtures) and `crates/cueferry/tests/cli.rs`. They talk to a daemon over a real socket against a fake Spotify.
 
+## Spotify URIs
+
+What a playable, track or context URI looks like is decided in one place, `crates/cueferry-proto/src/uri.rs`. The daemon (validation), the Web API client (what it sends) and the TUI (which rows get an action) all call those functions. Do not write a prefix check of your own: a row the TUI offers must never be refused by the daemon. If Spotify changes the form of a URI, change it there and all three follow.
+
 ## Adding an IPC method (and a CLI command that uses it)
 
 1. Write the test first, in the integration suite of that area, over a real socket: the success case, a bad parameter (`BadRequest`, and no request reaches Spotify), and the failure mapping.

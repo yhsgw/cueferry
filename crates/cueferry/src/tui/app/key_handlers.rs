@@ -294,7 +294,8 @@ impl App {
                 if rows.is_empty() {
                     return None;
                 }
-                // The cursor has to be on a track; rows that are not tracks further down are left out.
+                // The cursor has to be on a track. Rows further down that are not playable (an album, or a malformed URI)
+                // are left out, so the daemon, which refuses a whole list for one bad URI, never gets one.
                 if !rows
                     .get(self.selected)
                     .is_some_and(|i| valid_playable_uri(&i.uri))
