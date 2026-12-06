@@ -225,25 +225,42 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
     );
 }
 
-fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
-    let tab = |label: &str, t: Tab| {
-        let style = if app.tab == t {
-            Style::default().add_modifier(Modifier::REVERSED)
-        } else {
-            Style::default()
+/// The tabs (indexes into `labels`) that fit in `width`. Whole tabs are dropped, from the end, but never the active one.
+fn visible_tabs(labels: &[&str], active: usize, width: u16) -> Vec<usize> {
+    let w = |i: usize| Span::raw(format!(" {} ", labels[i])).width();
+    let mut shown: Vec<usize> = (0..labels.len()).collect();
+    while shown.iter().map(|&i| w(i)).sum::<usize>() > width as usize {
+        // The last tab that is not the active one.
+        let Some(pos) = shown.iter().rposition(|&i| i != active) else {
+            break;
         };
-        Span::styled(format!(" {label} "), style)
-    };
-    f.render_widget(
-        Paragraph::new(Line::from(vec![
-            tab(ts!("tui-tab-home"), Tab::Home),
-            tab(ts!("tui-tab-search"), Tab::Search),
-            tab(ts!("tui-tab-queue"), Tab::Queue),
-            tab(ts!("tui-tab-library"), Tab::Library),
-            tab(ts!("tui-tab-devices"), Tab::Devices),
-        ])),
-        area,
-    );
+        shown.remove(pos);
+    }
+    shown
+}
+
+fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
+    let tabs = [
+        (ts!("tui-tab-home"), Tab::Home),
+        (ts!("tui-tab-search"), Tab::Search),
+        (ts!("tui-tab-queue"), Tab::Queue),
+        (ts!("tui-tab-library"), Tab::Library),
+        (ts!("tui-tab-devices"), Tab::Devices),
+    ];
+    let labels: Vec<&str> = tabs.iter().map(|t| t.0).collect();
+    let active = tabs.iter().position(|t| t.1 == app.tab).unwrap_or(0);
+    let spans: Vec<Span> = visible_tabs(&labels, active, area.width)
+        .into_iter()
+        .map(|i| {
+            let style = if i == active {
+                Style::default().add_modifier(Modifier::REVERSED)
+            } else {
+                Style::default()
+            };
+            Span::styled(format!(" {} ", labels[i]), style)
+        })
+        .collect();
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 fn draw_body(f: &mut Frame, app: &App, area: Rect) {
@@ -956,6 +973,44 @@ mod tests {
         for w in [10u16, 20, 30, 40] {
             let _ = render(&a, w, 12);
         }
+    }
+
+    #[test]
+    fn the_tab_bar_drops_whole_tabs_and_always_keeps_the_active_one() {
+        let labels = [
+            "1 ホーム",
+            "2 検索",
+            "3 キュー",
+            "4 ライブラリ",
+            "5 デバイス",
+        ];
+        let w = |i: &[usize]| -> usize {
+            i.iter()
+                .map(|&k| Span::raw(format!(" {} ", labels[k])).width())
+                .sum()
+        };
+        // Wide enough: all, in order.
+        assert_eq!(visible_tabs(&labels, 0, 200), vec![0, 1, 2, 3, 4]);
+        for active in 0..5 {
+            for width in 0..=60u16 {
+                let v = visible_tabs(&labels, active, width);
+                assert!(v.windows(2).all(|p| p[0] < p[1]), "in order: {v:?}");
+                assert!(v.contains(&active), "active {active} at {width}: {v:?}");
+                // Whole tabs only, and they fit (unless the active tab alone is wider than the screen).
+                assert!(
+                    w(&v) <= width as usize || v == vec![active],
+                    "{active}/{width}: {v:?}"
+                );
+            }
+        }
+        // Dropped from the end, but not the active one.
+        assert_eq!(visible_tabs(&labels, 0, 30), vec![0, 1, 2]);
+        assert_eq!(
+            visible_tabs(&labels, 4, 20),
+            vec![4],
+            "only the active one fits"
+        );
+        assert_eq!(visible_tabs(&labels, 4, 30), vec![0, 1, 4]);
     }
 
     #[test]
