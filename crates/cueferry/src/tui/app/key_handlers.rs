@@ -163,6 +163,7 @@ impl App {
             }
             KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.input.clear();
+                self.input_cursor = 0;
                 self.edited_ms = Some(self.now_ms);
                 None
             }
@@ -179,14 +180,45 @@ impl App {
                 self.selected = self.selected.saturating_sub(1);
                 None
             }
+            KeyCode::Left => {
+                self.input_cursor = self.caret().saturating_sub(1);
+                None
+            }
+            KeyCode::Right => {
+                self.input_cursor = (self.caret() + 1).min(self.input.chars().count());
+                None
+            }
+            KeyCode::Home => {
+                self.input_cursor = 0;
+                None
+            }
+            KeyCode::End => {
+                self.input_cursor = self.input.chars().count();
+                None
+            }
             KeyCode::Backspace => {
-                self.input.pop();
-                self.edited_ms = Some(self.now_ms);
+                let caret = self.caret();
+                if caret > 0 {
+                    let from = self.byte_at(caret - 1);
+                    let to = self.byte_at(caret);
+                    self.input.replace_range(from..to, "");
+                    self.input_cursor = caret - 1;
+                    self.edited_ms = Some(self.now_ms);
+                }
+                None
+            }
+            KeyCode::Delete => {
+                let caret = self.caret();
+                if caret < self.input.chars().count() {
+                    let from = self.byte_at(caret);
+                    let to = self.byte_at(caret + 1);
+                    self.input.replace_range(from..to, "");
+                    self.edited_ms = Some(self.now_ms);
+                }
                 None
             }
             KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.input.push(c);
-                self.edited_ms = Some(self.now_ms);
+                self.insert_at_caret(c.encode_utf8(&mut [0; 4]));
                 None
             }
             _ => None,
@@ -273,6 +305,7 @@ impl App {
                 self.stacks[0] = Stack::default();
                 self.selected = 0;
                 self.mode = Mode::Input;
+                self.input_cursor = self.input.chars().count();
                 // The previous term stays, so it can be edited (Ctrl-U clears it).
                 self.edited_ms = None;
                 None
@@ -367,6 +400,14 @@ impl App {
             KeyCode::Char('P') if self.tab == Tab::Library && !self.list_open() => {
                 let p = self.playlists.get(self.selected)?;
                 Some(Cmd::Play(Some(format!("spotify:playlist:{}", p.id))))
+            }
+            // After a failed search, Enter on the Search tab sends it again.
+            KeyCode::Enter
+                if self.tab == Tab::Search
+                    && !self.list_open()
+                    && self.search_state() == SearchState::Failed =>
+            {
+                self.submit_search()
             }
             KeyCode::Enter if self.tab == Tab::Devices => {
                 let d = self.devices.get(self.selected)?;

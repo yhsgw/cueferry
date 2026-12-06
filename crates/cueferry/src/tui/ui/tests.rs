@@ -89,7 +89,7 @@ fn the_search_tab_shows_the_kinds_and_marks_the_selected_one() {
     term.draw(|f| draw(f, &a)).unwrap();
     let buf = term.backend().buffer().clone();
     // In the kind row (the start of the body), only the selected "Albums" is reversed.
-    let y = 5;
+    let y = 6;
     let marked: String = (0..100)
         .filter(|x| buf[(*x, y)].modifier.contains(Modifier::REVERSED))
         .map(|x| buf[(x, y)].symbol().to_string())
@@ -201,7 +201,7 @@ fn input_mode_shows_the_typed_query() {
     let mut a = app();
     a.mode = Mode::Input;
     a.input = "origa".into();
-    assert!(render(&a, 90, 20).contains("/origa"));
+    assert!(render(&a, 90, 20).contains("/ origa"));
 }
 
 #[test]
@@ -309,8 +309,8 @@ fn the_key_help_in_input_mode_lists_the_input_keys() {
     }
     assert!(!help.contains("space Play/Pause"), "{help}");
     assert!(
-        s.contains("/x"),
-        "the input field stays above the hints: {s}"
+        s.contains("/ x"),
+        "the input field stays above the results: {s}"
     );
 }
 
@@ -1055,4 +1055,82 @@ fn the_title_has_the_accent_the_second_line_is_dim_and_high_contrast_turns_both_
     // The filled part of the progress bar is black on white.
     let bar = style_at(&a, 100, 24, 0, 2);
     assert_eq!((bar.fg, bar.bg), (Some(Color::Black), Some(Color::White)));
+}
+
+// ---- The search field in the Search tab ----
+
+#[test]
+fn the_field_is_above_the_kinds_and_the_results_and_not_in_the_status_line() {
+    let mut a = app();
+    a.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    for c in "abc".chars() {
+        a.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    let s = render(&a, 100, 24);
+    let field = row_of(&s, "/ abc").expect(&s);
+    let kinds = row_of(&s, "Tracks").expect(&s);
+    assert_eq!(kinds, field + 1, "{s}");
+    let rows: Vec<&str> = s.lines().collect();
+    assert!(
+        !rows[rows.len() - 2].contains("abc"),
+        "the status line is for messages:\n{s}"
+    );
+}
+
+#[test]
+fn the_caret_is_a_reversed_cell_at_its_place() {
+    use ratatui::style::Modifier;
+    let mut a = app();
+    a.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    for c in "abc".chars() {
+        a.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    a.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+    let s = render(&a, 100, 24);
+    let y = row_of(&s, "/ abc").unwrap() as u16;
+    let reversed: String = (0..100)
+        .filter(|x| {
+            style_at(&a, 100, 24, *x, y)
+                .add_modifier
+                .contains(Modifier::REVERSED)
+        })
+        .map(|x| {
+            s.lines()
+                .nth(y as usize)
+                .unwrap()
+                .chars()
+                .nth(x as usize)
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(reversed, "c", "{s}");
+}
+
+#[test]
+fn the_empty_area_says_what_is_going_on() {
+    let mut a = app();
+    a.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    a.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    a.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(render(&a, 100, 24).contains("Searching"), "loading");
+    let id = a.last_search_id;
+    a.on_search_result(id, vec![]);
+    let s = render(&a, 100, 24);
+    assert!(s.contains("No results for \"x\""), "{s}");
+    a.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    a.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    a.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let id = a.last_search_id;
+    a.on_search_error(id, "boom".into());
+    let s = render(&a, 100, 24);
+    assert!(
+        s.contains("Search failed") && s.contains("Enter to retry"),
+        "{s}"
+    );
+}
+
+#[test]
+fn the_idle_hint_is_shown_before_any_search() {
+    let s = render(&app(), 100, 24);
+    assert!(s.contains("Press `/` to search"), "{s}");
 }

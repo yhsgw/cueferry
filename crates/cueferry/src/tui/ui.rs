@@ -1,7 +1,7 @@
 //! TUI drawing. It only reads the state (`App`) and does not change it.
 
 use super::actions::mode_hints;
-use super::app::{App, Kind, Link, Mode, Tab};
+use super::app::{App, Kind, Link, Mode, SearchState, Tab};
 use crate::diagnosis::Blocker;
 use cueferry_i18n::{t, ts};
 use ratatui::Frame;
@@ -433,10 +433,15 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
         Tab::Search => {
             let parts = Layout::default()
                 .direction(Direction::Vertical)
-                .constraints([Constraint::Length(1), Constraint::Min(0)])
+                .constraints([
+                    Constraint::Length(1),
+                    Constraint::Length(1),
+                    Constraint::Min(0),
+                ])
                 .split(area);
-            draw_kinds(f, app, parts[0]);
-            let area = parts[1];
+            draw_search_field(f, app, parts[0]);
+            draw_kinds(f, app, parts[1]);
+            let area = parts[2];
             let items: Vec<ListItem> = app
                 .results
                 .iter()
@@ -449,7 +454,15 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                     ListItem::new(s)
                 })
                 .collect();
-            render_list(f, area, items, app.selected, ts!("tui-press-to-search"));
+            let empty = match app.search_state() {
+                SearchState::Idle => ts!("tui-press-to-search").to_string(),
+                SearchState::Loading => ts!("tui-searching").to_string(),
+                SearchState::Empty => {
+                    t!("tui-search-empty", query = app.sent_query().unwrap_or(""))
+                }
+                SearchState::Failed => ts!("tui-search-retry").to_string(),
+            };
+            render_list(f, area, items, app.selected, &empty);
         }
         Tab::Devices => {
             let items: Vec<ListItem> = app
@@ -581,6 +594,30 @@ fn draw_list_view(f: &mut Frame, app: &App, view: &crate::tui::app::ListView, ar
 }
 
 /// The row for choosing the kind of search. The selected one is shown reversed.
+/// The search field, above the kinds and the results: `/ text`, and in typing mode a reversed cell for the caret.
+fn draw_search_field(f: &mut Frame, app: &App, area: Rect) {
+    let mut spans = vec![Span::styled(
+        "/ ",
+        Style::default().add_modifier(Modifier::DIM),
+    )];
+    if app.mode == Mode::Input {
+        let caret = app.caret();
+        let chars: Vec<char> = app.input.chars().collect();
+        let before: String = chars[..caret].iter().collect();
+        let at: String = chars.get(caret).map_or(" ".to_string(), |c| c.to_string());
+        let after: String = chars.iter().skip(caret + 1).collect();
+        spans.push(Span::raw(before));
+        spans.push(Span::styled(
+            at,
+            Style::default().add_modifier(Modifier::REVERSED),
+        ));
+        spans.push(Span::raw(after));
+    } else {
+        spans.push(Span::raw(app.input.clone()));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
 fn draw_kinds(f: &mut Frame, app: &App, area: Rect) {
     let mut spans: Vec<Span> = Vec::new();
     for k in Kind::ALL {
@@ -633,13 +670,6 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     if app.mode == Mode::Language && app.lang_env_set {
         f.render_widget(
             Paragraph::new(ts!("tui-language-env-note")).style(Style::default().fg(Color::Yellow)),
-            area,
-        );
-        return;
-    }
-    if app.mode == Mode::Input {
-        f.render_widget(
-            Paragraph::new(format!("/{}█   [{}]", app.input, app.kind.label())),
             area,
         );
         return;

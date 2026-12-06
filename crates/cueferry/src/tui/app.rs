@@ -149,6 +149,15 @@ pub struct Menu {
     pub selected: usize,
 }
 
+/// What the Search tab has to say when it has no results to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchState {
+    Idle,
+    Loading,
+    Empty,
+    Failed,
+}
+
 /// The state of the connection to `cueferryd`. While it is down, the display is shown as stale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Link {
@@ -358,6 +367,10 @@ pub struct App {
     pub tab: Tab,
     pub mode: Mode,
     pub input: String,
+    /// The caret in `input`, in characters (clamped to the length when used).
+    input_cursor: usize,
+    /// The last search failed (Enter sends it again).
+    search_failed: bool,
     pub results: Vec<Item>,
     /// The lists opened in the Search, Library, and Home tabs. Each tab keeps its own, so leaving and coming back finds them as they were.
     stacks: [Stack; 3],
@@ -432,6 +445,8 @@ impl App {
             tab: Tab::Search,
             mode: Mode::Normal,
             input: String::new(),
+            input_cursor: 0,
+            search_failed: false,
             results: Vec::new(),
             stacks: Default::default(),
             discovery: Vec::new(),
@@ -920,17 +935,15 @@ impl App {
             return;
         }
         self.search_pending = false;
+        self.search_failed = false;
         self.results = items;
         // The new results are what the Search tab shows now; lists opened from the older ones are closed.
         self.stacks[0] = Stack::default();
         if self.tab == Tab::Search {
             self.selected = 0;
         }
-        self.message = if self.results.is_empty() {
-            Some(ts!("tui-no-results").into())
-        } else {
-            None
-        };
+        // An empty answer is said in the list area (`SearchState::Empty`), not twice.
+        self.message = None;
     }
 
     /// Receive a search failure. A failure of an old search is ignored. A failed search can be redone with Enter.
@@ -939,6 +952,7 @@ impl App {
             return;
         }
         self.search_pending = false;
+        self.search_failed = true;
         self.sent = None;
         self.message = Some(t!("tui-search-failed", e = e));
     }
@@ -1003,6 +1017,67 @@ impl App {
         };
     }
 
+    pub fn search_state(&self) -> SearchState {
+        if self.search_failed {
+            SearchState::Failed
+        } else if self.search_pending {
+            SearchState::Loading
+        } else if self.sent.is_some() && self.results.is_empty() {
+            SearchState::Empty
+        } else {
+            SearchState::Idle
+        }
+    }
+
+    /// The term of the last search that was sent (for "No results for ...").
+    pub fn sent_query(&self) -> Option<&str> {
+        self.sent.as_ref().map(|(_, q)| q.as_str())
+    }
+
+    /// The caret, in characters, never past the end.
+    pub fn caret(&self) -> usize {
+        self.input_cursor.min(self.input.chars().count())
+    }
+
+    pub(super) fn byte_at(&self, chars: usize) -> usize {
+        self.input
+            .char_indices()
+            .nth(chars)
+            .map_or(self.input.len(), |(i, _)| i)
+    }
+
+    /// Insert text at the caret and move the caret after it.
+    pub(super) fn insert_at_caret(&mut self, text: &str) {
+        let at = self.byte_at(self.caret());
+        self.input.insert_str(at, text);
+        self.input_cursor = self.caret() + text.chars().count();
+        self.edited_ms = Some(self.now_ms);
+    }
+
+    /// A paste (bracketed paste) into the search field. Line breaks become spaces; outside the field it is ignored.
+    pub fn on_paste(&mut self, text: &str) {
+        if self.mode != Mode::Input {
+            return;
+        }
+        let one_line: String = text
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let one_line = one_line.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Keep a space that separates the paste from what is around it.
+        let lead = text.starts_with(char::is_whitespace) && !one_line.is_empty();
+        let trail = text.ends_with(char::is_whitespace) && !one_line.is_empty();
+        let mut out = String::new();
+        if lead {
+            out.push(' ');
+        }
+        out.push_str(&one_line);
+        if trail {
+            out.push(' ');
+        }
+        self.insert_at_caret(&out);
+    }
+
     /// Search with the current term and kind. If it is empty or the same as the last one, do not send.
     fn submit_search(&mut self) -> Option<Cmd> {
         self.edited_ms = None;
@@ -1012,6 +1087,7 @@ impl App {
         }
         self.last_search_id += 1;
         self.search_pending = true;
+        self.search_failed = false;
         self.message = Some(ts!("tui-searching").into());
         self.sent = Some((self.kind, query.clone()));
         Some(Cmd::Search {

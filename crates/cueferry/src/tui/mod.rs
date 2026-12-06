@@ -486,6 +486,7 @@ async fn toggle_favorite(client: &mut Client, uri: &str) -> Result<bool, String>
 struct TerminalGuard;
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
+        let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
         ratatui::restore();
     }
 }
@@ -506,6 +507,8 @@ fn load_keymap() -> Result<Option<keys::KeyMap>, String> {
 pub async fn run(socket: &Path) -> i32 {
     let mut terminal = ratatui::init();
     let _guard = TerminalGuard;
+    // A paste arrives as one event, not as typed keys (a failure only means a terminal without it).
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
     let (tx, mut rx) = mpsc::channel::<Msg>(64);
     let sub = tokio::spawn(subscription_task(socket.to_path_buf(), tx.clone()));
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>(32);
@@ -538,6 +541,10 @@ pub async fn run(socket: &Path) -> i32 {
                     {
                         break 0;
                     }
+                }
+                Some(Ok(Event::Paste(text))) => {
+                    app.now_ms = now_ms();
+                    app.on_paste(&text);
                 }
                 Some(Ok(_)) => {}
                 Some(Err(_)) | None => break 1,

@@ -623,11 +623,13 @@ fn tabs_cycle_and_can_be_selected_directly() {
 }
 
 #[test]
-fn empty_results_set_a_message() {
+fn empty_results_are_said_in_the_list_area_not_in_the_status_line() {
     let mut a = App::new();
     a.last_search_id = 1;
+    a.sent = Some((Kind::Track, "zz".into()));
     a.on_search_result(1, vec![]);
-    assert!(a.message.as_deref().unwrap().contains("No results"));
+    assert_eq!(a.search_state(), SearchState::Empty);
+    assert_eq!(a.message, None);
 }
 
 #[test]
@@ -2985,4 +2987,111 @@ fn nothing_is_asked_while_playback_works() {
     while let Some(cmd) = a.on_guide_tick() {
         assert!(!matches!(cmd, Cmd::Diagnose), "{cmd:?}");
     }
+}
+
+// ---- the search field: caret, paste, and what the Search tab says ----
+
+fn typing(text: &str) -> App {
+    let mut a = App::new();
+    a.now_ms = 1_000;
+    a.handle_key(key('/'));
+    for c in text.chars() {
+        a.handle_key(key(c));
+    }
+    a
+}
+
+#[test]
+fn the_caret_moves_and_typing_inserts_at_it() {
+    let mut a = typing("abd");
+    a.handle_key(code(KeyCode::Left));
+    a.handle_key(key('c'));
+    assert_eq!(a.input, "abcd");
+    a.handle_key(code(KeyCode::Home));
+    a.handle_key(key('_'));
+    assert_eq!(a.input, "_abcd");
+    a.handle_key(code(KeyCode::End));
+    a.handle_key(key('!'));
+    assert_eq!(a.input, "_abcd!");
+    // The ends do not wrap or panic.
+    a.handle_key(code(KeyCode::Right));
+    for _ in 0..20 {
+        a.handle_key(code(KeyCode::Left));
+    }
+    a.handle_key(key('<'));
+    assert_eq!(a.input, "<_abcd!");
+}
+
+#[test]
+fn backspace_and_delete_act_around_the_caret_in_characters() {
+    let mut a = typing("日本語");
+    a.handle_key(code(KeyCode::Left));
+    a.handle_key(code(KeyCode::Backspace));
+    assert_eq!(a.input, "日語");
+    a.handle_key(code(KeyCode::Delete));
+    assert_eq!(a.input, "日");
+    a.handle_key(code(KeyCode::Delete));
+    assert_eq!(a.input, "日", "nothing after the caret");
+    a.handle_key(code(KeyCode::Home));
+    a.handle_key(code(KeyCode::Backspace));
+    assert_eq!(a.input, "日", "nothing before the caret");
+}
+
+#[test]
+fn ctrl_u_clears_and_puts_the_caret_back_at_the_start() {
+    let mut a = typing("abc");
+    a.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert_eq!(a.input, "");
+    a.handle_key(key('x'));
+    assert_eq!(a.input, "x");
+}
+
+#[test]
+fn the_previous_term_stays_and_the_caret_starts_at_its_end() {
+    let mut a = typing("abc");
+    a.handle_key(code(KeyCode::Esc));
+    a.handle_key(key('/'));
+    a.handle_key(key('d'));
+    assert_eq!(a.input, "abcd");
+}
+
+#[test]
+fn a_paste_is_inserted_at_the_caret_as_one_line() {
+    let mut a = typing("ad");
+    a.handle_key(code(KeyCode::Left));
+    a.on_paste("b\r\nc\n");
+    assert_eq!(a.input, "ab c d");
+}
+
+#[test]
+fn a_paste_outside_the_field_is_ignored_and_a_paste_starts_the_incremental_search_timer() {
+    let mut a = App::new();
+    a.on_paste("zzz");
+    assert_eq!(a.input, "");
+    let mut a = typing("");
+    a.now_ms = 5_000;
+    a.on_paste("rise");
+    assert_eq!(a.input, "rise");
+    a.now_ms = 5_000 + DEBOUNCE_MS;
+    assert!(matches!(a.on_tick(), Some(Cmd::Search { .. })));
+}
+
+#[test]
+fn the_search_tab_tells_idle_loading_empty_and_failed_apart() {
+    let mut a = typing("zzz");
+    assert_eq!(a.search_state(), SearchState::Idle);
+    a.handle_key(code(KeyCode::Enter));
+    assert_eq!(a.search_state(), SearchState::Loading);
+    let id = a.last_search_id;
+    a.on_search_result(id, vec![]);
+    assert_eq!(a.search_state(), SearchState::Empty);
+    a.handle_key(key('/'));
+    a.handle_key(key('x'));
+    a.handle_key(code(KeyCode::Enter));
+    let id = a.last_search_id;
+    a.on_search_error(id, "boom".into());
+    assert_eq!(a.search_state(), SearchState::Failed);
+    a.handle_key(code(KeyCode::Enter));
+    // Enter after a failure sends the search again.
+    assert_eq!(a.search_state(), SearchState::Loading);
 }
