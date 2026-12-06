@@ -101,6 +101,10 @@ pub enum Problem {
 pub const SOURCES: &[(&str, &str)] = &[
     ("en", include_str!("../locales/en/cueferry.ftl")),
     ("ja", include_str!("../locales/ja/cueferry.ftl")),
+    ("ko", include_str!("../locales/ko/cueferry.ftl")),
+    ("es", include_str!("../locales/es/cueferry.ftl")),
+    ("de", include_str!("../locales/de/cueferry.ftl")),
+    ("fr", include_str!("../locales/fr/cueferry.ftl")),
 ];
 
 /// The embedded catalogs (built on first use).
