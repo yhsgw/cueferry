@@ -42,6 +42,11 @@ enum Msg {
     Diagnosis(Option<crate::diagnosis::Blocker>),
 }
 
+/// `CUEFERRY_CONTRAST=high` asks for the high-contrast look. Anything else is the normal look.
+fn high_contrast(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("high"))
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -510,6 +515,7 @@ pub async fn run(socket: &Path) -> i32 {
     let mut app = App::new();
     // Read once: the same rule as the startup detection (set and not blank).
     app.lang_env_set = std::env::var("CUEFERRY_LANG").is_ok_and(|v| !v.trim().is_empty());
+    app.high_contrast = high_contrast(std::env::var("CUEFERRY_CONTRAST").ok().as_deref());
     app.start_on_home();
     match load_keymap() {
         Ok(Some(m)) => app.keymap = m,
@@ -577,6 +583,12 @@ pub async fn run(socket: &Path) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_high_asks_for_the_high_contrast_look() {
+        assert!(high_contrast(Some("high")) && high_contrast(Some(" HIGH ")));
+        assert!(!high_contrast(None) && !high_contrast(Some("")) && !high_contrast(Some("1")));
+    }
+
     #[test]
     fn a_browse_title_shows_how_much_of_a_long_list_is_visible() {
         assert_eq!(super::browse_title("Box", 50, Some(120)), "Box (50/120)");

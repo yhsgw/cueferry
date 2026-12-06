@@ -89,7 +89,7 @@ fn the_search_tab_shows_the_kinds_and_marks_the_selected_one() {
     term.draw(|f| draw(f, &a)).unwrap();
     let buf = term.backend().buffer().clone();
     // In the kind row (the start of the body), only the selected "Albums" is reversed.
-    let y = 7;
+    let y = 5;
     let marked: String = (0..100)
         .filter(|x| buf[(*x, y)].modifier.contains(Modifier::REVERSED))
         .map(|x| buf[(x, y)].symbol().to_string())
@@ -100,7 +100,6 @@ fn the_search_tab_shows_the_kinds_and_marks_the_selected_one() {
 #[test]
 fn now_playing_shows_track_progress_and_options() {
     let s = render(&app(), 90, 20);
-    assert!(s.contains("Now Playing"), "{s}");
     assert!(s.contains("rise"));
     assert!(s.contains("Origa, B — OST"));
     assert!(s.contains("1:00 / 3:20"), "{s}");
@@ -108,7 +107,7 @@ fn now_playing_shows_track_progress_and_options() {
     assert!(s.contains("Volume 40%"));
     assert!(s.contains("Shuffle: on"));
     assert!(s.contains("Repeat: context"));
-    assert!(s.contains("[cueferry-soloist]"));
+    assert!(s.contains("Playing on cueferry-soloist"), "{s}");
 }
 
 #[test]
@@ -593,7 +592,7 @@ fn now_playing_shows_the_device_that_is_playing() {
     a.set_state(&st);
     a.link = Link::Connected;
     let s = render(&a, 100, 20);
-    assert!(s.contains("[Echo]"), "{s}");
+    assert!(s.contains("Playing on Echo"), "{s}");
     assert!(!s.contains("(inactive)"), "{s}");
 }
 #[test]
@@ -944,4 +943,116 @@ async fn the_guide_is_shown_in_japanese_and_stays_within_the_width() {
         }
     })
     .await;
+}
+
+// ---- The player area ----
+
+fn row_of(s: &str, needle: &str) -> Option<usize> {
+    s.lines().position(|l| l.contains(needle))
+}
+
+#[test]
+fn the_player_is_four_lines_on_a_tall_screen_three_on_a_medium_one_two_on_a_short_one() {
+    for (h, tabs_row) in [(24u16, 4usize), (18, 4), (17, 3), (12, 3), (11, 2), (6, 2)] {
+        let s = render(&app(), 100, h);
+        assert_eq!(row_of(&s, "1 Home"), Some(tabs_row), "H={h}:\n{s}");
+    }
+}
+
+#[test]
+fn the_player_has_no_box_and_the_list_gets_the_rows() {
+    let s = render(&app(), 100, 24);
+    assert!(!s.contains("Now Playing"), "{s}");
+    // The body (below the tabs) is 24 - 4 - 1 - 1 - 1 = 17 rows.
+    let tabs = row_of(&s, "1 Home").unwrap();
+    assert_eq!(24 - tabs - 1 - 1 - 1, 17);
+}
+
+#[test]
+fn the_title_is_first_then_artists_and_album_then_progress_then_where_it_plays() {
+    let s = render(&app(), 100, 24);
+    let rows: Vec<&str> = s.lines().collect();
+    assert!(rows[0].contains("rise"), "{s}");
+    assert!(rows[1].contains("Origa, B — OST"), "{s}");
+    assert!(rows[2].contains("1:00 / 3:20"), "{s}");
+    assert!(rows[3].contains("Playing on cueferry-soloist"), "{s}");
+    assert!(
+        rows[3].contains("Volume 40%") && rows[3].contains("Shuffle: on"),
+        "{s}"
+    );
+}
+
+#[test]
+fn the_wording_of_the_device_line_follows_the_state() {
+    let mut st = state();
+    st["status"] = json!("paused");
+    let mut a = App::new();
+    a.set_state(&st);
+    a.link = Link::Connected;
+    assert!(render(&a, 100, 24).contains("Paused on cueferry-soloist"));
+    st["status"] = json!("stopped");
+    a.set_state(&st);
+    let s = render(&a, 100, 24);
+    assert!(
+        s.contains("Device: cueferry-soloist") && !s.contains("Playing on"),
+        "{s}"
+    );
+    st["device_name"] = json!("");
+    a.set_state(&st);
+    assert!(render(&a, 100, 24).contains("Device: -"));
+}
+
+#[test]
+fn a_medium_screen_keeps_progress_and_drops_the_device_line() {
+    let s = render(&app(), 100, 14);
+    assert!(
+        s.contains("1:00 / 3:20") && !s.contains("Playing on"),
+        "{s}"
+    );
+}
+
+#[test]
+fn a_short_screen_keeps_the_title_and_the_progress() {
+    let s = render(&app(), 100, 10);
+    let rows: Vec<&str> = s.lines().collect();
+    assert!(
+        rows[0].contains("rise") && rows[1].contains("1:00 / 3:20"),
+        "{s}"
+    );
+}
+
+#[test]
+fn the_guide_keeps_both_of_its_lines_even_on_a_short_screen() {
+    let s = render(&blocked(Blocker::NotLoggedIn), 100, 10);
+    let rows: Vec<&str> = s.lines().collect();
+    assert!(
+        rows[0].contains("not logged in") || rows[0].contains("not"),
+        "{s}"
+    );
+    assert!(rows[1].contains("cueferry login"), "{s}");
+}
+
+fn style_at(app: &App, w: u16, h: u16, x: u16, y: u16) -> ratatui::style::Style {
+    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+    term.draw(|f| draw(f, app)).unwrap();
+    term.backend().buffer()[(x, y)].style()
+}
+
+#[test]
+fn the_title_has_the_accent_the_second_line_is_dim_and_high_contrast_turns_both_off() {
+    use ratatui::style::{Color, Modifier};
+    let mut a = app();
+    let title = style_at(&a, 100, 24, 0, 0);
+    assert_eq!(title.fg, Some(Color::Cyan));
+    assert!(title.add_modifier.contains(Modifier::BOLD));
+    let sub = style_at(&a, 100, 24, 0, 1);
+    assert!(sub.add_modifier.contains(Modifier::DIM), "{sub:?}");
+    a.high_contrast = true;
+    let title = style_at(&a, 100, 24, 0, 0);
+    assert_eq!(title.fg, Some(Color::White));
+    let sub = style_at(&a, 100, 24, 0, 1);
+    assert!(!sub.add_modifier.contains(Modifier::DIM), "{sub:?}");
+    // The filled part of the progress bar is black on white.
+    let bar = style_at(&a, 100, 24, 0, 2);
+    assert_eq!((bar.fg, bar.bg), (Some(Color::Black), Some(Color::White)));
 }

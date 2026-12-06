@@ -19,9 +19,9 @@ pub fn draw(f: &mut Frame, app: &App) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(6), // Now Playing
-            Constraint::Length(1), // tabs
-            Constraint::Min(1),    // body
+            Constraint::Length(player_height(f.area().height)), // the player
+            Constraint::Length(1),                              // tabs
+            Constraint::Min(1),                                 // body
             Constraint::Length(1), // status line (message, input field)
             Constraint::Length(1), // key hints (one row of context)
         ])
@@ -254,20 +254,27 @@ fn guide_text(b: Blocker) -> (String, String) {
     (what.to_string(), next.to_string())
 }
 
+/// How many lines the player gets: title, artists and album, progress, and where it plays. A short screen gives lines back to the list.
+fn player_height(screen_height: u16) -> u16 {
+    match screen_height {
+        18.. => 4,
+        12..=17 => 3,
+        _ => 2,
+    }
+}
+
 fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(" Now Playing ");
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    if inner.height == 0 || inner.width == 0 {
+    if area.height == 0 || area.width == 0 {
         return;
     }
     let lines = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1); 4])
-        .split(inner);
+        .constraints(vec![Constraint::Length(1); area.height as usize])
+        .split(area);
     let v = &app.view;
+    let contrast = app.high_contrast;
+    // One accent. The high-contrast look uses white and no dim text.
+    let accent = if contrast { Color::White } else { Color::Cyan };
     // Something blocks playback: say what and the next step, instead of a stale track.
     let guide = app.blocker.map(guide_text);
     let (title, sub) = match &v.track {
@@ -294,10 +301,14 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
             .fg(Color::Yellow)
             .add_modifier(Modifier::BOLD)
     } else {
-        Style::default().add_modifier(Modifier::BOLD)
+        Style::default().fg(accent).add_modifier(Modifier::BOLD)
+    };
+    let sub_style = if contrast || guide.is_some() {
+        Style::default()
+    } else {
+        Style::default().add_modifier(Modifier::DIM)
     };
     f.render_widget(Paragraph::new(Span::styled(title, title_style)), lines[0]);
-    f.render_widget(Paragraph::new(sub), lines[1]);
 
     let pos = app.position_now();
     let dur = v.track.as_ref().map_or(0, |t| t.duration_ms);
@@ -306,14 +317,40 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
     } else {
         (pos as f64 / dur as f64).clamp(0.0, 1.0)
     };
-    f.render_widget(
-        Gauge::default()
-            .ratio(ratio)
-            .label(format!("{} / {}", mmss(pos), mmss(dur)))
-            .gauge_style(Style::default().fg(Color::Green)),
-        lines[2],
-    );
+    let gauge = |f: &mut Frame, rect: Rect| {
+        let style = if contrast {
+            Style::default().fg(Color::Black).bg(Color::White)
+        } else {
+            Style::default().fg(accent)
+        };
+        f.render_widget(
+            Gauge::default()
+                .ratio(ratio)
+                .label(format!("{} / {}", mmss(pos), mmss(dur)))
+                .gauge_style(style),
+            rect,
+        );
+    };
+    if lines.len() < 2 {
+        return;
+    }
+    // With two lines the guide keeps both of them; otherwise the second line is the progress.
+    if lines.len() == 2 && guide.is_none() {
+        gauge(f, lines[1]);
+        return;
+    }
+    f.render_widget(Paragraph::new(Span::styled(sub, sub_style)), lines[1]);
+    if lines.len() > 2 {
+        gauge(f, lines[2]);
+    }
+    if lines.len() > 3 {
+        f.render_widget(Paragraph::new(player_status(app)), lines[3]);
+    }
+}
 
+/// Where it plays and the playback options: `▶ Playing on Kitchen  Volume 40%  Shuffle: on  Repeat: off`.
+fn player_status(app: &App) -> String {
+    let v = &app.view;
     let icon = match v.status.as_str() {
         "playing" => "▶",
         "paused" => "⏸",
@@ -325,31 +362,34 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
         "track" => ts!("tui-repeat-track"),
         _ => ts!("tui-repeat-off"),
     };
-    let active = if v.is_active {
-        ""
+    let device = if v.device_name.is_empty() {
+        "-"
     } else {
-        ts!("tui-device-inactive")
+        &v.device_name
     };
-    f.render_widget(
-        Paragraph::new(t!(
-            "tui-status-line",
-            icon = icon,
-            volume = v.volume,
-            shuffle = if v.shuffle {
-                ts!("cmd-on")
-            } else {
-                ts!("cmd-off")
-            },
-            repeat = repeat,
-            device_name = if v.device_name.is_empty() {
-                "-"
-            } else {
-                &v.device_name
-            },
-            active = active
-        )),
-        lines[3],
-    );
+    // Only a playing track "plays on" a device; a paused or stopped one is not said to.
+    let place = match v.status.as_str() {
+        "playing" => t!("tui-playing-on", device = device),
+        "paused" => t!("tui-paused-on", device = device),
+        _ => t!("tui-output-on", device = device),
+    };
+    t!(
+        "tui-status-line",
+        icon = icon,
+        place = place,
+        active = if v.is_active {
+            ""
+        } else {
+            ts!("tui-device-inactive")
+        },
+        volume = v.volume,
+        shuffle = if v.shuffle {
+            ts!("cmd-on")
+        } else {
+            ts!("cmd-off")
+        },
+        repeat = repeat
+    )
 }
 
 /// The tabs (indexes into `labels`) that fit in `width`. Whole tabs are dropped, from the end, but never the active one.

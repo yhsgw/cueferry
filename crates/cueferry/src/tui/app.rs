@@ -402,6 +402,8 @@ pub struct App {
     liked_asked: Option<String>,
     /// What blocks playback, if something does (the setup guide). Set by `on_diagnosis`, dropped when things work again.
     pub blocker: Option<Blocker>,
+    /// The high-contrast look (`CUEFERRY_CONTRAST=high`): no dim text, black on white for the progress bar.
+    pub high_contrast: bool,
     /// A diagnosis is in flight.
     diagnosing: bool,
     /// When the last diagnosis was asked for (`now_ms`).
@@ -455,6 +457,7 @@ impl App {
             liked: None,
             liked_asked: None,
             blocker: None,
+            high_contrast: false,
             diagnosing: false,
             diagnosed_ms: None,
             message: None,
