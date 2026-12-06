@@ -337,6 +337,8 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             );
             let empty = if app.home_loading() {
                 ts!("tui-home-loading")
+            } else if app.home_failed() {
+                ts!("tui-home-retry")
             } else {
                 ts!("tui-home-empty")
             };
@@ -892,6 +894,8 @@ mod tests {
         f.start_on_home();
         f.on_home(Err("boom".into()));
         let failed = render(&f, 100, 20);
+        assert!(failed.contains("1 で再取得"), "{failed}");
+        assert!(!failed.contains("まだ再生履歴がありません"), "{failed}");
         assert!(failed.contains("ミックス"), "{failed}");
         assert!(!failed.contains("読み込み中"), "{failed}");
         let mut r = app();

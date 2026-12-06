@@ -108,6 +108,7 @@ tui-playlists-failed = Cannot get the playlists: { $e }
 tui-home-failed = Cannot get the home list: { $e }
 tui-home-empty = No play history yet. Press m for your mix.
 tui-home-guide = m Mix · t Top artists · d Not played lately · w New releases
+tui-home-retry = Could not load. Press 1 to retry.
 tui-home-loading = Loading…
 tui-opened-playlist = Playlist: { $name }
 tui-opened-album = Album: { $name }

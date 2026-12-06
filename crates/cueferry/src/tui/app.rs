@@ -537,6 +537,10 @@ impl App {
             Ok(items) => {
                 self.home = items;
                 self.home_loaded_ms = Some(self.now_ms);
+                // The error of the failed fetch is out of date now.
+                if self.home_failed {
+                    self.message = None;
+                }
                 self.home_failed = false;
                 // Adjust only the cursor of the tab being shown.
                 if self.tab == Tab::Home && !self.list_open() {
@@ -1774,6 +1778,20 @@ mod tests {
         a.handle_key(key('/'));
         assert_eq!(a.tab, Tab::Search);
         assert_eq!(a.mode, Mode::Input);
+    }
+
+    #[test]
+    fn a_successful_retry_clears_the_home_error() {
+        let mut a = App::new();
+        a.start_on_home();
+        a.on_home(Err("boom".into()));
+        assert!(a.message.as_deref().is_some_and(|m| m.contains("boom")));
+        a.on_home(Ok(vec![]));
+        assert_eq!(a.message, None, "the old error is gone");
+        // A message that is not about Home stays.
+        a.message = Some("other".into());
+        a.on_home(Ok(vec![]));
+        assert_eq!(a.message.as_deref(), Some("other"));
     }
 
     #[test]
