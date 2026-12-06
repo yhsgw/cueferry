@@ -1871,6 +1871,29 @@ mod tests {
     }
 
     #[test]
+    fn a_cached_home_list_also_supersedes_a_search_in_flight() {
+        let mut a = App::new();
+        a.tab = Tab::Home;
+        a.on_home(Ok(albums()));
+        // Prime the cache of the mix, then go back to the Home root.
+        let (token, kind) = open_home_list(&mut a, 'm');
+        a.on_browse_albums(token, kind, "", Ok(items()), Some(mix_albums()));
+        a.handle_key(code(KeyCode::Esc));
+        let id = search_abc(&mut a);
+        a.handle_key(key('1'));
+        // `m` shows the cached list at once (no request), which still supersedes the search.
+        assert_eq!(a.handle_key(key('m')), None);
+        assert!(a.list_open());
+        a.on_search_result(id, items());
+        assert!(a.results.is_empty(), "the old search is ignored");
+        a.handle_key(key('/'));
+        assert!(
+            matches!(a.handle_key(code(KeyCode::Enter)), Some(Cmd::Search { .. })),
+            "the same term is sent again"
+        );
+    }
+
+    #[test]
     fn quit_keys() {
         let mut a = App::new();
         assert_eq!(a.handle_key(key('q')), Some(Cmd::Quit));
