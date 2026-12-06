@@ -849,3 +849,76 @@ async fn the_status_line_tells_that_cueferry_lang_wins_only_when_it_is_set() {
     })
     .await;
 }
+
+// ---- The setup guide ----
+
+use crate::diagnosis::Blocker;
+
+fn blocked(b: Blocker) -> App {
+    let mut a = App::new();
+    a.blocker = Some(b);
+    a
+}
+
+#[test]
+fn each_blocker_shows_what_is_wrong_and_the_next_step() {
+    let cases = [
+        (Blocker::DaemonDown, "systemctl --user start cueferryd"),
+        (Blocker::ClientIdUnset, "client_id.txt"),
+        (Blocker::NotLoggedIn, "cueferry login"),
+        (Blocker::LoginUnverifiable, "keyring"),
+        (Blocker::ScopesMissing, "cueferry login"),
+        (Blocker::SoloistExpired, "new Soloist"),
+        (Blocker::SoloistCrashed, "journalctl"),
+        (Blocker::BackendDisconnected, "cueferry doctor"),
+    ];
+    let mut seen = Vec::new();
+    for (b, step) in cases {
+        let s = render(&blocked(b), 100, 20);
+        assert!(s.contains(step), "{b:?}: {s}");
+        assert!(s.contains("Next:"), "{b:?}: {s}");
+        assert!(!seen.contains(&s), "{b:?} looks like another blocker");
+        seen.push(s);
+    }
+}
+
+#[test]
+fn the_guide_replaces_a_stale_track_and_goes_away_with_the_blocker() {
+    let mut a = app();
+    a.blocker = Some(Blocker::NotLoggedIn);
+    let s = render(&a, 100, 20);
+    assert!(s.contains("cueferry login"), "{s}");
+    assert!(
+        !s.contains("rise"),
+        "the old track is not shown next to the guide:\n{s}"
+    );
+    a.blocker = None;
+    let s = render(&a, 100, 20);
+    assert!(s.contains("rise") && !s.contains("Next:"), "{s}");
+}
+
+#[test]
+fn the_guide_does_not_panic_on_tiny_terminals() {
+    let a = blocked(Blocker::ClientIdUnset);
+    for (w, h) in [(1, 1), (10, 3), (20, 5), (5, 40), (200, 2), (40, 8)] {
+        let _ = render(&a, w, h);
+    }
+}
+
+#[tokio::test]
+async fn the_guide_is_shown_in_japanese_and_stays_within_the_width() {
+    with_lang(Lang::JA, async {
+        for b in [
+            Blocker::DaemonDown,
+            Blocker::ClientIdUnset,
+            Blocker::NotLoggedIn,
+        ] {
+            let s = render(&blocked(b), 40, 12);
+            assert!(!s.contains("Next:"), "{b:?} is not translated:\n{s}");
+            for line in s.lines() {
+                assert!(Span::raw(line.to_string()).width() <= 40, "{line}");
+            }
+        }
+    })
+    .await;
+}

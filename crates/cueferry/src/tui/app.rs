@@ -1,5 +1,6 @@
 //! TUI state and key handling. Independent of the terminal (unit-testable).
 
+use crate::diagnosis::Blocker;
 use crate::view::View;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use cueferry_i18n::{t, ts};
@@ -110,6 +111,8 @@ pub const VOLUME_STEP: i8 = 1;
 
 /// The wait (milliseconds) from when typing stops until a search is sent.
 pub const DEBOUNCE_MS: u64 = 400;
+/// How long to wait before asking again why playback is blocked (milliseconds).
+const DIAGNOSE_EVERY_MS: u64 = 5_000;
 /// Wait before fetching the device list again after the playback target changes, and how many extra tries a stale list gets.
 const DEVICE_RELOAD_MS: u64 = 500;
 /// How long the Home list is kept before it is fetched again (milliseconds).
@@ -231,6 +234,8 @@ pub enum Cmd {
     LoadDevices,
     /// On entering the Home tab, fetch the recently played albums.
     LoadHome,
+    /// Find out what blocks playback (the setup guide).
+    Diagnose,
     /// Switch the playback target to the device given by name.
     UseDevice(String),
     /// Open a playlist's contents.
@@ -395,6 +400,12 @@ pub struct App {
     liked: Option<(String, bool)>,
     /// The URI of the track last asked about for favorite status (so the same track is not asked again).
     liked_asked: Option<String>,
+    /// What blocks playback, if something does (the setup guide). Set by `on_diagnosis`, dropped when things work again.
+    pub blocker: Option<Blocker>,
+    /// A diagnosis is in flight.
+    diagnosing: bool,
+    /// When the last diagnosis was asked for (`now_ms`).
+    diagnosed_ms: Option<u64>,
     /// The latest result or error to display.
     pub message: Option<String>,
     pub now_ms: u64,
@@ -443,6 +454,9 @@ impl App {
             picker: None,
             liked: None,
             liked_asked: None,
+            blocker: None,
+            diagnosing: false,
+            diagnosed_ms: None,
             message: None,
             now_ms: 0,
             keymap: super::keys::KeyMap::default(),
@@ -926,6 +940,23 @@ impl App {
         self.message = Some(t!("tui-search-failed", e = e));
     }
 
+    /// Receive the passing of time for the setup guide: ask why playback is blocked, at most once in a while and one at a time.
+    /// It is separate from `on_tick` so that the other timers do not depend on it.
+    pub fn on_guide_tick(&mut self) -> Option<Cmd> {
+        if !self.playback_blocked() {
+            self.blocker = None;
+        } else if !self.diagnosing
+            && self
+                .diagnosed_ms
+                .is_none_or(|at| self.now_ms.saturating_sub(at) >= DIAGNOSE_EVERY_MS)
+        {
+            self.diagnosing = true;
+            self.diagnosed_ms = Some(self.now_ms);
+            return Some(Cmd::Diagnose);
+        }
+        None
+    }
+
     /// Receive the passing of time. When typing has paused for `DEBOUNCE_MS`, send the search.
     pub fn on_tick(&mut self) -> Option<Cmd> {
         if let Some(at) = self.devices_reload_at
@@ -952,6 +983,21 @@ impl App {
             return None;
         }
         self.submit_search()
+    }
+
+    /// The screen cannot play: the daemon does not answer, or Soloist is not connected. Only then is the cause looked up.
+    fn playback_blocked(&self) -> bool {
+        self.link == Link::Disconnected || !self.view.backend_connected
+    }
+
+    /// The answer to `Cmd::Diagnose`. An answer that arrives after things recovered is dropped.
+    pub fn on_diagnosis(&mut self, blocker: Option<Blocker>) {
+        self.diagnosing = false;
+        self.blocker = if self.playback_blocked() {
+            blocker
+        } else {
+            None
+        };
     }
 
     /// Search with the current term and kind. If it is empty or the same as the last one, do not send.

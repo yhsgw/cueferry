@@ -217,6 +217,22 @@ tui-playlists-none = プレイリストがありません
 tui-kind-hint = { "  " }[ ] で種別を切り替え
 tui-banner-disconnected = [切断] cueferryd に接続できません。表示は古い情報です{ " " }
 tui-banner-no-backend = [Soloist 未接続]{ " " }
+tui-guide-daemon-down = cueferryd が動いていません。
+tui-guide-daemon-down-next = 次の一手: systemctl --user start cueferryd(README「サービスとして動かす」)
+tui-guide-client-id = Client ID が未設定です。
+tui-guide-client-id-next = 次の一手: ~/.config/cueferry/client_id.txt(モード 600)に保存、または CUEFERRY_CLIENT_ID を設定
+tui-guide-login = Spotify にログインしていません。
+tui-guide-login-next = 次の一手: `cueferry login` を実行し、ブラウザで承認
+tui-guide-login-unverifiable = ログインの状態を確認できません。
+tui-guide-login-unverifiable-next = 次の一手: キーリングの解除とネットワークを確認し、`cueferry doctor` を実行
+tui-guide-scopes = 権限が足りません。
+tui-guide-scopes-next = 次の一手: もう一度 `cueferry login` を実行し、ブラウザで承認
+tui-guide-soloist-expired = Soloist のビルドが期限切れです。
+tui-guide-soloist-expired-next = 次の一手: 新しい Soloist を入れ、cueferryd を再起動
+tui-guide-soloist-crashed = Soloist が止まり、再起動を待っています。
+tui-guide-soloist-crashed-next = 次の一手: `journalctl --user -u cueferryd` を見るか、`cueferry doctor` を実行
+tui-guide-backend = Soloist に接続できていません。
+tui-guide-backend-next = 次の一手: `cueferry doctor` を実行。Soloist の導入とペアリングが必要(README の手順 2〜4)
 
 ## Spotify Web API errors
 

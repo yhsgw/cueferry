@@ -218,6 +218,22 @@ tui-playlists-none = No playlists
 tui-kind-hint = { "  " }[ ] switches the kind
 tui-banner-disconnected = [Disconnected] Cannot connect to cueferryd. The display may be stale{ " " }
 tui-banner-no-backend = [Soloist not connected]{ " " }
+tui-guide-daemon-down = cueferryd is not running.
+tui-guide-daemon-down-next = Next: systemctl --user start cueferryd (README: Running as a service)
+tui-guide-client-id = No Client ID is set.
+tui-guide-client-id-next = Next: save it in ~/.config/cueferry/client_id.txt (mode 600), or set CUEFERRY_CLIENT_ID
+tui-guide-login = You are not logged in to Spotify.
+tui-guide-login-next = Next: run `cueferry login` and approve in the browser
+tui-guide-login-unverifiable = The login state cannot be checked.
+tui-guide-login-unverifiable-next = Next: unlock the keyring and check the network, then run `cueferry doctor`
+tui-guide-scopes = Some permissions are missing.
+tui-guide-scopes-next = Next: run `cueferry login` again and approve in the browser
+tui-guide-soloist-expired = The Soloist build has expired.
+tui-guide-soloist-expired-next = Next: install a new Soloist build, then restart cueferryd
+tui-guide-soloist-crashed = Soloist stopped and is restarting.
+tui-guide-soloist-crashed-next = Next: see `journalctl --user -u cueferryd`, or run `cueferry doctor`
+tui-guide-backend = Soloist is not connected.
+tui-guide-backend-next = Next: run `cueferry doctor`; Soloist must be installed and paired (README steps 2-4)
 
 ## Spotify Web API errors
 

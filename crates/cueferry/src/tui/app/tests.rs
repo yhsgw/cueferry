@@ -2935,3 +2935,54 @@ fn p_never_sends_a_uri_the_daemon_would_refuse() {
     a.handle_key(key('j'));
     assert_eq!(a.handle_key(key('P')), None);
 }
+
+// ---- the setup guide (one blocker, asked for only when something is wrong) ----
+
+#[test]
+fn a_diagnosis_is_asked_for_while_disconnected_and_then_not_again_at_once() {
+    let mut a = App::new();
+    a.now_ms = 10_000;
+    assert_eq!(a.on_guide_tick(), Some(Cmd::Diagnose));
+    assert_eq!(a.on_guide_tick(), None, "one in flight at a time");
+    a.on_diagnosis(Some(crate::diagnosis::Blocker::DaemonDown));
+    a.now_ms = 10_500;
+    assert_eq!(a.on_guide_tick(), None, "not again right away");
+    a.now_ms = 16_000;
+    assert_eq!(
+        a.on_guide_tick(),
+        Some(Cmd::Diagnose),
+        "asked again after a pause"
+    );
+}
+
+#[test]
+fn the_blocker_is_kept_while_things_are_still_wrong_and_dropped_when_they_are_not() {
+    let mut a = App::new();
+    a.now_ms = 10_000;
+    let _ = a.on_guide_tick();
+    a.on_diagnosis(Some(crate::diagnosis::Blocker::NotLoggedIn));
+    assert_eq!(a.blocker, Some(crate::diagnosis::Blocker::NotLoggedIn));
+    // The daemon is back and Soloist is connected: the guide goes away without another request.
+    a.set_state(&playing_state());
+    a.link = Link::Connected;
+    a.now_ms = 11_000;
+    let _ = a.on_guide_tick();
+    assert_eq!(a.blocker, None);
+}
+
+#[test]
+fn a_late_diagnosis_does_not_bring_back_a_guide_after_recovery() {
+    let mut a = app_playing();
+    a.on_diagnosis(Some(crate::diagnosis::Blocker::DaemonDown));
+    assert_eq!(a.blocker, None, "everything works now: the answer is stale");
+}
+
+#[test]
+fn nothing_is_asked_while_playback_works() {
+    let mut a = app_playing();
+    a.now_ms = 100_000;
+    // `app_playing` has a track, so the favorite check goes first; after it there is nothing else to ask.
+    while let Some(cmd) = a.on_guide_tick() {
+        assert!(!matches!(cmd, Cmd::Diagnose), "{cmd:?}");
+    }
+}

@@ -38,6 +38,8 @@ enum Msg {
     Home(Result<Vec<Item>, String>),
     /// The answer to whether a track is a favorite (the track URI, whether it is a favorite).
     Liked(String, bool),
+    /// What blocks playback, if the diagnosis found something.
+    Diagnosis(Option<crate::diagnosis::Blocker>),
 }
 
 fn now_ms() -> u64 {
@@ -158,6 +160,24 @@ fn spawn_load_home(socket: &Path, tx: mpsc::Sender<Msg>) {
             .map(|v| items_of(&v))
             .map_err(|e| e.to_string());
         let _ = tx.send(Msg::Home(r)).await;
+    });
+}
+
+/// Find out what blocks playback: ask the daemon for its status (the same answer `cueferry doctor` uses) and look at the settings.
+fn spawn_diagnose(socket: &Path, tx: mpsc::Sender<Msg>) {
+    let socket = socket.to_path_buf();
+    tokio::spawn(async move {
+        let status = Client::new(socket)
+            .read("system.status", json!({}))
+            .await
+            .ok();
+        let settings = cueferry_proto::config::inspect_with(&cueferry_proto::config::process_env);
+        let _ = tx
+            .send(Msg::Diagnosis(crate::diagnosis::diagnose(
+                status.as_ref(),
+                &settings,
+            )))
+            .await;
     });
 }
 
@@ -317,6 +337,7 @@ fn dispatch(
         Cmd::LoadPlaylists => spawn_load_playlists(socket, tx.clone()),
         Cmd::LoadDevices => spawn_load_devices(socket, tx.clone()),
         Cmd::LoadHome => spawn_load_home(socket, tx.clone()),
+        Cmd::Diagnose => spawn_diagnose(socket, tx.clone()),
         Cmd::CheckLiked(uri) => spawn_check_liked(socket, uri, tx.clone()),
         Cmd::OpenPlaylist { token, id, name } => {
             spawn_open_playlist(socket, token, id, name, tx.clone())
@@ -391,6 +412,7 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             | Cmd::LoadPlaylists
             | Cmd::LoadDevices
             | Cmd::LoadHome
+            | Cmd::Diagnose
             | Cmd::UseDevice(_)
             | Cmd::OpenPlaylist { .. }
             | Cmd::OpenBrowse { .. } => {
@@ -532,6 +554,7 @@ pub async fn run(socket: &Path) -> i32 {
                 Msg::BrowseItems(token, kind, name, r, albums) => {
                     app.on_browse_albums(token, kind, &name, r, albums)
                 }
+                Msg::Diagnosis(b) => app.on_diagnosis(b),
                 Msg::Liked(uri, saved) => app.on_liked(&uri, saved),
                 Msg::Search(id, Ok(items)) => app.on_search_result(id, items),
                 Msg::Search(id, Err(e)) => app.on_search_error(id, e),
@@ -541,6 +564,9 @@ pub async fn run(socket: &Path) -> i32 {
         // If the input has paused, send the search (incremental search).
         app.now_ms = now_ms();
         if let Some(cmd) = app.on_tick() {
+            dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
+        }
+        if let Some(cmd) = app.on_guide_tick() {
             dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
         }
     };

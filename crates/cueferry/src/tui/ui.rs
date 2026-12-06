@@ -2,6 +2,7 @@
 
 use super::actions::mode_hint_rows;
 use super::app::{App, Kind, Link, Mode, Tab};
+use crate::diagnosis::Blocker;
 use cueferry_i18n::{t, ts};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -210,6 +211,33 @@ fn draw_help(f: &mut Frame, app: &App, area: Rect) {
     }
 }
 
+/// What is wrong and the next step, for the setup guide.
+fn guide_text(b: Blocker) -> (String, String) {
+    let (what, next) = match b {
+        Blocker::DaemonDown => (
+            ts!("tui-guide-daemon-down"),
+            ts!("tui-guide-daemon-down-next"),
+        ),
+        Blocker::ClientIdUnset => (ts!("tui-guide-client-id"), ts!("tui-guide-client-id-next")),
+        Blocker::NotLoggedIn => (ts!("tui-guide-login"), ts!("tui-guide-login-next")),
+        Blocker::LoginUnverifiable => (
+            ts!("tui-guide-login-unverifiable"),
+            ts!("tui-guide-login-unverifiable-next"),
+        ),
+        Blocker::ScopesMissing => (ts!("tui-guide-scopes"), ts!("tui-guide-scopes-next")),
+        Blocker::SoloistExpired => (
+            ts!("tui-guide-soloist-expired"),
+            ts!("tui-guide-soloist-expired-next"),
+        ),
+        Blocker::SoloistCrashed => (
+            ts!("tui-guide-soloist-crashed"),
+            ts!("tui-guide-soloist-crashed-next"),
+        ),
+        Blocker::BackendDisconnected => (ts!("tui-guide-backend"), ts!("tui-guide-backend-next")),
+    };
+    (what.to_string(), next.to_string())
+}
+
 fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
@@ -224,7 +252,10 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
         .constraints([Constraint::Length(1); 4])
         .split(inner);
     let v = &app.view;
+    // Something blocks playback: say what and the next step, instead of a stale track.
+    let guide = app.blocker.map(guide_text);
     let (title, sub) = match &v.track {
+        _ if guide.is_some() => guide.clone().unwrap_or_default(),
         Some(t) => {
             let mut s = t.artists.join(", ");
             if let Some(a) = &t.album {
@@ -242,13 +273,14 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
         }
         None => (ts!("tui-not-playing").to_string(), String::new()),
     };
-    f.render_widget(
-        Paragraph::new(Span::styled(
-            title,
-            Style::default().add_modifier(Modifier::BOLD),
-        )),
-        lines[0],
-    );
+    let title_style = if guide.is_some() {
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().add_modifier(Modifier::BOLD)
+    };
+    f.render_widget(Paragraph::new(Span::styled(title, title_style)), lines[0]);
     f.render_widget(Paragraph::new(sub), lines[1]);
 
     let pos = app.position_now();
