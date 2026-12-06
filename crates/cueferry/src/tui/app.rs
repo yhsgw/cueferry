@@ -434,6 +434,9 @@ impl Default for App {
     }
 }
 
+/// Rows moved by PageUp / PageDown.
+const PAGE_ROWS: usize = 10;
+
 impl App {
     pub fn new() -> Self {
         Self {
@@ -1073,6 +1076,11 @@ impl App {
                 self.mode = Mode::Normal;
                 self.submit_search()
             }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.input.clear();
+                self.edited_ms = Some(self.now_ms);
+                None
+            }
             KeyCode::Tab => self.change_kind(true),
             KeyCode::BackTab => self.change_kind(false),
             // While typing, the user can move over the results.
@@ -1175,7 +1183,7 @@ impl App {
                 self.stacks[0] = Stack::default();
                 self.selected = 0;
                 self.mode = Mode::Input;
-                self.input.clear();
+                // The previous term stays, so it can be edited (Ctrl-U clears it).
                 self.edited_ms = None;
                 None
             }
@@ -1218,6 +1226,22 @@ impl App {
             }
             KeyCode::Char('k') | KeyCode::Up => {
                 self.selected = self.selected.saturating_sub(1);
+                None
+            }
+            KeyCode::PageDown => {
+                self.selected = (self.selected + PAGE_ROWS).min(self.list_len().saturating_sub(1));
+                None
+            }
+            KeyCode::PageUp => {
+                self.selected = self.selected.saturating_sub(PAGE_ROWS);
+                None
+            }
+            KeyCode::Home => {
+                self.selected = 0;
+                None
+            }
+            KeyCode::End => {
+                self.selected = self.list_len().saturating_sub(1);
                 None
             }
             // In the library, play the playlist (one whose contents cannot be read can still be played).
@@ -1583,6 +1607,45 @@ mod tests {
             assert_eq!(a.handle_key(k), None, "Ctrl-{c} must not act as {c}");
         }
         assert_eq!(a.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn home_end_and_page_keys_move_the_cursor_and_stop_at_the_ends() {
+        let mut a = app_with_queue(25);
+        a.handle_key(code(KeyCode::PageDown));
+        assert_eq!(a.selected, 10);
+        a.handle_key(code(KeyCode::PageDown));
+        a.handle_key(code(KeyCode::PageDown));
+        assert_eq!(a.selected, 24, "stops at the last row");
+        a.handle_key(code(KeyCode::PageUp));
+        assert_eq!(a.selected, 14);
+        a.handle_key(code(KeyCode::Home));
+        assert_eq!(a.selected, 0);
+        a.handle_key(code(KeyCode::PageUp));
+        assert_eq!(a.selected, 0, "stops at the first row");
+        a.handle_key(code(KeyCode::End));
+        assert_eq!(a.selected, 24);
+        let mut empty = App::new();
+        empty.handle_key(code(KeyCode::End));
+        assert_eq!(empty.selected, 0);
+    }
+
+    #[test]
+    fn slash_keeps_the_last_term_for_editing_and_ctrl_u_clears_it() {
+        let mut a = App::new();
+        a.handle_key(key('/'));
+        for c in "abc".chars() {
+            a.handle_key(key(c));
+        }
+        a.handle_key(code(KeyCode::Esc));
+        a.handle_key(key('/'));
+        assert_eq!(a.input, "abc", "the previous term is kept");
+        a.handle_key(code(KeyCode::Backspace));
+        a.handle_key(key('d'));
+        assert_eq!(a.input, "abd");
+        a.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(a.input, "");
+        assert_eq!(a.mode, Mode::Input);
     }
 
     #[test]
@@ -2534,6 +2597,7 @@ mod tests {
     fn searched_then_opened_album(a: &mut App) -> Vec<Item> {
         a.kind = Kind::Album;
         a.input = "q".into();
+        a.sent = Some((Kind::Album, "q".into())); // as a real search records it
         a.last_search_id = 1;
         a.on_search_result(1, items());
         let before = a.results.clone();
