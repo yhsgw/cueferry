@@ -67,7 +67,7 @@ upsert_ruleset() {
 
 echo "== Repository: merge settings, features, description"
 call PATCH "repos/$repo" '{
-  "description": "Unofficial Spotify client for Linux: a playback daemon with a CLI and a TUI",
+  "description": "Unofficial terminal client for Spotify on Linux: a playback daemon with a CLI and a TUI",
   "has_wiki": false, "has_projects": false, "has_discussions": true,
   "allow_squash_merge": true, "allow_merge_commit": false, "allow_rebase_merge": false,
   "allow_auto_merge": false, "allow_update_branch": true, "delete_branch_on_merge": true,

@@ -10,8 +10,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Commit
-      description: Output of `git rev-parse HEAD` in your checkout
+      label: Version
+      description: Output of `cueferry --version`, and `git rev-parse HEAD` if you built from a checkout
     validations:
       required: true
   - type: input

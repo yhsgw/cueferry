@@ -1,11 +1,11 @@
 [package]
 name = "cueferry-proto"
-version = "0.0.0"
+version.workspace = true
 edition = "2024"
 publish = false
 
 [dependencies]
-cueferry-i18n = { version = "0.0.0", path = "../cueferry-i18n" }
+cueferry-i18n = { path = "../cueferry-i18n" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["io-util", "net", "sync", "time"] }

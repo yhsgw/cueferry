@@ -391,7 +391,7 @@ tui-hint-quick = Choix direct
 
 ## clap --help texts (key = help-<command words>[--<arg>])
 
-help-cueferry = CLI Spotify personnel (communique avec cueferryd)
+help-cueferry = Client personnel en ligne de commande pour Spotify (communique avec cueferryd)
 help-cueferry--json = Affiche les résultats et les erreurs en JSON sur la sortie standard.
 help-cueferry--format = Format de sortie des listes et de `now`, par exemple `%t - %a`. `now`/`watch` : %t titre, %a artistes, %b album, %u URI, %U URL, %s état, %d appareil, %v volume, %e temps écoulé, %l durée. Listes : %i numéro, %n nom, %a détail, %u URI, %U URL. `%%` est un signe pourcentage. Ignoré avec `--json`.
 help-tui = Démarre l'interface de terminal.

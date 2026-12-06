@@ -308,6 +308,52 @@ async fn usage_errors_exit_with_one_and_help_exits_zero() {
 }
 
 #[tokio::test]
+async fn version_prints_the_package_version_and_exits_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = dir.path().join("none.sock");
+    let out = cueferry(&s, &["--version"]).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(
+        out.stdout.trim(),
+        format!("cueferry {}", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[tokio::test]
+async fn the_help_describes_the_tool_as_a_client_for_spotify_not_as_a_spotify_product() {
+    // Spotify's developer policy: a name or description may say "for Spotify", but must not read like Spotify's own product.
+    let dir = tempfile::tempdir().unwrap();
+    let s = dir.path().join("none.sock");
+    let out = cueferry(&s, &["--help"]).await;
+    assert!(out.stdout.contains("for Spotify"), "{}", out.stdout);
+    assert!(!out.stdout.contains("Spotify CLI"), "{}", out.stdout);
+}
+
+/// One version for the whole workspace: every crate takes it from `[workspace.package]`, so a release changes one line.
+#[test]
+fn every_crate_takes_the_workspace_version() {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&crates).unwrap() {
+        let manifest = entry.unwrap().path().join("Cargo.toml");
+        let Ok(text) = std::fs::read_to_string(&manifest) else {
+            continue;
+        };
+        seen += 1;
+        assert!(
+            text.contains("version.workspace = true"),
+            "{} has its own version",
+            manifest.display()
+        );
+        // Path dependencies need no version of their own (nothing is published).
+        for line in text.lines().filter(|l| l.contains("path = \"../")) {
+            assert!(!line.contains("version"), "{}: {line}", manifest.display());
+        }
+    }
+    assert!(seen >= 5, "found only {seen} crates");
+}
+
+#[tokio::test]
 async fn login_opens_the_browser_and_waits_for_completion() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

@@ -126,6 +126,18 @@ As of 2026-11-30, from Spotify's changelogs (February, March, July 2026), the mi
 
 The Web API client is our own and thin, because the surface used is small and we want direct control over missing fields and error mapping. Responses are parsed leniently (null items skipped), and IDs, URIs, and counts are validated before anything is sent.
 
+### Spotify's Developer Terms and Policy
+
+Read on 2026-12-07 (Developer Terms version 10 and the Developer Policy, both effective 15 May 2025; the design guidelines; the Soloist page; the quota-modes page). Clause numbers are the ones in those documents. This is a reading, not legal advice, and the documents change.
+
+- **Name**: Policy VI.2 says a name should not begin with "Spot" or be confusing in sound or spelling to Spotify; Terms VII.1.3 and IV.2.3.2 forbid Spotify marks in a name or domain. "cueferry" has none. The design guidelines allow "for Spotify" as wording, so descriptions say "for Spotify", not "Spotify client" or "Spotify CLI".
+- **Streaming**: controlling a background Spotify application through the platform is "Streaming" (Terms II.14), which is Premium only (Policy IV.1) and personal and non-commercial (Terms III.1.1, Policy IV.2).
+- **Soloist**: the Soloist page allows an app or script to control it over its WebSocket API or `soloist ctl`, forbids redistributing it, and requires each user to generate their own API key.
+- **Caching**: Terms IV.3 allows only temporary caching of metadata and cover art. cueferry keeps lists in memory only.
+- **Attribution (Policy II.4, II.5)**: Spotify content must be attributed with the Spotify marks and linked back; playback must show metadata. A terminal cannot show the logo and the guidelines do not cover terminals, so this is a known gap (see the README).
+- **Analysis (Policy III.13)**: forbids analyzing Spotify content for derived listenership metrics, user profiles, and the like. The Home lists reorder and compare the user's own top items for that user; this is the reading that they are display. If Spotify reads it otherwise, remove `m` and `d` first.
+- **End user agreement and privacy policy (Terms V.11, V.12)**: written for developers who distribute an app to end users. Here each user registers their own app, and no app with embedded credentials is distributed, so these are read as not applying. The README says what is stored and that nothing leaves the machine except calls to Spotify.
+
 ## 6. IPC contract
 
 - Transport: newline-delimited JSON-RPC-like messages over the Unix socket, with a protocol version, a request ID, error codes that double as exit codes (`ErrorCode` in `cueferry-proto`), a frame limit (64 KiB), and a deadline for each request (30 seconds by default). A request larger than the limit gets a `frame_too_large` error and the connection is closed; a response larger than the limit is replaced by an `internal` error, and an oversized subscription event is skipped.

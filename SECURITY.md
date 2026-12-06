@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-cueferry has no tagged releases yet. Only the latest commit on `main` is supported.
+Only the latest release and the latest commit on `main` are supported. cueferry is 0.x: until 1.0, a fix may change behavior.
 
 ## Reporting a vulnerability
 
@@ -12,7 +12,7 @@ Use GitHub's private vulnerability reporting: open the repository's **Security**
 
 Please include:
 
-- the commit you tested (`git rev-parse HEAD`) and your distribution,
+- the version (`cueferry --version`), the commit if you built from a checkout (`git rev-parse HEAD`), and your distribution,
 - the steps to reproduce, and what an attacker gains,
 - the output of `cueferry doctor` if it helps (it does not print secret values).
 

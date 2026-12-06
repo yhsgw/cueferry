@@ -1,7 +1,7 @@
 # cueferry
 
 ## Purpose
-A personal Spotify client for Spotify Premium accounts.
+A personal terminal client for Spotify Premium accounts.
 It splits playback (the daemon, `cueferryd`) from control (the CLI/TUI, `cueferry`) into separate processes.
 
 cueferry is an unofficial tool. It is not affiliated with, endorsed by, or sponsored by Spotify. "Spotify" is a trademark of Spotify AB.
@@ -146,6 +146,16 @@ scripts/test-uninstall.sh # tests for the uninstall script
 scripts/test-github-settings.sh # tests for the maintainers' GitHub settings script (a fake `gh`; GitHub is not touched)
 ```
 The tests run in English: `.cargo/config.toml` sets `CUEFERRY_LANG=en` for cargo, so they do not depend on your locale or saved setting.
+
+## Spotify's terms
+cueferry is not made or endorsed by Spotify. Using it means using Spotify's Web API and Soloist under Spotify's own documents, which you should read: the [Developer Terms](https://developer.spotify.com/terms), the [Developer Policy](https://developer.spotify.com/policy), and the [Soloist page](https://developer.spotify.com/documentation/soloist).
+
+- **Your own app and key.** Each user registers their own Spotify app (Client ID) and generates their own Soloist API key. This project ships no credential and does not redistribute Soloist. An app in Development Mode is for personal, non-commercial use, needs a Premium account, and can be used by at most 5 allowlisted users.
+- **No Spotify content is kept.** Nothing from Spotify is written to disk: only your tokens (in the keyring) and your language and key settings. Lists are cached in memory for a few minutes. `cueferry logout` deletes the tokens, and you can also remove the app's access in your Spotify account. cueferry never downloads or records audio, and sends nothing anywhere except to Spotify.
+- **Known gaps, stated plainly.**
+  - The Developer Policy (II.4) asks that Spotify content be attributed with the Spotify marks and linked back to Spotify. A terminal cannot show the logo, and Spotify's design guidelines say nothing about terminal interfaces. cueferry shows names exactly as Spotify provides them, and a script can print the link to a track with `--format %U`.
+  - The Developer Policy (III.13) forbids analyzing Spotify content to create derived listening metrics. The Home tab (`m`, `t`, `d`, `w`) only reorders and compares your own top items and release lists, and shows the result to you alone. We read that as display, not analysis, but that is our reading, not Spotify's.
+- You are responsible for how your own app uses Spotify's platform.
 
 ## Contributing and security
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the code, tests and translations, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for how we work together. Please report a vulnerability privately, as described in [SECURITY.md](SECURITY.md), not in a public issue.

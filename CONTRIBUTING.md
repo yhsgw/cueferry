@@ -33,7 +33,7 @@ Please have a native speaker review a translation before sending it.
 
 ## Issues and pull requests
 
-- Use the issue templates. Never paste tokens, your Client ID, or a Soloist API key. Report a vulnerability privately (see `SECURITY.md`).
+- Use the issue templates (a bug report asks for the output of `cueferry --version`). Never paste tokens, your Client ID, or a Soloist API key. Report a vulnerability privately (see `SECURITY.md`).
 - A pull request should be small and say why. Fill in the checklist of the template: tests first, the three checks below, no secrets, and a review by a native speaker for translations.
 - Be kind: see `CODE_OF_CONDUCT.md`.
 

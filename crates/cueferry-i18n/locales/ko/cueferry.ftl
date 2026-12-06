@@ -391,7 +391,7 @@ tui-hint-quick = 바로 선택
 
 ## clap --help texts (key = help-<command words>[--<arg>])
 
-help-cueferry = 개인용 Spotify CLI (cueferryd와 통신합니다)
+help-cueferry = Spotify용 개인 명령줄 클라이언트(cueferryd와 통신합니다)
 help-cueferry--json = 결과와 오류를 표준 출력에 JSON으로 출력합니다.
 help-cueferry--format = 목록과 `now`의 출력 형식(예: `%t - %a`). `now`/`watch`: %t 제목, %a 아티스트, %b 앨범, %u URI, %U URL, %s 상태, %d 기기, %v 볼륨, %e 경과 시간, %l 길이. 목록: %i 번호, %n 이름, %a 상세, %u URI, %U URL. `%%`는 퍼센트 기호입니다. `--json`을 지정하면 이 형식은 무시됩니다.
 help-tui = 터미널 UI를 시작합니다.
