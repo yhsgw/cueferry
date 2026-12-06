@@ -1115,6 +1115,9 @@ impl App {
             }
             KeyCode::Char('/') => {
                 self.switch_to(Tab::Search);
+                // Searching shows the search: lists opened over the results are closed (so the same term can be searched again).
+                self.stacks[0] = Stack::default();
+                self.selected = 0;
                 self.mode = Mode::Input;
                 self.input.clear();
                 self.edited_ms = None;
@@ -1293,6 +1296,8 @@ impl App {
             // Close the newest list of this tab.
             KeyCode::Esc => {
                 self.message = None;
+                // A list that was asked for but has not arrived yet is no longer wanted.
+                self.last_search_id += 1;
                 self.pop_view();
                 None
             }
@@ -1308,6 +1313,7 @@ impl App {
     /// Go to a tab. Pressing the key of the tab you are on shows its own content again (its open lists are closed).
     fn goto(&mut self, t: Tab) -> Option<Cmd> {
         if t == self.tab {
+            self.last_search_id += 1;
             if let Some(i) = stack_index(t) {
                 self.stacks[i] = Stack::default();
             }
@@ -3299,5 +3305,46 @@ mod tests {
         let keys: Vec<&str> = a.menu_entries().iter().map(|m| m.key).collect();
         assert!(keys.contains(&"a") && keys.contains(&"o") && keys.contains(&"Esc"));
         assert!(!keys.contains(&"P") && !keys.contains(&"H"), "{keys:?}");
+    }
+
+    #[test]
+    fn slash_closes_the_lists_over_the_search_results_so_the_same_term_can_be_searched_again() {
+        let mut a = App::new();
+        a.kind = Kind::Album;
+        a.input = "q".into();
+        a.last_search_id = 1;
+        a.sent = Some((Kind::Album, "q".into()));
+        a.on_search_result(1, items());
+        a.handle_key(key('j'));
+        let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('o')) else {
+            panic!("an album should open");
+        };
+        a.on_browse_items(token, Browse::Album, "x", Ok(items()));
+        assert!(a.list_open());
+        a.handle_key(key('/'));
+        assert!(!a.list_open(), "the results are visible while typing");
+        a.handle_key(key('q'));
+        a.handle_key(code(KeyCode::Enter));
+        assert!(!a.list_open());
+    }
+
+    #[test]
+    fn a_list_asked_for_and_then_cancelled_does_not_open_later() {
+        let mut a = App::new();
+        a.on_playlists(playlists());
+        a.tab = Tab::Library;
+        let Some(Cmd::OpenPlaylist { token, .. }) = a.handle_key(code(KeyCode::Enter)) else {
+            panic!("Enter should open the playlist");
+        };
+        a.handle_key(code(KeyCode::Esc));
+        a.on_playlist_items(token, "mix", Ok(items()));
+        assert!(!a.list_open());
+        // The same with the tab key.
+        let Some(Cmd::OpenPlaylist { token, .. }) = a.handle_key(code(KeyCode::Enter)) else {
+            panic!("Enter should open the playlist");
+        };
+        a.handle_key(key('3'));
+        a.on_playlist_items(token, "mix", Ok(items()));
+        assert!(!a.list_open());
     }
 }
