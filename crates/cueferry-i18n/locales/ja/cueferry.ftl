@@ -390,7 +390,7 @@ tui-hint-quick = 直接選ぶ
 
 ## clap --help texts (key = help-<command words>[--<arg>])
 
-help-cueferry = Spotify の個人用 CLI(cueferryd に接続して操作する)
+help-cueferry = Spotify 向けの個人用コマンドラインクライアント(cueferryd に接続して操作する)
 help-cueferry--json = 結果とエラーを JSON で標準出力に出す。
 help-cueferry--format = 一覧と `now` の出力の書式(例: `%t - %a`)。`now` は %t 曲名 %a アーティスト %b アルバム %u URI %U URL %s 状態 %d 再生先 %v 音量 %e 経過 %l 長さ。一覧は %i 番号 %n 名前 %a 詳細 %u URI %U URL。`%%` は %。`--json` のときは無視する。
 help-tui = 端末の UI を起動する。

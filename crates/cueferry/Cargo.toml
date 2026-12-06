@@ -1,6 +1,6 @@
 [package]
 name = "cueferry"
-version = "0.0.0"
+version.workspace = true
 edition = "2024"
 publish = false
 
@@ -11,8 +11,8 @@ crossterm = { version = "0.29", features = ["event-stream"] }
 futures-util = "0.3.34"
 ratatui = "0.30.2"
 serde_json = "1.0.154"
-cueferry-proto = { version = "0.0.0", path = "../cueferry-proto" }
-cueferry-i18n = { version = "0.0.0", path = "../cueferry-i18n" }
+cueferry-proto = { path = "../cueferry-proto" }
+cueferry-i18n = { path = "../cueferry-i18n" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "io-util"] }
 
 [dev-dependencies]

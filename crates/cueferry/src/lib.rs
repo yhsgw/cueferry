@@ -32,7 +32,7 @@ use std::time::Duration;
 
 // The `--help` texts are not here: they are in the message catalogs (see `help.rs`).
 #[derive(Parser)]
-#[command(name = "cueferry")]
+#[command(name = "cueferry", version)]
 struct Cli {
     #[arg(long, global = true)]
     json: bool,
