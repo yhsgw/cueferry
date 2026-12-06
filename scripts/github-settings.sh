@@ -93,7 +93,7 @@ call PUT "repos/$repo/actions/permissions/workflow" \
   '{"default_workflow_permissions": "read", "can_approve_pull_request_reviews": false}'
 
 echo "== Rulesets: the default branch and release tags"
-# The required checks are the job names of .github/workflows/ci.yml. `audit` is not required: it does not run on every push.
+# The required checks are the job names of .github/workflows/ci.yml. `audit` runs too, but is not required: it is slow, and a new advisory would block unrelated changes.
 # actor_id 5 is the repository role "admin". With the bypass, a maintainer can still push to main directly.
 if [ "$admin_bypass" -eq 1 ]; then
   bypass='[{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]'
