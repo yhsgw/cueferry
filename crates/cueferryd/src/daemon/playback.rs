@@ -1,0 +1,350 @@
+//! Playback operations (`playback.*`, `device.use`): routing to Soloist or another device, and their request handlers.
+
+use super::*;
+
+impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
+    pub(super) async fn playback_play(&self, p: &Value) -> Result<Value, HandlerError> {
+        // If `uri` is present, reject it unless it is a string (do not treat a mistake as a resume).
+        if p.get("uri").is_some() && !p["uri"].is_string() {
+            return Err(bad(ts!("daemon-arg-uri-string")));
+        }
+        match p["uri"].as_str() {
+            Some(uri) => {
+                // A track or episode, or a context (album, artist, playlist, show).
+                if !cueferry_core::api::valid_playable_uri(uri)
+                    && !cueferry_core::api::valid_context_uri(uri)
+                {
+                    return Err(bad(ts!("daemon-arg-uri-kind")));
+                }
+                if self.use_remote().await {
+                    return self.remote_op(Op::Play(Some(uri.to_string()))).await;
+                }
+                self.backend_cmd("play", json!({"uri": uri})).await?
+            }
+            None => {
+                if self.use_remote().await {
+                    return self.remote_op(Op::Play(None)).await;
+                }
+                self.backend_cmd("play", json!({})).await?
+            }
+        }
+        Ok(json!({}))
+    }
+
+    pub(super) async fn playback_play_tracks(&self, p: &Value) -> Result<Value, HandlerError> {
+        let uris = uris_param(p)?;
+        if uris.is_empty()
+            || uris.len() > cueferry_proto::PLAY_TRACKS_MAX
+            || !uris
+                .iter()
+                .all(|u| cueferry_core::api::valid_playable_uri(u))
+        {
+            return Err(bad(&t!(
+                "daemon-arg-play-tracks",
+                max = cueferry_proto::PLAY_TRACKS_MAX
+            )));
+        }
+        // Another device takes the whole list in one call.
+        if self.use_remote().await {
+            return self.remote_op(Op::PlayUris(uris)).await;
+        }
+        // Soloist plays one URI: play the first, then queue the rest in order. One at a time, so a skip or
+        // another list never lands between them.
+        let _one_at_a_time = self.skip_lock.lock().await;
+        self.backend_cmd("play", json!({"uri": uris[0]})).await?;
+        for (i, uri) in uris.iter().enumerate().skip(1) {
+            if let Err((code, msg)) = self.backend_cmd("add_to_queue", json!({"uri": uri})).await {
+                return Err((
+                    code,
+                    t!(
+                        "daemon-play-partial",
+                        msg = msg,
+                        done = i,
+                        total = uris.len()
+                    ),
+                ));
+            }
+        }
+        Ok(json!({}))
+    }
+
+    pub(super) async fn playback_pause(&self) -> Result<Value, HandlerError> {
+        if self.use_remote().await {
+            return self.remote_op(Op::Pause).await;
+        }
+        self.backend_cmd("pause", json!({})).await?;
+        Ok(json!({}))
+    }
+
+    pub(super) async fn playback_next(&self) -> Result<Value, HandlerError> {
+        // Wait for a running `playback.skip_to`, so the two never interleave.
+        let _one_at_a_time = self.skip_lock.lock().await;
+        if self.use_remote().await {
+            return self.remote_op(Op::Next).await;
+        }
+        self.backend_cmd("skip_next", json!({})).await?;
+        Ok(json!({}))
+    }
+
+    pub(super) async fn playback_prev(&self) -> Result<Value, HandlerError> {
+        let _one_at_a_time = self.skip_lock.lock().await;
+        if self.use_remote().await {
+            return self.remote_op(Op::Prev).await;
+        }
+        self.backend_cmd("skip_prev", json!({})).await?;
+        Ok(json!({}))
+    }
+
+    pub(super) async fn playback_seek(&self, p: &Value) -> Result<Value, HandlerError> {
+        let ms = p["position_ms"]
+            .as_u64()
+            .ok_or_else(|| bad(ts!("daemon-arg-position-required")))?;
+        if self.use_remote().await {
+            return self.remote_op(Op::Seek(ms)).await;
+        }
+        self.backend_cmd("seek", json!({"position_ms": ms})).await?;
+        Ok(json!({}))
+    }
+
+    pub(super) async fn playback_volume(&self, p: &Value) -> Result<Value, HandlerError> {
+        // Either the absolute value (`volume`) or the change (`delta`), exactly one. The change is based on the target device's
+        // actual volume at the moment of the operation, not the stale value on screen (to prevent a loud blast right after switching).
+        let remote = self.remote_player().await;
+        let v = match (p.get("volume"), p.get("delta")) {
+            (Some(_), None) => p["volume"]
+                .as_u64()
+                .filter(|v| *v <= 100)
+                .ok_or_else(|| bad(ts!("daemon-arg-volume-range")))?,
+            (None, Some(_)) => {
+                let d = p["delta"]
+                    .as_i64()
+                    .filter(|d| (-100..=100).contains(d))
+                    .ok_or_else(|| bad(ts!("daemon-arg-delta-range")))?;
+                let base = match &remote {
+                    Some(pl) => pl["device"]["volume_percent"].as_u64(),
+                    None => self.hub.as_ref().and_then(|h| {
+                        let (_, _, st) = h.snapshot();
+                        st["volume"].as_u64()
+                    }),
+                }
+                .ok_or_else(|| {
+                    (
+                        ErrorCode::Unavailable,
+                        ts!("daemon-volume-unknown").to_string(),
+                    )
+                })?;
+                (base as i64 + d).clamp(0, 100) as u64
+            }
+            _ => {
+                return Err(bad(ts!("daemon-arg-volume-or-delta")));
+            }
+        };
+        if remote.is_some() {
+            return self.remote_op(Op::Volume(v as u8)).await;
+        }
+        self.backend_cmd("set_volume", json!({"volume": v})).await?;
+        Ok(json!({}))
+    }
+
+    pub(super) async fn playback_shuffle(&self, p: &Value) -> Result<Value, HandlerError> {
+        let on = p["enabled"]
+            .as_bool()
+            .ok_or_else(|| bad(ts!("daemon-arg-enabled-required")))?;
+        if self.use_remote().await {
+            return self.remote_op(Op::Shuffle(on)).await;
+        }
+        self.backend_cmd("set_shuffle", json!({"enabled": on}))
+            .await?;
+        Ok(json!({}))
+    }
+
+    pub(super) async fn playback_repeat(&self, p: &Value) -> Result<Value, HandlerError> {
+        // The backend has two switches (context, track). Make them exclusive and set them in order.
+        let (ctx, track) = match p["mode"].as_str() {
+            Some("off") => (false, false),
+            Some("context") => (true, false),
+            Some("track") => (false, true),
+            _ => {
+                return Err(bad(ts!("daemon-arg-repeat-mode")));
+            }
+        };
+        if self.use_remote().await {
+            let mode = if ctx {
+                "context"
+            } else if track {
+                "track"
+            } else {
+                "off"
+            };
+            return self.remote_op(Op::Repeat(mode)).await;
+        }
+        // Send the one to disable first, so both are never enabled even for a moment.
+        let order = if ctx {
+            [("set_repeat_track", track), ("set_repeat_context", ctx)]
+        } else {
+            [("set_repeat_context", ctx), ("set_repeat_track", track)]
+        };
+        for (i, (cmd, en)) in order.into_iter().enumerate() {
+            if let Err((code, msg)) = self.backend_cmd(cmd, json!({"enabled": en})).await {
+                // If the second fails, the first has already taken effect. Tell the user it is a partial state.
+                let msg = if i > 0 {
+                    t!("daemon-repeat-partial", msg = msg)
+                } else {
+                    msg
+                };
+                return Err((code, msg));
+            }
+        }
+        Ok(json!({}))
+    }
+
+    pub(super) async fn device_use(&self, p: &Value) -> Result<Value, HandlerError> {
+        let name = str_param(p, "name")?;
+        let api = self.api()?;
+        let devices = api.devices().await.map_err(map_api_error)?;
+        let named: Vec<_> = devices.iter().filter(|d| d.name == name).collect();
+        if named.is_empty() {
+            return Err((ErrorCode::NotFound, ts!("daemon-device-not-found").into()));
+        }
+        // If devices share a name, choose one that can be controlled. If several can be controlled, it is ambiguous, so reject it.
+        let usable: Vec<_> = named.iter().filter(|d| !d.is_restricted).collect();
+        let d = match usable.as_slice() {
+            [] => {
+                return Err((ErrorCode::Forbidden, ts!("daemon-device-restricted").into()));
+            }
+            [one] => **one,
+            _ => {
+                return Err(bad(ts!("daemon-device-ambiguous")));
+            }
+        };
+        let id =
+            d.id.as_deref()
+                .ok_or_else(|| (ErrorCode::NotFound, ts!("daemon-device-no-id").into()))?;
+        // Like the official app: if something is playing now, keep playing on the new device
+        // (Spotify stops the old one). If paused or idle, `play: false` keeps it that way.
+        // If the state cannot be read, do not guess: switch without starting sound.
+        let was_playing = match api.player().await {
+            Ok(Some(st)) => st["is_playing"].as_bool().unwrap_or(false),
+            _ => false,
+        };
+        api.transfer_playback(id, was_playing)
+            .await
+            .map_err(map_api_error)?;
+        // The playback target changed. Fetch the screen state again right away.
+        if let Some(r) = &self.remote {
+            r.handle.refresh();
+        }
+        Ok(json!({}))
+    }
+
+    /// Whether to send the operation to another device (the Web API). If Soloist is active, Soloist (WebSocket).
+    /// Only when Soloist is not active and another device is active, the Web API.
+    /// When it cannot be decided (for example a network failure), Soloist as before.
+    pub(super) async fn use_remote(&self) -> bool {
+        self.remote_player().await.is_some()
+    }
+
+    /// If another device is active, its playback state (the response of `GET /me/player`).
+    pub(super) async fn remote_player(&self) -> Option<Value> {
+        let (Some(r), Some(api)) = (&self.remote, &self.api) else {
+            return None;
+        };
+        let (_, _, soloist) = r.soloist_hub.snapshot();
+        if soloist["is_active"].as_bool() == Some(true) {
+            return None;
+        }
+        match api.player().await {
+            Ok(Some(p)) => {
+                let name = p["device"]["name"].as_str();
+                // When some device is active and it is not Soloist itself.
+                (name.is_some() && name != soloist["device_name"].as_str()).then_some(p)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) async fn remote_op(&self, op: Op) -> Result<Value, HandlerError> {
+        let api = self.api()?;
+        match op {
+            Op::Play(uri) => api.player_play(uri.as_deref()).await,
+            Op::PlayUris(uris) => api.player_play_uris(&uris).await,
+            Op::Pause => api.player_pause().await,
+            Op::Next => api.player_skip(true).await,
+            Op::Prev => api.player_skip(false).await,
+            Op::Seek(ms) => api.player_seek(ms).await,
+            Op::Volume(v) => api.player_volume(v).await,
+            Op::Shuffle(on) => api.player_shuffle(on).await,
+            Op::Repeat(mode) => api.player_repeat(mode).await,
+        }
+        .map_err(map_api_error)?;
+        // Reflect the result of the operation on screen (fetch again right away).
+        if let Some(r) = &self.remote {
+            r.handle.refresh();
+        }
+        Ok(json!({}))
+    }
+
+    /// Play a row of the queue shown on screen: skip forward until it is the one playing (`index + 1` skips, like
+    /// the official apps; the rows before it are skipped). Before skipping, the row is checked against the current
+    /// queue, so a queue that changed after the screen was drawn never makes it stop on another track.
+    pub(super) async fn skip_to(&self, p: &Value) -> Result<Value, HandlerError> {
+        let index = p["index"]
+            .as_u64()
+            .filter(|i| *i < cueferry_proto::SKIP_TO_MAX_ROWS as u64)
+            .ok_or_else(|| {
+                bad(&t!(
+                    "daemon-arg-index",
+                    max = cueferry_proto::SKIP_TO_MAX_ROWS as u64 - 1
+                ))
+            })?;
+        let uri = p["uri"]
+            .as_str()
+            .ok_or_else(|| bad(ts!("daemon-arg-uri-string")))?;
+        let hub = self
+            .hub
+            .as_ref()
+            .ok_or_else(|| (ErrorCode::Unavailable, ts!("daemon-skip-no-state").into()))?;
+        let _one_at_a_time = self.skip_lock.lock().await;
+        // Decide the target once, before looking at the queue, so the row is checked against the queue of the device
+        // that receives the skips, and every skip goes to that device.
+        let remote = self.use_remote().await;
+        let (_, _, state) = hub.snapshot();
+        if !queue_row_is(&state, remote, index as usize, uri) {
+            return Err((ErrorCode::NotFound, ts!("daemon-skip-queue-changed").into()));
+        }
+        let total = index + 1;
+        let mut failure = None;
+        for done in 0..total {
+            let r = if remote {
+                self.api()?.player_skip(true).await.map_err(map_api_error)
+            } else {
+                self.backend_cmd("skip_next", json!({})).await
+            };
+            if let Err((code, msg)) = r {
+                let msg = if done > 0 {
+                    t!("daemon-skip-partial", msg = msg, done = done, total = total)
+                } else {
+                    msg
+                };
+                failure = Some((code, msg));
+                break;
+            }
+        }
+        if remote && let Some(r) = &self.remote {
+            r.handle.refresh();
+        }
+        failure.map_or_else(|| Ok(json!({})), Err)
+    }
+
+    pub(super) async fn backend_cmd(
+        &self,
+        command: &str,
+        params: Value,
+    ) -> Result<(), HandlerError> {
+        let b = self
+            .backend
+            .as_ref()
+            .ok_or_else(|| (ErrorCode::Unavailable, ts!("daemon-no-backend").into()))?;
+        b.command(command, params).await.map_err(map_command_error)
+    }
+}
