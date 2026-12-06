@@ -428,6 +428,18 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
 
 /// The row for choosing the kind of search. The selected one is shown reversed.
 fn draw_kinds(f: &mut Frame, app: &App, area: Rect) {
+    // An opened list is not a search: show its title instead of the kinds.
+    if let Some(title) = &app.list_title {
+        let spans = vec![
+            Span::styled(
+                format!(" {title} "),
+                Style::default().add_modifier(Modifier::REVERSED),
+            ),
+            Span::styled(ts!("tui-list-hint"), Style::default().fg(Color::DarkGray)),
+        ];
+        f.render_widget(Paragraph::new(Line::from(spans)), area);
+        return;
+    }
     let mut spans: Vec<Span> = Vec::new();
     for k in Kind::ALL {
         let style = if app.kind == k {
@@ -1045,5 +1057,16 @@ mod tests {
             help.contains("f/F お気に入り") && help.contains("c/C プレイリストへ"),
             "{help}"
         );
+    }
+
+    #[test]
+    fn an_opened_list_shows_its_title_instead_of_the_kinds() {
+        let mut a = app();
+        a.tab = Tab::Search;
+        assert!(render(&a, 90, 20).contains("[ ] で種別を切り替え"));
+        a.list_title = Some("あなたのミックス".into());
+        let s = render(&a, 90, 20);
+        assert!(s.contains("あなたのミックス"), "{s}");
+        assert!(!s.contains("[ ] で種別を切り替え"), "{s}");
     }
 }

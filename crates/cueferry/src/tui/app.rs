@@ -303,6 +303,7 @@ struct Trail {
     kind: Kind,
     input: String,
     sent: Option<(Kind, String)>,
+    list_title: Option<String>,
 }
 
 /// The state of choosing a playlist. The track to add is fixed when it opens (so it is not mixed up if the track changes meanwhile).
@@ -320,6 +321,9 @@ pub struct App {
     pub mode: Mode,
     pub input: String,
     pub results: Vec<Item>,
+    /// The title of the list in `results` when it is an opened list (a mix, an album, a playlist, ...) and not search results.
+    /// While it is set, the kind of search does not apply.
+    pub list_title: Option<String>,
     /// The tab (Library or Home) the list in `results` was opened from, so Esc goes back there.
     back_to: Option<Tab>,
     /// The results replaced by opened lists (an album, an artist, a playlist), oldest first. Esc goes back one step.
@@ -372,6 +376,7 @@ impl App {
             mode: Mode::Normal,
             input: String::new(),
             results: Vec::new(),
+            list_title: None,
             back_to: None,
             trail: Vec::new(),
             selected: 0,
@@ -512,6 +517,7 @@ impl App {
         match r {
             Ok(items) => {
                 let old = std::mem::replace(&mut self.results, items);
+                let old_title = self.list_title.replace(message.clone());
                 self.message = Some(message);
                 // Move to the Search tab only if it was opened from the Library tab. Do not force it if the user moved to another tab.
                 match self.tab {
@@ -532,6 +538,7 @@ impl App {
                             kind: self.kind,
                             input: self.input.clone(),
                             sent: self.sent.clone(),
+                            list_title: old_title,
                         });
                         self.selected = 0;
                     }
@@ -777,6 +784,7 @@ impl App {
             return;
         }
         self.results = items;
+        self.list_title = None;
         self.back_to = None;
         self.trail.clear();
         if self.tab == Tab::Search {
@@ -845,6 +853,15 @@ impl App {
     }
 
     /// Switch the kind. If there is a search term, search again with the new kind (the old kind's results are cleared).
+    /// `[` and `]` in normal mode. On an opened list there is no search to redo, so say so instead of changing the kind.
+    fn change_kind_key(&mut self, forward: bool) -> Option<Cmd> {
+        if self.list_title.is_some() {
+            self.message = Some(ts!("tui-kind-not-for-lists").into());
+            return None;
+        }
+        self.change_kind(forward)
+    }
+
     fn change_kind(&mut self, forward: bool) -> Option<Cmd> {
         self.kind = self.kind.step(forward);
         let cmd = self.submit_search();
@@ -997,8 +1014,8 @@ impl App {
                 self.edited_ms = None;
                 None
             }
-            KeyCode::Char(']') if self.tab == Tab::Search => self.change_kind(true),
-            KeyCode::Char('[') if self.tab == Tab::Search => self.change_kind(false),
+            KeyCode::Char(']') if self.tab == Tab::Search => self.change_kind_key(true),
+            KeyCode::Char('[') if self.tab == Tab::Search => self.change_kind_key(false),
             // Open the contents of a playlist in the search results.
             KeyCode::Char('o') if self.tab == Tab::Search => {
                 let it = self.selected_item()?;
@@ -1179,6 +1196,7 @@ impl App {
                     self.kind = t.kind;
                     self.input = t.input;
                     self.sent = t.sent;
+                    self.list_title = t.list_title;
                     None
                 } else if let Some(origin) = self.back_to
                     && self.tab == Tab::Search
@@ -1206,6 +1224,7 @@ impl App {
     fn goto(&mut self, t: Tab) -> Option<Cmd> {
         self.back_to = None;
         self.trail.clear();
+        self.list_title = None;
         self.tab = t;
         self.selected = 0;
         // Pending device-list retries belong to the Devices tab. Entering it starts a fresh budget.
@@ -3041,5 +3060,65 @@ mod tests {
         let mut a = App::new();
         assert_eq!(a.handle_key(key('t')), None);
         assert_eq!(a.handle_key(key('m')), None);
+    }
+
+    fn open_mix(a: &mut App) {
+        a.tab = Tab::Home;
+        a.on_home(Ok(albums()));
+        let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('m')) else {
+            panic!("m should open the mix");
+        };
+        a.on_browse_items(token, kind, "", Ok(items()));
+    }
+
+    #[test]
+    fn an_opened_list_has_a_title_and_ignores_the_kind_keys() {
+        let mut a = App::new();
+        open_mix(&mut a);
+        assert_eq!(a.list_title.as_deref(), Some(ts!("tui-opened-top-mix")));
+        let (kind, shown) = (a.kind, a.results.clone());
+        assert_eq!(a.handle_key(key(']')), None);
+        assert_eq!(a.handle_key(key('[')), None);
+        assert_eq!((a.kind, a.results.clone()), (kind, shown));
+        assert_eq!(a.message.as_deref(), Some(ts!("tui-kind-not-for-lists")));
+    }
+
+    #[test]
+    fn a_new_search_or_a_tab_change_ends_the_list_title() {
+        let mut a = App::new();
+        open_mix(&mut a);
+        a.handle_key(key('/'));
+        a.on_search_result(a.last_search_id, items());
+        assert_eq!(a.list_title, None);
+        a.handle_key(code(KeyCode::Esc));
+        a.handle_key(key(']'));
+        assert_ne!(a.message.as_deref(), Some(ts!("tui-kind-not-for-lists")));
+        let mut b = App::new();
+        open_mix(&mut b);
+        b.handle_key(key('2'));
+        b.handle_key(key('1'));
+        assert_eq!(b.list_title, None);
+    }
+
+    #[test]
+    fn esc_restores_the_title_of_the_list_before() {
+        let mut a = App::new();
+        open_mix(&mut a);
+        // Open an album from the mix's list (a list inside a list).
+        a.results = vec![Item {
+            name: "Album".into(),
+            uri: "spotify:album:A1".into(),
+            detail: None,
+        }];
+        let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('o')) else {
+            panic!("o should open the album");
+        };
+        a.on_browse_items(token, kind, "Album", Ok(items()));
+        assert_eq!(
+            a.list_title.as_deref(),
+            Some(t!("tui-opened-album", name = "Album").as_str())
+        );
+        a.handle_key(code(KeyCode::Esc));
+        assert_eq!(a.list_title.as_deref(), Some(ts!("tui-opened-top-mix")));
     }
 }
