@@ -8,6 +8,7 @@ Every message the user sees (command output, errors, `--help`, the TUI) is a key
 crates/cueferry-i18n/locales/
   en/cueferry.ftl   # the reference: every key exists here
   ja/cueferry.ftl
+  ko/ es/ de/ fr/   # the other shipped languages
 ```
 
 The catalogs use [Fluent](https://projectfluent.org/). A message looks like `key = text`; `{ $name }` is a value filled in by the program, and plurals and word order are handled in the text (see `ja` and `en` for examples).

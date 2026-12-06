@@ -722,3 +722,38 @@ fn a_list_in_the_library_is_drawn_and_tiny_screens_do_not_panic() {
         let _ = render(&a, w, h);
     }
 }
+
+/// The code relies on the shape of a few messages in every language: the home guide is `key label` items joined by " · "
+/// (cut by whole items), and each tab label starts with its number key.
+#[test]
+fn every_language_keeps_the_shape_the_tui_relies_on() {
+    use cueferry_i18n::{Lang, t_in};
+    let w = |s: &str| Span::raw(s.to_string()).width();
+    for lang in Lang::all() {
+        let guide = t_in!(lang, "tui-home-guide");
+        let keys: Vec<&str> = guide
+            .split(" · ")
+            .map(|item| item.split(' ').next().unwrap())
+            .collect();
+        assert_eq!(keys, ["m", "t", "d", "w"], "{}: {guide}", lang.code());
+        // The first item always fits on a normal 80-column screen, and a wide screen shows the whole guide.
+        assert_eq!(fit_guide(&guide, 200), guide, "{}", lang.code());
+        assert!(!fit_guide(&guide, 80).is_empty(), "{}", lang.code());
+        for (n, key) in [
+            ("1", "tui-tab-home"),
+            ("2", "tui-tab-search"),
+            ("3", "tui-tab-queue"),
+            ("4", "tui-tab-library"),
+            ("5", "tui-tab-devices"),
+        ] {
+            let label = cueferry_i18n::catalog::embedded().format(lang.code(), key, None);
+            assert!(
+                label.starts_with(&format!("{n} ")),
+                "{}: {key} = {label:?}",
+                lang.code()
+            );
+            // All five tabs fit together on a 100-column screen.
+            assert!(w(&label) <= 20, "{}: {key} is too wide", lang.code());
+        }
+    }
+}
