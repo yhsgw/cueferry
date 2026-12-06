@@ -2,7 +2,8 @@
 //!
 //! Format: one `action = key` per line; `#` starts a comment; `key` is one character or `space`.
 //! A rebound action stops responding to its default key. Typing mode, the playlist picker, `Enter`, the arrows, `Tab`,
-//! the tab numbers `1`-`4`, and `j`/`k`/`P`/`=` are fixed and cannot be bound.
+//! the tab numbers `1`-`5`, `j`/`k`/`P`/`=`, and the list commands `m`/`t`/`d`/`w`/`g`/`A`/`R`/`H` are fixed and cannot be bound.
+//! The arrows always keep their own meaning, even when `seek_back`/`seek_forward` are rebound.
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,7 +32,10 @@ pub const ACTIONS: &[(&str, char)] = &[
 ];
 
 /// Keys that are fixed in the TUI (tab numbers, movement, and so on). They cannot be bound to an action.
-const RESERVED: &[char] = &['1', '2', '3', '4', '5', '?', '=', 'j', 'k', 'P'];
+const RESERVED: &[char] = &[
+    '1', '2', '3', '4', '5', '?', '=', 'j', 'k', 'P', // tabs, movement, bulk play
+    'm', 't', 'd', 'w', 'g', 'A', 'R', 'H', // Home, Library and list commands
+];
 
 /// The key map. The default (empty) map leaves every key as it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -150,6 +154,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keys_used_by_a_tab_or_list_are_fixed() {
+        // Binding an action to one of these would make the Home / Library / list command unreachable.
+        for k in ['m', 't', 'd', 'w', 'g', 'A', 'R', 'H'] {
+            let err = KeyMap::parse(&format!("next = {k}")).unwrap_err();
+            assert!(err.contains("fixed key"), "{k}: {err}");
+        }
+    }
+
+    #[test]
     fn an_empty_file_changes_nothing() {
         let m = KeyMap::parse("\n# nothing here\n").unwrap();
         assert_eq!(m, KeyMap::default());
@@ -159,15 +172,15 @@ mod tests {
 
     #[test]
     fn a_rebound_action_answers_to_the_new_key_only() {
-        let m = KeyMap::parse("next = m   # my key\nplay_pause = space\nprev = b").unwrap();
+        let m = KeyMap::parse("next = e   # my key\nplay_pause = space\nprev = b").unwrap();
         assert_eq!(
-            m.translate('m'),
+            m.translate('e'),
             Some('n'),
             "the new key acts as the default"
         );
         assert_eq!(m.translate('n'), None, "the old key no longer responds");
         assert_eq!(m.translate('x'), Some('x'), "other keys are untouched");
-        assert_eq!(m.show("n"), "m");
+        assert_eq!(m.show("n"), "e");
         assert_eq!(m.show("p"), "b");
         assert_eq!(m.show("Enter"), "Enter", "words are never rewritten");
     }
@@ -194,9 +207,9 @@ mod tests {
             ("nxt = j", "line 1: unknown action `nxt`"),
             ("\nnext j", "line 2: expected"),
             ("next = jj", "line 1: `jj` is not one character"),
-            ("next = m\nnext = x", "line 2: `next` is set twice"),
+            ("next = e\nnext = x", "line 2: `next` is set twice"),
             ("next = q", "used by both"),
-            ("next = m\nprev = m", "used by both"),
+            ("next = e\nprev = e", "used by both"),
             ("next = 1", "fixed key"),
             ("next = j", "fixed key"),
         ] {

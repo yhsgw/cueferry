@@ -1102,9 +1102,11 @@ impl App {
 
     fn handle_normal_key(&mut self, mut key: KeyEvent) -> Option<Cmd> {
         // Apply the user's key settings: a rebound key acts as the default key of its action.
-        if let KeyCode::Char(c) = key.code
-            && !key.modifiers.contains(KeyModifiers::CONTROL)
-        {
+        if let KeyCode::Char(c) = key.code {
+            // Ctrl combinations are not bound to anything here (Ctrl-C is handled before this).
+            if key.modifiers.contains(KeyModifiers::CONTROL) {
+                return None;
+            }
             key.code = KeyCode::Char(self.keymap.translate(c)?);
         }
         self.run_normal_key(key)
@@ -1571,6 +1573,16 @@ mod tests {
         // Even while typing, Ctrl-C quits.
         a.handle_key(key('/'));
         assert_eq!(a.handle_key(ctrl_c), Some(Cmd::Quit));
+    }
+
+    #[test]
+    fn ctrl_modified_keys_do_nothing_in_normal_mode() {
+        let mut a = app_playing();
+        for c in ['q', 'n', 'p', 's', 'r', 'h', 'l', 'f', 'j', '/', '?'] {
+            let k = KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+            assert_eq!(a.handle_key(k), None, "Ctrl-{c} must not act as {c}");
+        }
+        assert_eq!(a.mode, Mode::Normal);
     }
 
     #[test]
@@ -2387,8 +2399,8 @@ mod tests {
     #[test]
     fn rebound_keys_act_in_normal_mode_only() {
         let mut a = App::new();
-        a.keymap = super::super::keys::KeyMap::parse("next = m\nsearch = ;").unwrap();
-        assert_eq!(a.handle_key(key('m')), Some(Cmd::Next));
+        a.keymap = super::super::keys::KeyMap::parse("next = e\nsearch = ;").unwrap();
+        assert_eq!(a.handle_key(key('e')), Some(Cmd::Next));
         assert_eq!(a.handle_key(key('n')), None, "the old key is free now");
         // Typing is not remapped: the search key `;` opens the input, and then `n` and `j` are text.
         a.handle_key(key(';'));
@@ -3244,8 +3256,8 @@ mod tests {
     #[test]
     fn the_menu_runs_the_default_key_even_when_the_user_rebound_it() {
         let mut a = App::new();
-        // `n` (next) is rebound to `m`; the menu's "Next" must still be "next", not whatever `n` became.
-        a.keymap = super::super::keys::KeyMap::parse("next = m\nsearch = n\n").unwrap();
+        // `n` (next) is rebound to `e`; the menu's "Next" must still be "next", not whatever `n` became.
+        a.keymap = super::super::keys::KeyMap::parse("next = e\nsearch = n\n").unwrap();
         open_menu(&mut a);
         for c in ts!("tui-hint-next").chars() {
             a.handle_key(key(c));
@@ -3276,9 +3288,9 @@ mod tests {
     #[test]
     fn the_menu_filter_matches_the_key_as_shown_after_rebinding() {
         let mut a = App::new();
-        a.keymap = super::super::keys::KeyMap::parse("next = m\n").unwrap();
+        a.keymap = super::super::keys::KeyMap::parse("next = e\n").unwrap();
         open_menu(&mut a);
-        a.handle_key(key('m'));
+        a.handle_key(key('e'));
         let hits: Vec<_> = a.menu_visible().iter().map(|m| m.key).collect();
         assert!(hits.contains(&"n"), "{hits:?}");
     }
