@@ -1,6 +1,6 @@
 //! Loopback listener. Receives the redirect after authorization and takes the authorization code out exactly once.
 //!
-//! Connections are handled one at a time (a simple M0 implementation). Each connection's read has a deadline.
+//! Connections are handled one at a time, which is enough for one login at a time. Each connection's read has a deadline.
 
 use crate::callback::{CallbackError, parse_callback};
 use cueferry_i18n::{t, ts};
