@@ -38,3 +38,20 @@ Please have a native speaker review a translation before sending it.
 ## Adding a TUI action
 
 The key hints at the bottom of the TUI and the `?` launcher are both made from one table, `actions()` in `crates/cueferry/src/tui/actions.rs`. For a new key, add its handling in `tui/app.rs` (`run_normal_key`), then add one row to the table: the key as shown, the description (a message key), the key the launcher presses, and, if it should also show in the hints, which row and priority (a lower number is kept longer on a narrow screen). If the launcher should hide the row when it would do nothing for the selected row, add the case to `menu_applies` in `app.rs`.
+
+## TUI code notes
+
+- **Keys.** Normal-mode keys are handled in `run_normal_key` (`tui/app.rs`). Typing, the launcher and the playlist picker have their own handlers; their key hints are in `mode_hint_rows` (`tui/actions.rs`).
+- **Fixed keys.** Keys that `keys.conf` cannot rebind are listed in `RESERVED` (`tui/keys.rs`). When you add a fixed key, add it there, to the test of that list, and to the README sentence about fixed keys. The arrow keys are always fixed.
+- **Tabs.** The order is Home (`1`), Search (`2`), Queue (`3`), Library (`4`), Devices (`5`). The `Tab` enum, `goto`, the launcher rows (`actions.rs`), the tab bar (`ui.rs`) and the `tui-tab-*` messages must agree. `App::new()` starts on Search (many tests rely on it); `run` switches to Home with `start_on_home()`.
+- **Request numbers.** `last_search_id` is one number for searches and for "open a list" requests: an answer whose number is not the latest is dropped. While a search is in flight (`search_pending`), closing a list (`close_list`) or pressing the key of the current tab does not move the number. Asking for a list (`begin_open`) supersedes a search in flight and clears `sent`, so the same term can be sent again. Do not split the number in two without a plan for stale answers: the single number fails safe (it may drop an answer, but never shows an old one).
+- **Narrow screens.** Lines are cut by whole items (`fit_guide`, `visible_tabs`, the hint rows); wide characters count as two columns.
+- **Spotify quota.** The quota is shared by the whole account. At start the TUI makes one request (the Home history); the discovery lists (`m` `t` `d` `w`) are fetched only when asked for.
+
+## Trying the TUI against a real setup
+
+- Run `cueferry tui` in a pseudo-terminal (for example `tmux new-session -d -x 100 -y 24 'cueferry tui'`, then `tmux capture-pane -p`). A bare `cueferry` only prints the help.
+- Do not press keys that change playback (they make a real speaker play). Keys that only read (`m`, `v`, `G`, `q`, the number keys) are safe.
+- To try "no daemon", "a failing request" or "a slow answer" without stopping the daemon, point `CUEFERRY_SOCKET` at a path that does not exist, or at a small proxy that forwards to the real socket and fails or delays one method. A UNIX socket path is limited to 108 characters, and the client refuses a symbolic link to a socket. Run the proxy in its own terminal session and remove it afterwards.
+- To compare with the behavior before a change, build the old commit in a separate directory (`git worktree add`, with its own `CARGO_TARGET_DIR`).
+- Changes to the TUI alone take effect with `cargo install --path crates/cueferry --locked`. Changes to the daemon or the IPC need the daemon to restart (`scripts/install.sh --service --restart`), which stops playback.
