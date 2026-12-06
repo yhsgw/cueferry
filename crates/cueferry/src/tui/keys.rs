@@ -1,7 +1,7 @@
 //! Rebinding the TUI's single-character keys (`~/.config/cueferry/keys.conf`).
 //!
 //! Format: one `action = key` per line; `#` starts a comment; `key` is one character or `space`.
-//! A rebound action stops responding to its default key. Typing mode, the playlist picker, `Enter`, the arrows, `Tab`,
+//! A rebound action stops responding to its default key. Typing mode, the playlist and language pickers, `Enter`, the arrows, `Tab`,
 //! the tab numbers `1`-`5`, `j`/`k`/`P`/`=`, and the list commands `m`/`t`/`d`/`w`/`v`/`g`/`G`/`A`/`R`/`H` are fixed and cannot be bound.
 //! The arrows always keep their own meaning, even when `seek_back`/`seek_forward` are rebound.
 

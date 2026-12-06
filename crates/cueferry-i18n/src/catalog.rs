@@ -255,6 +255,14 @@ impl Catalogs {
             .unwrap_or_else(|| key.to_string())
     }
 
+    /// The language's own name (`lang-name` of its own catalog). A missing or blank name gives the code, never the English
+    /// name, so that two rows of a language list cannot read the same.
+    pub fn name_of(&self, code: &str) -> String {
+        self.try_format(code, "lang-name", None)
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| code.to_string())
+    }
+
     /// All keys of a language (sorted).
     pub fn keys(&self, code: &str) -> Vec<String> {
         self.langs
@@ -413,6 +421,20 @@ tracks = { $n }曲
     }
 
     #[test]
+    fn a_language_without_its_own_name_is_shown_by_its_code() {
+        // The English name must not stand in for it: two rows would then both read "English".
+        let c = Catalogs::new(&[
+            ("en", "lang-name = English\n"),
+            ("ja", "lang-name = 日本語\n"),
+            ("zz", "other = x\n"),
+            ("yy", "lang-name = { \"\" }\n"),
+        ]);
+        assert_eq!(c.name_of("ja"), "日本語");
+        assert_eq!(c.name_of("zz"), "zz");
+        assert_eq!(c.name_of("yy"), "yy", "a blank name is as good as none");
+    }
+
+    #[test]
     fn variable_mismatches_are_problems() {
         let c = Catalogs::new(&[("en", EN), ("ja", "greet = { $nmae }さん\n")]);
         assert!(c.problems().contains(&Problem::VarMismatch {
@@ -467,10 +489,21 @@ mod embedded_tests {
     }
 
     #[test]
-    fn every_language_has_a_name_for_the_switcher() {
+    fn every_language_has_its_own_name_for_the_switcher() {
+        // The exact lookup: the English fallback must not be able to satisfy this.
+        let mut names = Vec::new();
         for code in embedded().codes() {
-            let name = embedded().format(&code, "lang-name", None);
-            assert_ne!(name, "lang-name", "{code} needs `lang-name`");
+            let name = embedded().name_of(&code);
+            assert_ne!(name, code, "{code} needs its own `lang-name`");
+            names.push(name);
         }
+        let mut unique = names.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            names.len(),
+            "two languages share a name: {names:?}"
+        );
     }
 }

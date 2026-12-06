@@ -385,6 +385,9 @@ err-io = E/A-Fehler: { $message }
 tui-language-save-failed = Sprache: { $name } (die Einstellung konnte nicht gespeichert werden: { $e })
 tui-language-env-wins = Sprache: { $name } (beim nächsten Start hat die Variable CUEFERRY_LANG Vorrang)
 tui-language-saved = Sprache: { $name } (gespeichert)
+tui-language-title = Sprache
+tui-language-env-note = CUEFERRY_LANG ist gesetzt und hat beim nächsten Start Vorrang
+tui-hint-quick = Direkt wählen
 
 ## clap --help texts (key = help-<command words>[--<arg>])
 

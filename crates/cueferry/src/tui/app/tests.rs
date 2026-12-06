@@ -1710,16 +1710,196 @@ fn the_view_knows_whether_controls_go_to_another_device() {
     assert_eq!(View::from_state(&st).control, "remote");
 }
 
-#[test]
-fn capital_l_cycles_the_language_but_only_outside_input_mode() {
+/// The languages as the picker lists them (English first, then by code).
+fn picker_langs() -> Vec<cueferry_i18n::Lang> {
+    cueferry_i18n::Lang::picker_order()
+}
+
+fn ctrl(c: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+}
+
+/// The Home tab with a list opened from it (`q` would close it, and a digit would change the tab).
+fn app_on_library_with_an_open_list() -> App {
     let mut a = App::new();
-    assert_eq!(a.handle_key(key('L')), Some(Cmd::CycleLang));
+    a.tab = Tab::Home;
+    a.on_home(Ok(albums()));
+    let (token, kind) = open_home_list(&mut a, 'm');
+    a.on_browse_albums(token, kind, "", Ok(items()), Some(mix_albums()));
+    assert!(a.list_open());
+    a
+}
+
+#[test]
+fn capital_l_opens_the_language_picker_but_only_outside_input_mode() {
+    let mut a = App::new();
+    assert_eq!(
+        a.handle_key(key('L')),
+        None,
+        "opening the picker sends nothing"
+    );
+    assert_eq!(a.mode, Mode::Language);
+    // The tests run in English, the first row.
+    assert_eq!(a.lang_cursor, 0);
+    a.handle_key(code(KeyCode::Esc));
     a.handle_key(key('/'));
     assert_eq!(a.mode, Mode::Input);
     // While typing, just a character.
     assert_eq!(a.handle_key(key('L')), None);
     assert_eq!(a.input, "L");
 }
+
+#[test]
+fn the_picker_starts_on_the_current_language_wherever_it_is_in_the_list() {
+    for (i, lang) in picker_langs().into_iter().enumerate() {
+        let mut a = App::new();
+        a.open_language_picker(lang);
+        assert_eq!(a.mode, Mode::Language, "{}", lang.code());
+        assert_eq!(a.lang_cursor, i, "{}", lang.code());
+    }
+}
+
+#[test]
+fn the_cursor_moves_with_arrows_j_k_and_ctrl_n_p_and_stops_at_the_ends() {
+    let langs = picker_langs();
+    let mut a = App::new();
+    a.open_language_picker(langs[0]);
+    a.handle_key(code(KeyCode::Up));
+    assert_eq!(a.lang_cursor, 0, "stops at the top");
+    a.handle_key(code(KeyCode::Down));
+    a.handle_key(key('j'));
+    a.handle_key(ctrl('n'));
+    assert_eq!(a.lang_cursor, 3);
+    a.handle_key(key('k'));
+    a.handle_key(ctrl('p'));
+    a.handle_key(code(KeyCode::Up));
+    assert_eq!(a.lang_cursor, 0);
+    for _ in 0..langs.len() + 3 {
+        a.handle_key(code(KeyCode::Down));
+    }
+    assert_eq!(a.lang_cursor, langs.len() - 1, "stops at the bottom");
+    assert_eq!(a.mode, Mode::Language, "moving never leaves the picker");
+}
+
+#[test]
+fn enter_chooses_the_language_under_the_cursor() {
+    let langs = picker_langs();
+    let mut a = App::new();
+    a.open_language_picker(langs[0]);
+    a.handle_key(code(KeyCode::Down));
+    assert_eq!(
+        a.handle_key(code(KeyCode::Enter)),
+        Some(Cmd::SetLang(langs[1]))
+    );
+    assert_eq!(
+        a.mode,
+        Mode::Normal,
+        "closed before the switch is carried out"
+    );
+    // The last row can be reached by moving, however many languages there are.
+    let mut a = App::new();
+    a.open_language_picker(langs[0]);
+    for _ in 0..langs.len() {
+        a.handle_key(code(KeyCode::Down));
+    }
+    assert_eq!(
+        a.handle_key(code(KeyCode::Enter)),
+        Some(Cmd::SetLang(*langs.last().unwrap()))
+    );
+}
+
+#[test]
+fn a_digit_chooses_that_row_at_once_and_the_others_do_nothing() {
+    let langs = picker_langs();
+    for n in 2..=langs.len().min(9) {
+        let mut a = App::new();
+        a.open_language_picker(langs[0]);
+        let digit = char::from_digit(n as u32, 10).unwrap();
+        assert_eq!(
+            a.handle_key(key(digit)),
+            Some(Cmd::SetLang(langs[n - 1])),
+            "digit {n}"
+        );
+        assert_eq!(a.mode, Mode::Normal);
+    }
+    // 0, and a digit with no row, are ignored and keep the picker open.
+    let mut a = App::new();
+    a.open_language_picker(langs[0]);
+    assert_eq!(a.handle_key(key('0')), None);
+    assert_eq!(a.mode, Mode::Language);
+    if langs.len() < 9 {
+        let beyond = char::from_digit(langs.len() as u32 + 1, 10).unwrap();
+        assert_eq!(a.handle_key(key(beyond)), None);
+        assert_eq!(a.mode, Mode::Language);
+    }
+}
+
+#[test]
+fn choosing_the_current_language_closes_quietly() {
+    // The tests run in English: the language in use is the first row.
+    let langs = picker_langs();
+    assert_eq!(langs[0], cueferry_i18n::lang());
+    let mut a = App::new();
+    a.open_language_picker(langs[0]);
+    a.handle_key(code(KeyCode::Down));
+    a.handle_key(code(KeyCode::Up));
+    assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+    assert_eq!(a.mode, Mode::Normal);
+    assert_eq!(a.message, None, "no message, nothing saved");
+    a.open_language_picker(langs[0]);
+    assert_eq!(a.handle_key(key('1')), None, "its own digit too");
+    assert_eq!(a.mode, Mode::Normal);
+    // Another row is a switch.
+    a.open_language_picker(langs[0]);
+    assert_eq!(a.handle_key(key('2')), Some(Cmd::SetLang(langs[1])));
+}
+
+#[test]
+fn esc_and_q_cancel_and_ctrl_c_quits_from_the_picker() {
+    for cancel in [code(KeyCode::Esc), key('q')] {
+        let mut a = App::new();
+        a.open_language_picker(picker_langs()[0]);
+        assert_eq!(a.handle_key(cancel), None);
+        assert_eq!(a.mode, Mode::Normal);
+    }
+    let mut a = App::new();
+    a.open_language_picker(picker_langs()[0]);
+    assert_eq!(a.handle_key(ctrl('c')), Some(Cmd::Quit));
+}
+
+#[test]
+fn keys_of_the_picker_do_not_reach_the_screen_below_it() {
+    // Digits would switch tabs and `q` would close a list or quit, if they leaked to the normal-mode handler.
+    let mut a = app_on_library_with_an_open_list();
+    let tab = a.tab;
+    a.open_language_picker(picker_langs()[0]);
+    assert_eq!(a.handle_key(key('q')), None);
+    assert_eq!(a.tab, tab);
+    assert!(a.list_open(), "the list below is still open");
+    a.open_language_picker(picker_langs()[0]);
+    a.handle_key(key('1'));
+    assert_eq!(a.tab, tab, "a digit is a language here, not a tab");
+}
+
+#[test]
+fn the_launcher_row_and_a_rebound_key_open_the_same_picker() {
+    // From the `?` launcher.
+    let mut a = App::new();
+    a.handle_key(key('?'));
+    for c in "Language".chars() {
+        a.handle_key(key(c));
+    }
+    assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+    assert_eq!(a.mode, Mode::Language);
+    // `language = 6` moves the key; the old one no longer opens it.
+    let mut a = App::new();
+    a.keymap = super::super::keys::KeyMap::parse("language = 6\n").unwrap();
+    assert_eq!(a.handle_key(key('L')), None);
+    assert_eq!(a.mode, Mode::Normal);
+    assert_eq!(a.handle_key(key('6')), None);
+    assert_eq!(a.mode, Mode::Language);
+}
+
 fn pl(id: &str, name: &str, readable: Option<bool>) -> Playlist {
     Playlist {
         id: id.into(),

@@ -757,3 +757,95 @@ fn every_language_keeps_the_shape_the_tui_relies_on() {
         }
     }
 }
+
+// ---- The language picker ----
+
+use cueferry_i18n::{Lang, with_lang};
+
+fn picker_app(current: Lang) -> App {
+    let mut a = App::new();
+    a.open_language_picker(current);
+    a
+}
+
+#[tokio::test]
+async fn the_picker_shows_every_language_by_its_own_name_with_a_star_on_the_current_one() {
+    for (w, h) in [(80, 24), (40, 10)] {
+        with_lang(Lang::JA, async {
+            let screen = render(&picker_app(Lang::JA), w, h);
+            for lang in Lang::picker_order() {
+                assert!(
+                    screen.contains(&lang.native_name()),
+                    "{w}x{h}: {} is missing:\n{screen}",
+                    lang.code()
+                );
+            }
+            // `*` is on the row of the current language, and only there.
+            let starred: Vec<&str> = screen.lines().filter(|l| l.contains('*')).collect();
+            assert_eq!(starred.len(), 1, "{w}x{h}:\n{screen}");
+            assert!(starred[0].contains("日本語"), "{w}x{h}: {}", starred[0]);
+            // The title is in the current language and always carries the English word, so it can be found from any language.
+            assert!(screen.contains("言語"), "{w}x{h}:\n{screen}");
+            assert!(screen.contains("Language"), "{w}x{h}:\n{screen}");
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn the_first_nine_rows_are_numbered_and_the_rest_are_not() {
+    with_lang(Lang::EN, async {
+        let screen = render(&picker_app(Lang::EN), 80, 24);
+        let n = Lang::picker_order().len();
+        for i in 1..=n.min(9) {
+            assert!(screen.contains(&format!("{i}  ")), "row {i}:\n{screen}");
+        }
+        if n < 9 {
+            assert!(!screen.contains(&format!("{}  ", n + 1)), "{screen}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_cursor_row_stays_visible_when_the_screen_is_too_short_for_the_list() {
+    let langs = Lang::picker_order();
+    for h in [10u16, 8, 7, 6, 4] {
+        for cursor in [0, langs.len() - 1] {
+            with_lang(Lang::EN, async {
+                let mut a = picker_app(Lang::EN);
+                a.lang_cursor = cursor;
+                let screen = render(&a, 40, h);
+                assert!(
+                    screen.contains(&langs[cursor].native_name()),
+                    "height {h}, cursor {cursor}:\n{screen}"
+                );
+            })
+            .await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_picker_does_not_panic_on_tiny_screens() {
+    for lang in Lang::picker_order() {
+        with_lang(lang, async {
+            for (w, h) in [(1, 1), (5, 3), (10, 4), (20, 6), (12, 12)] {
+                let _ = render(&picker_app(lang), w, h);
+            }
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn the_status_line_tells_that_cueferry_lang_wins_only_when_it_is_set() {
+    with_lang(Lang::EN, async {
+        let mut a = picker_app(Lang::EN);
+        a.lang_env_set = false;
+        assert!(!render(&a, 100, 24).contains("CUEFERRY_LANG"));
+        a.lang_env_set = true;
+        assert!(render(&a, 100, 24).contains("CUEFERRY_LANG"));
+    })
+    .await;
+}
