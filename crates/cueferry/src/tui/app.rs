@@ -323,6 +323,8 @@ pub struct ListView {
     /// The same content grouped by album (a mix only). `g` switches between the two.
     pub albums: Option<Vec<Item>>,
     pub by_album: bool,
+    /// The cursor of the view that is not shown (tracks or albums), so `g` comes back to the same row.
+    other_cursor: usize,
 }
 
 impl ListView {
@@ -346,13 +348,19 @@ struct Discovered {
     albums: Option<Vec<Item>>,
 }
 
+/// One opened list, with the cursor of what is below it (the tab's own content, or the list it was opened from).
+#[derive(Debug, Clone)]
+struct Level {
+    view: ListView,
+    /// Where the cursor was when this list was opened (Esc puts it back).
+    parent_cursor: usize,
+}
+
 /// The lists opened in one tab, oldest first. Esc closes the newest.
 #[derive(Debug, Clone, Default)]
 struct Stack {
-    views: Vec<ListView>,
-    /// For each view, the cursor of the level below it when it was opened (Esc puts it back).
-    parents: Vec<usize>,
-    /// The cursor of the newest view while the tab is not shown.
+    levels: Vec<Level>,
+    /// The cursor of what the tab shows (the newest list, or its own content when no list is open) while the tab is not shown.
     top_cursor: usize,
 }
 
@@ -607,6 +615,7 @@ impl App {
                     items,
                     albums,
                     by_album: false,
+                    other_cursor: 0,
                 };
                 self.push_view(self.open_tab, view);
             }
@@ -632,15 +641,11 @@ impl App {
         };
         let shown = self.tab == origin;
         let st = &mut self.stacks[i];
-        let below = if shown {
-            self.selected
-        } else if st.views.is_empty() {
-            0
-        } else {
-            st.top_cursor
-        };
-        st.parents.push(below);
-        st.views.push(view);
+        let below = if shown { self.selected } else { st.top_cursor };
+        st.levels.push(Level {
+            view,
+            parent_cursor: below,
+        });
         st.top_cursor = 0;
         if shown {
             self.selected = 0;
@@ -653,8 +658,8 @@ impl App {
             return;
         };
         let st = &mut self.stacks[i];
-        if st.views.pop().is_some() {
-            self.selected = st.parents.pop().unwrap_or(0);
+        if let Some(level) = st.levels.pop() {
+            self.selected = level.parent_cursor;
             self.selected = self.selected.min(self.list_len().saturating_sub(1));
         }
     }
@@ -666,11 +671,17 @@ impl App {
 
     /// The opened list the current tab is showing.
     pub fn list_view(&self) -> Option<&ListView> {
-        self.stacks[stack_index(self.tab)?].views.last()
+        self.stacks[stack_index(self.tab)?]
+            .levels
+            .last()
+            .map(|l| &l.view)
     }
 
     fn list_view_mut(&mut self) -> Option<&mut ListView> {
-        self.stacks[stack_index(self.tab)?].views.last_mut()
+        self.stacks[stack_index(self.tab)?]
+            .levels
+            .last_mut()
+            .map(|l| &mut l.view)
     }
 
     /// The rows of the item list on screen: an opened list, or the search results. `None` on tabs that show something else.
@@ -694,18 +705,13 @@ impl App {
         if t == self.tab {
             return;
         }
-        if let Some(i) = stack_index(self.tab)
-            && !self.stacks[i].views.is_empty()
-        {
+        // The tabs that can hold lists remember their cursor (of the list, or of their own content). The queue and
+        // the devices follow live state, so they start at the top.
+        if let Some(i) = stack_index(self.tab) {
             self.stacks[i].top_cursor = self.selected;
         }
         self.tab = t;
-        self.selected = 0;
-        if let Some(i) = stack_index(t)
-            && !self.stacks[i].views.is_empty()
-        {
-            self.selected = self.stacks[i].top_cursor;
-        }
+        self.selected = stack_index(t).map_or(0, |i| self.stacks[i].top_cursor);
         self.selected = self.selected.min(self.list_len().saturating_sub(1));
     }
 
@@ -1381,6 +1387,7 @@ impl App {
                             items,
                             albums,
                             by_album: false,
+                            other_cursor: 0,
                         },
                     );
                     return None;
@@ -1439,10 +1446,13 @@ impl App {
             }
             // `g` groups a mix by album, and back to tracks.
             KeyCode::Char('g') if self.list_view().is_some_and(|v| v.albums.is_some()) => {
-                if let Some(v) = self.list_view_mut() {
+                let here = self.selected;
+                // Each view keeps its own row.
+                let there = self.list_view_mut().map(|v| {
                     v.by_album = !v.by_album;
-                }
-                self.selected = 0;
+                    std::mem::replace(&mut v.other_cursor, here)
+                });
+                self.selected = there.unwrap_or(0).min(self.list_len().saturating_sub(1));
                 None
             }
             // Close the newest list of this tab.
@@ -3785,5 +3795,66 @@ mod tests {
         assert_eq!(a.handle_key(key('m')), None);
         assert_eq!(a.handle_key(key('g')), None);
         assert_eq!(a.shown_items().unwrap(), mix_albums().as_slice());
+    }
+
+    #[test]
+    fn g_remembers_the_row_of_each_view() {
+        let mut a = App::new();
+        a.tab = Tab::Home;
+        a.on_home(Ok(albums()));
+        let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('m')) else {
+            panic!("m should open the mix");
+        };
+        a.on_browse_albums(token, kind, "", Ok(three_tracks()), Some(mix_albums()));
+        a.handle_key(key('j'));
+        a.handle_key(key('j'));
+        assert_eq!(a.selected, 2);
+        a.handle_key(key('g'));
+        assert_eq!(a.selected, 0, "the albums start at the top");
+        a.handle_key(key('j'));
+        a.handle_key(key('g'));
+        assert_eq!(
+            a.selected, 2,
+            "the tracks come back to the row they were on"
+        );
+        a.handle_key(key('g'));
+        assert_eq!(a.selected, 1, "and so do the albums");
+    }
+
+    #[test]
+    fn the_cursor_of_the_search_results_and_the_library_survives_a_visit_to_another_tab() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(1, three_tracks());
+        a.handle_key(key('j'));
+        a.handle_key(key('j'));
+        a.handle_key(key('2'));
+        a.handle_key(key('1'));
+        assert_eq!(a.selected, 2);
+        let mut b = App::new();
+        b.on_playlists(playlists());
+        b.handle_key(key('3'));
+        b.handle_key(key('j'));
+        b.handle_key(key('4'));
+        b.handle_key(key('3'));
+        assert_eq!(b.selected, 1);
+        // The queue and the devices follow live state, so their cursor starts at the top.
+        b.handle_key(key('2'));
+        assert_eq!(b.selected, 0);
+    }
+
+    #[test]
+    fn a_remembered_cursor_is_clamped_when_the_list_got_shorter() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(1, three_tracks());
+        a.handle_key(key('j'));
+        a.handle_key(key('j'));
+        a.handle_key(key('2'));
+        a.last_search_id += 1;
+        let id = a.last_search_id;
+        a.on_search_result(id, three_tracks()[..1].to_vec());
+        a.handle_key(key('1'));
+        assert_eq!(a.selected, 0);
     }
 }
