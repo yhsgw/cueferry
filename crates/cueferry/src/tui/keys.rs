@@ -31,7 +31,7 @@ pub const ACTIONS: &[(&str, char)] = &[
 ];
 
 /// Keys that are fixed in the TUI (tab numbers, movement, and so on). They cannot be bound to an action.
-const RESERVED: &[char] = &['1', '2', '3', '4', '5', '=', 'j', 'k', 'P'];
+const RESERVED: &[char] = &['1', '2', '3', '4', '5', '?', '=', 'j', 'k', 'P'];
 
 /// The key map. The default (empty) map leaves every key as it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -73,6 +73,23 @@ pub enum Mode {
     Input,
     /// Choosing the playlist to add a track to.
     Pick,
+    /// The action launcher (`?`): choose an action from a filtered list.
+    Menu,
+}
+
+/// One row of the launcher: the key shown, the description, and the key it presses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MenuEntry {
+    pub key: &'static str,
+    pub label: &'static str,
+    code: KeyCode,
+}
+
+/// The state of the launcher.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Menu {
+    pub filter: String,
+    pub selected: usize,
 }
 
 /// The state of the connection to `cueferryd`. While it is down, the display is shown as stale.
@@ -324,6 +341,7 @@ pub struct App {
     /// How many more times a list that disagrees with the playback state may be fetched again.
     devices_retries: u8,
     pub picker: Option<Picker>,
+    pub menu: Menu,
     /// The last known answer to whether it is a favorite (the track URI and the result).
     liked: Option<(String, bool)>,
     /// The URI of the track last asked about for favorite status (so the same track is not asked again).
@@ -359,6 +377,7 @@ impl App {
             edited_ms: None,
             playlists: Vec::new(),
             home: Vec::new(),
+            menu: Menu::default(),
             home_loaded_ms: None,
             home_cursor: 0,
             devices: Vec::new(),
@@ -588,6 +607,114 @@ impl App {
         }
     }
 
+    /// The actions the launcher offers on the current tab (the ones that work now).
+    pub fn menu_entries(&self) -> Vec<MenuEntry> {
+        let e = |key, label, code| MenuEntry { key, label, code };
+        let c = KeyCode::Char;
+        let mut v = vec![
+            e("space", ts!("tui-hint-play-pause"), c(' ')),
+            e("n", ts!("tui-hint-next"), c('n')),
+            e("p", ts!("tui-hint-prev"), c('p')),
+            e("+", ts!("tui-hint-volume"), c('+')),
+            e("-", ts!("tui-hint-volume"), c('-')),
+            e("←", ts!("tui-hint-seek"), KeyCode::Left),
+            e("→", ts!("tui-hint-seek"), KeyCode::Right),
+            e("s", ts!("tui-hint-shuffle"), c('s')),
+            e("r", ts!("tui-hint-repeat"), c('r')),
+            e("/", ts!("tui-hint-search"), c('/')),
+        ];
+        if self.can_go_back() {
+            v.push(e("Esc", ts!("tui-hint-back"), KeyCode::Esc));
+        }
+        match self.tab {
+            Tab::Search => v.extend([
+                e("Enter", ts!("tui-hint-play"), KeyCode::Enter),
+                e("a", ts!("tui-hint-queue"), c('a')),
+                e("o", ts!("tui-hint-open"), c('o')),
+                e("]", ts!("tui-menu-kind-next"), c(']')),
+                e("[", ts!("tui-menu-kind-prev"), c('[')),
+            ]),
+            Tab::Library => v.extend([
+                e("Enter", ts!("tui-hint-open-play"), KeyCode::Enter),
+                e("P", ts!("tui-hint-play"), c('P')),
+                e("A", ts!("tui-opened-saved-albums"), c('A')),
+                e("R", ts!("tui-opened-followed-artists"), c('R')),
+                e("H", ts!("tui-opened-recent"), c('H')),
+            ]),
+            Tab::Devices => v.push(e("Enter", ts!("tui-hint-play-here"), KeyCode::Enter)),
+            Tab::Queue => v.push(e("Enter", ts!("tui-hint-skip-to"), KeyCode::Enter)),
+            Tab::Home => v.extend([
+                e("Enter", ts!("tui-hint-play"), KeyCode::Enter),
+                e("o", ts!("tui-hint-open-album"), c('o')),
+            ]),
+        }
+        v.extend([
+            e("f", ts!("tui-hint-favorite"), c('f')),
+            e("F", ts!("tui-menu-favorite-selected"), c('F')),
+            e("c", ts!("tui-hint-to-playlist"), c('c')),
+            e("C", ts!("tui-menu-playlist-selected"), c('C')),
+            e("1", ts!("tui-tab-search"), c('1')),
+            e("2", ts!("tui-tab-queue"), c('2')),
+            e("3", ts!("tui-tab-library"), c('3')),
+            e("4", ts!("tui-tab-devices"), c('4')),
+            e("5", ts!("tui-tab-home"), c('5')),
+            e("L", ts!("tui-hint-language"), c('L')),
+            e("q", ts!("tui-hint-quit"), c('q')),
+        ]);
+        v
+    }
+
+    /// The rows that match the filter (a case-insensitive part of the description or the key).
+    pub fn menu_visible(&self) -> Vec<MenuEntry> {
+        let f = self.menu.filter.to_lowercase();
+        self.menu_entries()
+            .into_iter()
+            .filter(|m| {
+                f.is_empty() || m.label.to_lowercase().contains(&f) || m.key.to_lowercase() == f
+            })
+            .collect()
+    }
+
+    fn handle_menu_key(&mut self, key: KeyEvent) -> Option<Cmd> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let len = self.menu_visible().len();
+        match key.code {
+            KeyCode::Esc => {
+                self.mode = Mode::Normal;
+                None
+            }
+            KeyCode::Down => self.menu_move(len, true),
+            KeyCode::Up => self.menu_move(len, false),
+            KeyCode::Char('n') if ctrl => self.menu_move(len, true),
+            KeyCode::Char('p') if ctrl => self.menu_move(len, false),
+            KeyCode::Backspace => {
+                self.menu.filter.pop();
+                self.menu.selected = 0;
+                None
+            }
+            KeyCode::Char(c) if !ctrl => {
+                self.menu.filter.push(c);
+                self.menu.selected = 0;
+                None
+            }
+            KeyCode::Enter => {
+                let entry = *self.menu_visible().get(self.menu.selected)?;
+                self.mode = Mode::Normal;
+                self.run_normal_key(KeyEvent::new(entry.code, KeyModifiers::NONE))
+            }
+            _ => None,
+        }
+    }
+
+    fn menu_move(&mut self, len: usize, forward: bool) -> Option<Cmd> {
+        self.menu.selected = if forward {
+            (self.menu.selected + 1).min(len.saturating_sub(1))
+        } else {
+            self.menu.selected.saturating_sub(1)
+        };
+        None
+    }
+
     fn handle_pick_key(&mut self, key: KeyEvent) -> Option<Cmd> {
         let n = self.pick_candidates().len();
         match key.code {
@@ -742,6 +869,7 @@ impl App {
         match self.mode {
             Mode::Input => self.handle_input_key(key),
             Mode::Pick => self.handle_pick_key(key),
+            Mode::Menu => self.handle_menu_key(key),
             Mode::Normal => self.handle_normal_key(key),
         }
     }
@@ -791,7 +919,17 @@ impl App {
         {
             key.code = KeyCode::Char(self.keymap.translate(c)?);
         }
+        self.run_normal_key(key)
+    }
+
+    /// The action of a default key. The launcher calls this directly, so the user's key settings do not apply.
+    fn run_normal_key(&mut self, key: KeyEvent) -> Option<Cmd> {
         match key.code {
+            KeyCode::Char('?') => {
+                self.menu = Menu::default();
+                self.mode = Mode::Menu;
+                None
+            }
             KeyCode::Char('q') => Some(Cmd::Quit),
             KeyCode::Char('L') => Some(Cmd::CycleLang),
             KeyCode::Char(' ') => Some(if self.view.status == "playing" {
@@ -2736,5 +2874,108 @@ mod tests {
         let before = a.results.clone();
         a.on_browse_items(token, Browse::Album, "Album One", Ok(items()));
         assert_eq!((a.tab, a.results), (Tab::Queue, before));
+    }
+    fn open_menu(a: &mut App) {
+        assert_eq!(a.handle_key(key('?')), None);
+        assert_eq!(a.mode, Mode::Menu);
+    }
+
+    #[test]
+    fn question_mark_opens_the_menu_and_esc_closes_it() {
+        let mut a = App::new();
+        open_menu(&mut a);
+        assert!(a.menu_visible().len() > 10);
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!(a.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn the_menu_lists_only_the_actions_of_the_current_tab() {
+        let keys =
+            |a: &App| -> Vec<&'static str> { a.menu_entries().iter().map(|m| m.key).collect() };
+        let mut a = App::new();
+        a.tab = Tab::Search;
+        assert!(keys(&a).contains(&"a") && !keys(&a).contains(&"H"));
+        a.tab = Tab::Library;
+        assert!(keys(&a).contains(&"H") && !keys(&a).contains(&"a"));
+        a.tab = Tab::Home;
+        assert!(keys(&a).contains(&"o") && !keys(&a).contains(&"P"));
+        assert!(
+            !keys(&a).contains(&"Esc"),
+            "Esc only when there is a way back"
+        );
+    }
+
+    #[test]
+    fn typing_filters_and_enter_runs_the_selected_action() {
+        let mut a = App::new();
+        open_menu(&mut a);
+        for c in ts!("tui-hint-shuffle").chars() {
+            a.handle_key(key(c));
+        }
+        assert_eq!(a.menu_visible().len(), 1);
+        let cmd = a.handle_key(code(KeyCode::Enter));
+        assert!(matches!(cmd, Some(Cmd::Shuffle(_))), "{cmd:?}");
+        assert_eq!(a.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn arrows_and_ctrl_n_p_move_and_letters_go_to_the_filter() {
+        let mut a = App::new();
+        open_menu(&mut a);
+        a.handle_key(code(KeyCode::Down));
+        a.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        assert_eq!(a.menu.selected, 2);
+        a.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        a.handle_key(code(KeyCode::Up));
+        assert_eq!(a.menu.selected, 0);
+        a.handle_key(key('j'));
+        assert_eq!(a.menu.filter, "j");
+        a.handle_key(code(KeyCode::Backspace));
+        assert_eq!(a.menu.filter, "");
+    }
+
+    #[test]
+    fn a_filter_with_no_match_runs_nothing() {
+        let mut a = App::new();
+        open_menu(&mut a);
+        for c in "zzzz".chars() {
+            a.handle_key(key(c));
+        }
+        assert!(a.menu_visible().is_empty());
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+        assert_eq!(a.mode, Mode::Menu);
+    }
+
+    #[test]
+    fn the_menu_runs_the_default_key_even_when_the_user_rebound_it() {
+        let mut a = App::new();
+        // `n` (next) is rebound to `m`; the menu's "Next" must still be "next", not whatever `n` became.
+        a.keymap = super::super::keys::KeyMap::parse("next = m\nsearch = n\n").unwrap();
+        open_menu(&mut a);
+        for c in ts!("tui-hint-next").chars() {
+            a.handle_key(key(c));
+        }
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), Some(Cmd::Next));
+    }
+
+    #[test]
+    fn menu_keys_do_not_leak_to_normal_keys() {
+        let mut a = App::new();
+        open_menu(&mut a);
+        // `q` is a letter for the filter here, not Quit.
+        assert_eq!(a.handle_key(key('q')), None);
+        assert_eq!(a.menu.filter, "q");
+    }
+
+    #[test]
+    fn the_menu_can_switch_tabs() {
+        let mut a = App::new();
+        open_menu(&mut a);
+        for c in ts!("tui-tab-home").chars() {
+            a.handle_key(key(c));
+        }
+        assert_eq!(a.handle_key(code(KeyCode::Enter)), Some(Cmd::LoadHome));
+        assert_eq!(a.tab, Tab::Home);
     }
 }

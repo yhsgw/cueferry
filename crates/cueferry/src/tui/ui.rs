@@ -32,6 +32,41 @@ pub fn draw(f: &mut Frame, app: &App) {
     if app.mode == Mode::Pick {
         draw_picker(f, app, rows[2]);
     }
+    if app.mode == Mode::Menu {
+        draw_menu(f, app, rows[2]);
+    }
+}
+
+/// The launcher. Drawn over the body; on a short screen it takes the whole body.
+fn draw_menu(f: &mut Frame, app: &App, area: Rect) {
+    let entries = app.menu_visible();
+    let keyw = entries
+        .iter()
+        .map(|m| app.keymap.show(m.key).chars().count())
+        .max()
+        .unwrap_or(0);
+    let rows: Vec<ListItem> = entries
+        .iter()
+        .map(|m| ListItem::new(format!("{:<keyw$}  {}", app.keymap.show(m.key), m.label)))
+        .collect();
+    let width = area.width.min(60);
+    let height = (rows.len() as u16 + 3)
+        .min(area.height)
+        .max(4.min(area.height));
+    let rect = Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y,
+        width,
+        height,
+    };
+    f.render_widget(Clear, rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(t!("tui-menu-title", filter = app.menu.filter));
+    let inner = block.inner(rect);
+    f.render_widget(block, rect);
+    let selected = app.menu.selected.min(rows.len().saturating_sub(1));
+    render_list(f, inner, rows, selected, ts!("tui-menu-empty"));
 }
 
 /// The choice of playlist to add to. Drawn over the body.
@@ -73,6 +108,16 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
             vec![("Ctrl-C", ts!("tui-hint-quit"))],
         ];
     }
+    if app.mode == Mode::Menu {
+        return [
+            vec![
+                ("Enter", ts!("tui-hint-run")),
+                ("Esc", ts!("tui-hint-cancel")),
+                ("↑↓", ts!("tui-hint-select")),
+            ],
+            vec![("Ctrl-C", ts!("tui-hint-quit"))],
+        ];
+    }
     if app.mode == Mode::Pick {
         return [
             vec![
@@ -83,7 +128,12 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
             vec![("Ctrl-C", ts!("tui-hint-quit"))],
         ];
     }
-    let mut second = vec![("q", ts!("tui-hint-quit")), ("/", ts!("tui-hint-search"))];
+    // The launcher comes first, so it stays visible on a narrow screen.
+    let mut second = vec![
+        ("?", ts!("tui-hint-menu")),
+        ("q", ts!("tui-hint-quit")),
+        ("/", ts!("tui-hint-search")),
+    ];
     if app.can_go_back() {
         second.push(("Esc", ts!("tui-hint-back")));
     }
@@ -775,6 +825,31 @@ mod tests {
         let mut b = app();
         b.tab = Tab::Library;
         let _ = render(&b, 30, 12);
+    }
+
+    #[test]
+    fn the_menu_hint_stays_on_a_narrow_screen() {
+        let a = app();
+        let s = render(&a, 30, 14);
+        assert!(s.contains("? メニュー"), "{s}");
+    }
+
+    #[test]
+    fn the_open_menu_lists_actions_with_their_keys_and_the_filter() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut a = app();
+        a.handle_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
+        let s = render(&a, 60, 24);
+        assert!(s.contains("メニュー:"), "{s}");
+        assert!(s.contains("space"), "{s}");
+        for c in "zzzz".chars() {
+            a.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        assert!(render(&a, 60, 24).contains("一致する操作がありません"));
+        // Tiny terminals must not panic with the menu open either.
+        for (w, h) in [(1, 1), (10, 3), (20, 8), (5, 40)] {
+            let _ = render(&a, w, h);
+        }
     }
 
     #[test]

@@ -76,6 +76,7 @@ cueferry completions bash|zsh|fish      # shell completion scripts
   - The state of other devices is fetched only while the TUI or `cueferry watch` is running (about every 3 seconds) and right after an operation or a switch, to avoid using up the Web API quota. MPRIS does no periodic fetching.
   - The queue of another device is shown too (fetched with `GET /me/player/queue` only when the track changes or right after an operation, to save the quota). The target device must have Spotify running (it must appear in the device list).
 - TUI keys: `space` play/pause, `n`/`p` next/previous, `+`/`-` volume (1% steps), `←`/`→` seek, `Tab`/`1`–`5` tabs, `q` quit.
+  - Menu: `?` opens a launcher that lists the actions of the current tab with their keys, for screens too small to show every key hint. Type to filter, `↑`/`↓` (or `Ctrl-n`/`Ctrl-p`) to select, `Enter` to run, `Esc` to close. It runs the default key of the action, so it works the same after you rebind keys.
   - Search: `/` starts typing. **Search runs automatically 0.4 seconds after you stop typing** (`Enter` confirms; `↑`/`↓` select results while typing).
   - Kinds: `[` `]` (`Tab` while typing) switch between tracks, albums, artists, and playlists, searching again with the same terms.
   - Library: `A` shows your saved albums, `R` your followed artists, and `H` your recently played tracks in the results list (then `o` opens an album or an artist, `Enter` plays). `Enter` opens a playlist, `P` plays it. **Someone else's playlist (one you follow) cannot be read, because of a Spotify restriction**, so it is marked `[play only]` and `Enter` plays it without opening it (`cueferry playlist list` says "content unavailable").
@@ -88,7 +89,7 @@ cueferry completions bash|zsh|fish      # shell completion scripts
 **Added permissions**: `library artists` and `recent` need the scopes `user-follow-read` and `user-read-recently-played`. After upgrading, run `cueferry login` again (approve in the browser); until then those two commands report a missing permission (exit code 73), and `cueferry doctor` lists the missing permissions. To page through followed artists with `--format`, pass the last printed `%u` (or its ID) to `--after`.
 
 ## Changing the TUI keys
-Put `action = key` lines in `~/.config/cueferry/keys.conf` (`$XDG_CONFIG_HOME/cueferry/keys.conf`); `#` starts a comment, and a key is one character or `space`. A rebound action no longer answers to its old key; the key hints at the bottom show the new keys. Typing mode, `Enter`, the arrows, `Tab`, `1`-`5`, `j`, `k`, `P`, and `=` are fixed and cannot be bound. A mistake (an unknown action, a key used twice) is shown in the TUI, and the default keys are used.
+Put `action = key` lines in `~/.config/cueferry/keys.conf` (`$XDG_CONFIG_HOME/cueferry/keys.conf`); `#` starts a comment, and a key is one character or `space`. A rebound action no longer answers to its old key; the key hints at the bottom show the new keys. Typing mode, `Enter`, the arrows, `Tab`, `1`-`5`, `?`, `j`, `k`, `P`, and `=` are fixed and cannot be bound. A mistake (an unknown action, a key used twice) is shown in the TUI, and the default keys are used.
 ```
 next = m
 prev = b
