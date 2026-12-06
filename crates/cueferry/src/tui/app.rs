@@ -125,6 +125,8 @@ pub enum Cmd {
     /// Switch the display language to the next one (and save the setting).
     CycleLang,
     Play(Option<String>),
+    /// Play these tracks in order (the first now, the rest after it).
+    PlayTracks(Vec<String>),
     Pause,
     Next,
     Prev,
@@ -743,6 +745,7 @@ impl App {
             v.extend([
                 e("Enter", ts!("tui-hint-play"), KeyCode::Enter),
                 e("a", ts!("tui-hint-queue"), c('a')),
+                e("P", ts!("tui-hint-play-from-here"), c('P')),
                 e("o", ts!("tui-hint-open"), c('o')),
             ]);
             if self.list_view().is_some_and(|l| l.albums.is_some()) {
@@ -753,6 +756,7 @@ impl App {
                 Tab::Search => v.extend([
                     e("Enter", ts!("tui-hint-play"), KeyCode::Enter),
                     e("a", ts!("tui-hint-queue"), c('a')),
+                    e("P", ts!("tui-hint-play-from-here"), c('P')),
                     e("o", ts!("tui-hint-open"), c('o')),
                     e("]", ts!("tui-menu-kind-next"), c(']')),
                     e("[", ts!("tui-menu-kind-prev"), c('[')),
@@ -833,6 +837,7 @@ impl App {
                 Tab::Devices => !self.devices.is_empty(),
                 Tab::Search => false,
             },
+            "P" if on_items => selected.is_some_and(|i| is_playable(&i.uri)),
             "P" => !self.playlists.is_empty(),
             "F" | "C" => self.selected_track().is_some_and(|(uri, _)| is_track(&uri)),
             "f" | "c" => self.playing_uri().is_some(),
@@ -1232,6 +1237,26 @@ impl App {
                     id: String::new(),
                     name: String::new(),
                 })
+            }
+            // In a list or the search results: play from the selected row to the end (at most what the daemon accepts).
+            KeyCode::Char('P') if self.shown_items().is_some() => {
+                let rows = self.shown_items()?;
+                let uris: Vec<String> = rows
+                    .iter()
+                    .skip(self.selected)
+                    .filter(|i| is_playable(&i.uri))
+                    .take(cueferry_proto::PLAY_TRACKS_MAX)
+                    .map(|i| i.uri.clone())
+                    .collect();
+                let on_a_track = rows.get(self.selected).is_some_and(|i| is_playable(&i.uri));
+                if rows.is_empty() {
+                    return None;
+                }
+                if !on_a_track || uris.is_empty() {
+                    self.message = Some(ts!("tui-play-from-here-tracks").into());
+                    return None;
+                }
+                Some(Cmd::PlayTracks(uris))
             }
             KeyCode::Char('P') if self.tab == Tab::Library && !self.list_open() => {
                 let p = self.playlists.get(self.selected)?;
@@ -3364,7 +3389,8 @@ mod tests {
         opened_from_library(&mut a);
         let keys: Vec<&str> = a.menu_entries().iter().map(|m| m.key).collect();
         assert!(keys.contains(&"a") && keys.contains(&"o") && keys.contains(&"Esc"));
-        assert!(!keys.contains(&"P") && !keys.contains(&"H"), "{keys:?}");
+        // P is "play from here" in a list; the Library root keys (A/R/H) are not offered.
+        assert!(keys.contains(&"P") && !keys.contains(&"H"), "{keys:?}");
     }
 
     #[test]
@@ -3507,5 +3533,99 @@ mod tests {
         assert!(!visible_keys(&a).contains(&"o"));
         a.on_home(Ok(albums()));
         assert!(visible_keys(&a).contains(&"o"));
+    }
+
+    fn three_tracks() -> Vec<Item> {
+        (1..=3)
+            .map(|n| Item {
+                name: format!("t{n}"),
+                uri: format!("spotify:track:T{n}"),
+                detail: None,
+                album: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn p_in_a_list_plays_from_the_selected_row_to_the_end() {
+        let mut a = App::new();
+        a.tab = Tab::Home;
+        a.on_home(Ok(albums()));
+        let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('m')) else {
+            panic!("m should open the mix");
+        };
+        a.on_browse_albums(token, kind, "", Ok(three_tracks()), Some(mix_albums()));
+        a.handle_key(key('j'));
+        assert_eq!(
+            a.handle_key(key('P')),
+            Some(Cmd::PlayTracks(vec![
+                "spotify:track:T2".into(),
+                "spotify:track:T3".into()
+            ]))
+        );
+    }
+
+    #[test]
+    fn p_works_on_search_results_too_and_keeps_only_playable_rows() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        let mut rows = three_tracks();
+        rows.insert(1, items()[1].clone()); // an album between the tracks
+        a.on_search_result(1, rows);
+        assert_eq!(
+            a.handle_key(key('P')),
+            Some(Cmd::PlayTracks(vec![
+                "spotify:track:T1".into(),
+                "spotify:track:T2".into(),
+                "spotify:track:T3".into()
+            ]))
+        );
+    }
+
+    #[test]
+    fn p_is_limited_to_the_most_the_daemon_accepts() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        let many: Vec<Item> = (0..cueferry_proto::PLAY_TRACKS_MAX + 10)
+            .map(|n| Item {
+                name: "t".into(),
+                uri: format!("spotify:track:T{n}"),
+                detail: None,
+                album: None,
+            })
+            .collect();
+        a.on_search_result(1, many);
+        let Some(Cmd::PlayTracks(uris)) = a.handle_key(key('P')) else {
+            panic!("P should play the list");
+        };
+        assert_eq!(uris.len(), cueferry_proto::PLAY_TRACKS_MAX);
+    }
+
+    #[test]
+    fn p_on_albums_or_nothing_says_so_and_sends_nothing() {
+        let mut a = App::new();
+        assert_eq!(a.handle_key(key('P')), None);
+        a.last_search_id = 1;
+        a.on_search_result(1, items()); // a track and an album: the cursor is on the track
+        a.handle_key(key('j')); // the album row
+        assert_eq!(a.handle_key(key('P')), None);
+        assert_eq!(a.message.as_deref(), Some(ts!("tui-play-from-here-tracks")));
+    }
+
+    #[test]
+    fn p_keeps_its_library_meaning_on_the_playlists() {
+        let mut a = App::new();
+        a.tab = Tab::Library;
+        a.on_playlists(playlists());
+        assert!(matches!(a.handle_key(key('P')), Some(Cmd::Play(Some(_)))));
+    }
+
+    #[test]
+    fn the_menu_offers_play_from_here_only_on_a_track_row() {
+        let mut a = App::new();
+        assert!(!visible_keys(&a).contains(&"P"));
+        a.last_search_id = 1;
+        a.on_search_result(1, three_tracks());
+        assert!(visible_keys(&a).contains(&"P"));
     }
 }

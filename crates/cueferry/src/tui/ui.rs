@@ -142,6 +142,7 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
             ("Enter", ts!("tui-hint-play")),
             ("a", ts!("tui-hint-queue")),
             ("o", ts!("tui-hint-open")),
+            ("P", ts!("tui-hint-play-from-here")),
         ]);
         if app.list_view().is_some_and(|v| v.albums.is_some()) {
             second.push(("g", ts!("tui-hint-group")));
@@ -153,6 +154,7 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
                 ("Enter", ts!("tui-hint-play")),
                 ("a", ts!("tui-hint-queue")),
                 ("o", ts!("tui-hint-open")),
+                ("P", ts!("tui-hint-play-from-here")),
             ]),
             Tab::Library => second.extend([
                 ("Enter", ts!("tui-hint-open-play")),

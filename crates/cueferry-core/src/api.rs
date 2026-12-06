@@ -111,6 +111,8 @@ pub struct PlaylistSummary {
     pub total_items: Option<u32>,
 }
 
+/// The most tracks one `player_play_uris` call may carry.
+pub const MAX_PLAY_URIS: usize = 100;
 /// Maximum items per page (playlists, saved tracks).
 pub const MAX_PAGE: u32 = 50;
 /// Maximum items per add or remove on a playlist.
@@ -605,6 +607,24 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
                 self.send_json(reqwest::Method::PUT, url, &body).await?;
             }
         }
+        Ok(())
+    }
+
+    /// Play several tracks in order, starting with the first (`PUT /me/player/play` with `uris`).
+    pub async fn player_play_uris(&self, uris: &[String]) -> Result<(), ApiError> {
+        if uris.is_empty()
+            || uris.len() > MAX_PLAY_URIS
+            || !uris.iter().all(|u| valid_playable_uri(u))
+        {
+            return Err(ApiError::InvalidInput);
+        }
+        let url = self.url("me/player/play", &[])?;
+        self.send_json(
+            reqwest::Method::PUT,
+            url,
+            &serde_json::json!({"uris": uris}),
+        )
+        .await?;
         Ok(())
     }
 
@@ -2108,6 +2128,40 @@ mod tests {
         c.player_volume(55).await.unwrap();
         c.player_shuffle(true).await.unwrap();
         c.player_repeat("context").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn player_play_uris_sends_them_all_in_order_and_validates_first() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path("/me/player/play"))
+            .and(wiremock::matchers::body_json(
+                json!({"uris": ["spotify:track:a1", "spotify:track:b2"]}),
+            ))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let c = client(&server, true);
+        c.player_play_uris(&["spotify:track:a1".into(), "spotify:track:b2".into()])
+            .await
+            .unwrap();
+        // Nothing is sent for a bad list: empty, a context, a broken URI, or too many.
+        let many: Vec<String> = (0..=MAX_PLAY_URIS)
+            .map(|i| format!("spotify:track:t{i}"))
+            .collect();
+        for bad in [
+            vec![],
+            vec!["spotify:album:abc".to_string()],
+            vec!["spotify:track:ok".to_string(), "x".to_string()],
+            many,
+        ] {
+            assert_eq!(
+                c.player_play_uris(&bad).await.unwrap_err(),
+                ApiError::InvalidInput
+            );
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]

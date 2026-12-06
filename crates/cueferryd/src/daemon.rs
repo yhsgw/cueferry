@@ -38,6 +38,7 @@ pub struct RemoteRoute {
 /// Playback operations (common to Soloist and other devices).
 enum Op {
     Play(Option<String>),
+    PlayUris(Vec<String>),
     Pause,
     Next,
     Prev,
@@ -131,6 +132,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         let api = self.api()?;
         match op {
             Op::Play(uri) => api.player_play(uri.as_deref()).await,
+            Op::PlayUris(uris) => api.player_play_uris(&uris).await,
             Op::Pause => api.player_pause().await,
             Op::Next => api.player_skip(true).await,
             Op::Prev => api.player_skip(false).await,
@@ -506,6 +508,44 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                             return self.remote_op(Op::Play(None)).await;
                         }
                         self.backend_cmd("play", json!({})).await?
+                    }
+                }
+                Ok(json!({}))
+            }
+            "playback.play_tracks" => {
+                let uris = uris_param(p)?;
+                if uris.is_empty()
+                    || uris.len() > cueferry_proto::PLAY_TRACKS_MAX
+                    || !uris
+                        .iter()
+                        .all(|u| cueferry_core::api::valid_playable_uri(u))
+                {
+                    return Err(bad(&t!(
+                        "daemon-arg-play-tracks",
+                        max = cueferry_proto::PLAY_TRACKS_MAX
+                    )));
+                }
+                // Another device takes the whole list in one call.
+                if self.use_remote().await {
+                    return self.remote_op(Op::PlayUris(uris)).await;
+                }
+                // Soloist plays one URI: play the first, then queue the rest in order. One at a time, so a skip or
+                // another list never lands between them.
+                let _one_at_a_time = self.skip_lock.lock().await;
+                self.backend_cmd("play", json!({"uri": uris[0]})).await?;
+                for (i, uri) in uris.iter().enumerate().skip(1) {
+                    if let Err((code, msg)) =
+                        self.backend_cmd("add_to_queue", json!({"uri": uri})).await
+                    {
+                        return Err((
+                            code,
+                            t!(
+                                "daemon-play-partial",
+                                msg = msg,
+                                done = i,
+                                total = uris.len()
+                            ),
+                        ));
                     }
                 }
                 Ok(json!({}))

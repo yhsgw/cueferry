@@ -419,6 +419,11 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
                 continue;
             }
             Cmd::QueueAdd(uri) => ("queue.add", json!({"uri": uri}), ts!("tui-queue-added")),
+            Cmd::PlayTracks(uris) => (
+                "playback.play_tracks",
+                json!({"uris": uris}),
+                ts!("tui-playing-from-here"),
+            ),
         };
         let r = client
             .mutate(method, params)
