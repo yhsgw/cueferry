@@ -146,5 +146,8 @@ scripts/test-uninstall.sh # tests for the uninstall script
 ```
 The tests run in English: `.cargo/config.toml` sets `CUEFERRY_LANG=en` for cargo, so they do not depend on your locale or saved setting.
 
+## Contributing and security
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the code, tests and translations, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for how we work together. Please report a vulnerability privately, as described in [SECURITY.md](SECURITY.md), not in a public issue.
+
 ## License
 MIT (`LICENSE`). It covers only the code in this repository. **Soloist is not included and cannot be redistributed** (each user obtains it and accepts its terms). Each user also registers their own Spotify Client ID. Spotify's trademarks and terms are outside this license.

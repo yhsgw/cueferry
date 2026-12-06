@@ -1,0 +1,39 @@
+name: Translation
+description: Fix a translation, or offer a new language
+labels: ["translation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        See "Adding or improving a translation" in CONTRIBUTING.md. A pull request is welcome too.
+  - type: input
+    id: language
+    attributes:
+      label: Language
+      description: For example `de`, `pt-br`
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Message key or where you saw the text
+      description: The key in `crates/cueferry-i18n/locales/<language>/cueferry.ftl`, or the command or screen
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Current text and your suggestion
+      description: Say why it is wrong or unnatural (meaning, wording, a term that Spotify's own app uses).
+    validations:
+      required: true
+  - type: dropdown
+    id: native
+    attributes:
+      label: Are you a native speaker of this language?
+      options:
+        - "Yes"
+        - "Fluent, not native"
+        - "No"
+    validations:
+      required: true

@@ -1,0 +1,13 @@
+# Review requests go to the owners of the changed paths.
+# Everything: the maintainer.
+*                          @yhsgw
+
+# Translations: add the reviewers of each language here when there are some, for example
+# /crates/cueferry-i18n/locales/ko/   @yhsgw @<korean-reviewer>
+/crates/cueferry-i18n/locales/       @yhsgw
+
+# Files that decide what runs with the maintainers' rights or what gets published.
+/.github/                  @yhsgw
+/scripts/                  @yhsgw
+/.gitleaks.toml            @yhsgw
+/.githooks/                @yhsgw
