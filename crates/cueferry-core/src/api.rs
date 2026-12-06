@@ -599,39 +599,70 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         Ok(Mix { tracks, albums })
     }
 
-    /// What your top artists released lately: the albums and singles of your `artists` top artists (medium term),
-    /// newest first, each once, at most `limit`. One request for the artists and one for each of them.
+    /// What your top artists released in the last year: the albums and singles of your `artists` top artists
+    /// (medium term), newest first, each once, at most `limit`. One request for the artists and one for each of them.
     /// The date is added after the artist names (`Artists · 2026-10-02`).
     pub async fn new_releases(
         &self,
         artists: u32,
         limit: u32,
     ) -> Result<Vec<SearchItem>, ApiError> {
+        let since = crate::token::date_before(crate::token::unix_now(), 365);
+        self.new_releases_since(artists, limit, &since).await
+    }
+
+    /// `new_releases` for the releases on or after `since` (`YYYY-MM-DD`). An artist whose request fails is skipped;
+    /// the call fails only if nothing could be read and a request failed.
+    pub async fn new_releases_since(
+        &self,
+        artists: u32,
+        limit: u32,
+        since: &str,
+    ) -> Result<Vec<SearchItem>, ApiError> {
         let top = self.top_artists("medium_term", artists).await?;
         let mut found: Vec<(String, SearchItem)> = Vec::new();
+        let mut first_error = None;
         for artist in &top.items {
             let Some(id) = artist.uri.strip_prefix("spotify:artist:") else {
                 continue;
             };
-            let body = self.artist_albums_body(id, 10, 0).await?;
+            let body = match self.artist_albums_body(id, 10, 0).await {
+                Ok(b) => b,
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                    continue;
+                }
+            };
             for v in body["items"].as_array().into_iter().flatten() {
                 let Some(mut item) = parse_item(SearchKind::Album, v) else {
                     continue;
                 };
-                if found.iter().any(|(_, x)| x.uri == item.uri) {
+                let raw = v["release_date"].as_str().unwrap_or("");
+                // `YYYY` and `YYYY-MM` are read as the first day, so every date compares as text.
+                let date = match raw.len() {
+                    4 => format!("{raw}-01-01"),
+                    7 => format!("{raw}-01"),
+                    _ => raw.to_string(),
+                };
+                if date.is_empty()
+                    || date.as_str() < since
+                    || found.iter().any(|(_, x)| x.uri == item.uri)
+                {
                     continue;
                 }
-                let date = v["release_date"].as_str().unwrap_or("").to_string();
-                if !date.is_empty() {
-                    item.detail = Some(match item.detail.take() {
-                        Some(names) => format!("{names} · {date}"),
-                        None => date.clone(),
-                    });
-                }
+                item.detail = Some(match item.detail.take() {
+                    Some(names) => format!("{names} · {raw}"),
+                    None => raw.to_string(),
+                });
                 found.push((date, item));
             }
         }
-        // Dates are `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`: newest first by text.
+        if found.is_empty()
+            && let Some(e) = first_error
+        {
+            // Nothing could be read and a request failed: say so instead of showing an empty list.
+            return Err(e);
+        }
         found.sort_by(|a, b| b.0.cmp(&a.0));
         found.truncate(limit.clamp(1, 100) as usize);
         Ok(found.into_iter().map(|(_, i)| i).collect())
@@ -2216,7 +2247,10 @@ mod tests {
                 .mount(&server)
                 .await;
         }
-        let items = client(&server, true).new_releases(2, 30).await.unwrap();
+        let items = client(&server, true)
+            .new_releases_since(2, 30, "2025-01-01")
+            .await
+            .unwrap();
         let uris: Vec<&str> = items.iter().map(|i| i.uri.as_str()).collect();
         assert_eq!(
             uris,
@@ -2226,11 +2260,72 @@ mod tests {
         assert_eq!(server.received_requests().await.unwrap().len(), 3);
         assert_eq!(
             client(&server, true)
-                .new_releases(2, 2)
+                .new_releases_since(2, 2, "2025-01-01")
                 .await
                 .unwrap()
                 .len(),
             2
+        );
+    }
+
+    #[tokio::test]
+    async fn new_releases_drop_old_albums_pad_short_dates_and_survive_one_failing_artist() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me/top/artists"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": [
+                {"name": "A", "uri": "spotify:artist:AR1"},
+                {"name": "B", "uri": "spotify:artist:AR2"},
+                {"name": "C", "uri": "spotify:artist:AR3"}]})))
+            .mount(&server)
+            .await;
+        let album = |n: &str, date: &str| json!({"name": n, "uri": format!("spotify:album:{n}"), "release_date": date, "artists": []});
+        Mock::given(method("GET"))
+            .and(path("/artists/AR1/albums"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": [
+                album("old", "2019-05-05"), album("year", "2026"), album("month", "2026-05")]})))
+            .mount(&server)
+            .await;
+        // One artist is rate limited: the others still show.
+        Mock::given(method("GET"))
+            .and(path("/artists/AR2/albums"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "3"))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/artists/AR3/albums"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": [
+                album("day", "2026-05-20")]})))
+            .mount(&server)
+            .await;
+        let items = client(&server, true)
+            .new_releases_since(3, 30, "2025-12-06")
+            .await
+            .unwrap();
+        let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+        // `2026` is read as 2026-01-01, so it comes after May; `old` is before the cutoff.
+        assert_eq!(names, ["day", "month", "year"]);
+    }
+
+    #[tokio::test]
+    async fn new_releases_fail_only_when_every_artist_fails() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me/top/artists"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": [
+                {"name": "A", "uri": "spotify:artist:AR1"}]})))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/artists/AR1/albums"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        assert!(
+            client(&server, true)
+                .new_releases_since(1, 30, "2025-12-06")
+                .await
+                .is_err()
         );
     }
 

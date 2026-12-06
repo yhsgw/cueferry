@@ -343,6 +343,8 @@ struct Discovered {
     kind: Browse,
     /// When it arrived (`now_ms`).
     at_ms: u64,
+    /// The title the list was shown with.
+    title: String,
     items: Vec<Item>,
     /// The same rows grouped by album, if it has them.
     albums: Option<Vec<Item>>,
@@ -590,6 +592,7 @@ impl App {
             self.discovery.push(Discovered {
                 kind,
                 at_ms: self.now_ms,
+                title: message.clone(),
                 items: items.clone(),
                 albums: albums.clone(),
             });
@@ -621,17 +624,6 @@ impl App {
             }
             Err(e) => self.message = Some(t!("tui-error", e = e)),
         }
-    }
-
-    /// The title of a Home discovery list.
-    fn browse_title(&self, kind: Browse) -> String {
-        match kind {
-            Browse::TopMix => ts!("tui-opened-top-mix"),
-            Browse::TopArtists => ts!("tui-opened-top-artists"),
-            Browse::Rediscover => ts!("tui-opened-rediscover"),
-            _ => ts!("tui-opened-new-releases"),
-        }
-        .to_string()
     }
 
     /// Open a list in `origin`'s tab, over what it shows. If the user is on that tab, the cursor goes to the top of the new list.
@@ -1305,6 +1297,14 @@ impl App {
             // In a list or the search results: play from the selected row to the end (at most what the daemon accepts).
             KeyCode::Char('P') if self.shown_items().is_some() => {
                 let rows = self.shown_items()?;
+                if rows.is_empty() {
+                    return None;
+                }
+                // The cursor has to be on a track; rows that are not tracks further down are left out.
+                if !rows.get(self.selected).is_some_and(|i| is_playable(&i.uri)) {
+                    self.message = Some(ts!("tui-play-from-here-tracks").into());
+                    return None;
+                }
                 let uris: Vec<String> = rows
                     .iter()
                     .skip(self.selected)
@@ -1312,14 +1312,6 @@ impl App {
                     .take(cueferry_proto::PLAY_TRACKS_MAX)
                     .map(|i| i.uri.clone())
                     .collect();
-                let on_a_track = rows.get(self.selected).is_some_and(|i| is_playable(&i.uri));
-                if rows.is_empty() {
-                    return None;
-                }
-                if !on_a_track || uris.is_empty() {
-                    self.message = Some(ts!("tui-play-from-here-tracks").into());
-                    return None;
-                }
                 Some(Cmd::PlayTracks(uris))
             }
             KeyCode::Char('P') if self.tab == Tab::Library && !self.list_open() => {
@@ -1370,7 +1362,12 @@ impl App {
                     _ => Browse::NewReleases,
                 };
                 // Asked for a few minutes ago: show that again instead of asking Spotify.
-                if let Some(Discovered { items, albums, .. }) = self
+                if let Some(Discovered {
+                    title,
+                    items,
+                    albums,
+                    ..
+                }) = self
                     .discovery
                     .iter()
                     .find(|d| {
@@ -1378,7 +1375,8 @@ impl App {
                     })
                     .cloned()
                 {
-                    let title = self.browse_title(kind);
+                    // The same as a fresh answer: this also cancels a request that is still on its way.
+                    self.begin_open();
                     self.message = Some(title.clone());
                     self.push_view(
                         Tab::Home,
@@ -3856,5 +3854,46 @@ mod tests {
         a.on_search_result(id, three_tracks()[..1].to_vec());
         a.handle_key(key('1'));
         assert_eq!(a.selected, 0);
+    }
+
+    #[test]
+    fn showing_a_cached_list_cancels_a_request_that_is_still_on_its_way() {
+        let mut a = App::new();
+        // `t` was fetched earlier and is cached.
+        let (token, kind) = open_home_list(&mut a, 't');
+        a.on_browse_items(token, kind, "", Ok(items()));
+        a.handle_key(code(KeyCode::Esc));
+        // `d` is asked for (not cached); before it arrives, the cached `t` is shown.
+        let Some(Cmd::OpenBrowse { token: late, .. }) = a.handle_key(key('d')) else {
+            panic!("d should ask for a list");
+        };
+        assert_eq!(a.handle_key(key('t')), None);
+        assert!(a.list_open());
+        // The answer to `d` arrives now: it is not wanted any more.
+        a.on_browse_items(late, Browse::Rediscover, "", Ok(three_tracks()));
+        assert_eq!(a.shown_items().unwrap(), items().as_slice());
+        a.handle_key(code(KeyCode::Esc));
+        assert!(!a.list_open(), "no second list was opened");
+    }
+
+    #[test]
+    fn a_cached_list_has_the_title_it_had_the_first_time() {
+        let mut a = App::new();
+        let (token, kind) = open_home_list(&mut a, 'w');
+        a.on_browse_items(token, kind, "", Ok(items()));
+        let first = a.list_view().unwrap().title.clone();
+        a.handle_key(code(KeyCode::Esc));
+        a.handle_key(key('w'));
+        assert_eq!(a.list_view().unwrap().title, first);
+    }
+
+    #[test]
+    fn p_on_a_nothing_or_a_non_track_row_sends_nothing_before_collecting() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(1, items()); // the cursor is on a track (row 0), row 1 is an album
+        a.handle_key(key('j'));
+        assert_eq!(a.handle_key(key('P')), None);
+        assert_eq!(a.message.as_deref(), Some(ts!("tui-play-from-here-tracks")));
     }
 }
