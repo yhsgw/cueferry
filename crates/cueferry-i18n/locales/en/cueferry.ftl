@@ -145,6 +145,7 @@ tui-picker-title = { " " }Add "{ $title }" to a playlist{ " " }
 tui-picker-empty = No playlist to add to
 tui-hint-confirm = Confirm
 tui-hint-cancel = Cancel
+tui-hint-clear = Clear
 tui-hint-kind = Kind
 tui-hint-select = Select
 tui-hint-quit = Quit

@@ -144,6 +144,7 @@ tui-picker-title = { " " }「{ $title }」を追加するプレイリスト{ " "
 tui-picker-empty = 追加できるプレイリストがありません
 tui-hint-confirm = 確定
 tui-hint-cancel = 取消
+tui-hint-clear = 消去
 tui-hint-kind = 種別
 tui-hint-select = 選択
 tui-hint-quit = 終了

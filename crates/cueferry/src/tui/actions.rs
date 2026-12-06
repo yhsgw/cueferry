@@ -4,7 +4,7 @@
 //! Each [`Action`] can be a row of the launcher (when it has a key to press), an item of the key hints (when it has
 //! a [`Hint`]), or both. Several actions can share one hint (`f` and `F` show as `f/F`): only the first carries it.
 
-use super::app::{App, Tab};
+use super::app::{App, Mode, Tab};
 use crossterm::event::KeyCode;
 use cueferry_i18n::ts;
 
@@ -282,10 +282,49 @@ pub fn hint_row(app: &App, row: u8) -> Vec<(&'static str, &'static str)> {
     hints.into_iter().map(|h| (h.keys, h.label)).collect()
 }
 
+/// The two rows of key hints for the mode of `app`. Typing, the launcher and the playlist picker have their own keys;
+/// in normal mode they come from [`actions`]. `Ctrl-C` leads the second row of every mode.
+pub fn mode_hint_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
+    let quit = ("Ctrl-C", ts!("tui-hint-quit"));
+    match app.mode {
+        Mode::Input => [
+            vec![
+                ("Enter", ts!("tui-hint-confirm")),
+                ("Esc", ts!("tui-hint-cancel")),
+                ("Tab", ts!("tui-hint-kind")),
+                ("↑↓", ts!("tui-hint-select")),
+            ],
+            vec![
+                quit,
+                ("Shift-Tab", ts!("tui-hint-kind")),
+                ("Ctrl-U", ts!("tui-hint-clear")),
+            ],
+        ],
+        Mode::Menu => [
+            vec![
+                ("Enter", ts!("tui-hint-run")),
+                ("Esc", ts!("tui-hint-cancel")),
+                ("↑↓", ts!("tui-hint-select")),
+            ],
+            vec![quit, ("Ctrl-n/p", ts!("tui-hint-select"))],
+        ],
+        Mode::Pick => [
+            vec![
+                ("Enter", ts!("tui-hint-add")),
+                ("Esc", ts!("tui-hint-cancel")),
+                ("↑↓", ts!("tui-hint-select")),
+            ],
+            vec![quit, ("j/k", ts!("tui-hint-select"))],
+        ],
+        // The same table feeds the launcher, so the two cannot disagree.
+        Mode::Normal => [hint_row(app, 1), hint_row(app, 2)],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::app::{Item, Tab};
+    use crate::tui::app::{Item, Mode, Tab};
 
     const TABS: [Tab; 5] = [
         Tab::Search,
@@ -385,5 +424,33 @@ mod tests {
             album: None,
         }]));
         assert!(keys(&a).contains(&"m") && !keys(&a).contains(&"g"));
+    }
+
+    #[test]
+    fn every_mode_lists_the_keys_its_handler_uses() {
+        let keys = |mode| -> Vec<&'static str> {
+            let mut a = app_on(Tab::Search);
+            a.mode = mode;
+            mode_hint_rows(&a).iter().flatten().map(|h| h.0).collect()
+        };
+        for (mode, want) in [
+            (
+                Mode::Input,
+                vec!["Enter", "Esc", "Tab", "Shift-Tab", "↑↓", "Ctrl-U", "Ctrl-C"],
+            ),
+            (Mode::Menu, vec!["Enter", "Esc", "↑↓", "Ctrl-n/p", "Ctrl-C"]),
+            (Mode::Pick, vec!["Enter", "Esc", "↑↓", "j/k", "Ctrl-C"]),
+        ] {
+            let got = keys(mode);
+            for k in want {
+                assert!(got.contains(&k), "{mode:?} misses {k}: {got:?}");
+            }
+        }
+        // Ctrl-C leads the second row, so a narrow screen keeps it.
+        for mode in [Mode::Input, Mode::Menu, Mode::Pick] {
+            let mut a = app_on(Tab::Search);
+            a.mode = mode;
+            assert_eq!(mode_hint_rows(&a)[1][0].0, "Ctrl-C", "{mode:?}");
+        }
     }
 }

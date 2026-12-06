@@ -1,6 +1,6 @@
 //! TUI drawing. It only reads the state (`App`) and does not change it.
 
-use super::actions::hint_row;
+use super::actions::mode_hint_rows;
 use super::app::{App, Kind, Link, Mode, Tab};
 use cueferry_i18n::{t, ts};
 use ratatui::Frame;
@@ -96,43 +96,6 @@ fn draw_picker(f: &mut Frame, app: &App, area: Rect) {
     render_list(f, inner, names, selected, ts!("tui-picker-empty"));
 }
 
-/// Key hints (key name, description), two lines. Put higher-priority ones first (when the width is short, the later ones are dropped).
-fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
-    if app.mode == Mode::Input {
-        return [
-            vec![
-                ("Enter", ts!("tui-hint-confirm")),
-                ("Esc", ts!("tui-hint-cancel")),
-                ("Tab", ts!("tui-hint-kind")),
-                ("↑↓", ts!("tui-hint-select")),
-            ],
-            vec![("Ctrl-C", ts!("tui-hint-quit"))],
-        ];
-    }
-    if app.mode == Mode::Menu {
-        return [
-            vec![
-                ("Enter", ts!("tui-hint-run")),
-                ("Esc", ts!("tui-hint-cancel")),
-                ("↑↓", ts!("tui-hint-select")),
-            ],
-            vec![("Ctrl-C", ts!("tui-hint-quit"))],
-        ];
-    }
-    if app.mode == Mode::Pick {
-        return [
-            vec![
-                ("Enter", ts!("tui-hint-add")),
-                ("Esc", ts!("tui-hint-cancel")),
-                ("↑↓", ts!("tui-hint-select")),
-            ],
-            vec![("Ctrl-C", ts!("tui-hint-quit"))],
-        ];
-    }
-    // The same table feeds the launcher, so the two cannot disagree.
-    [hint_row(app, 1), hint_row(app, 2)]
-}
-
 /// One line. The key name is reversed and the description is shown normally. Items that do not fit are dropped.
 fn help_line(items: &[(String, &str)], width: u16) -> Line<'static> {
     let mut spans: Vec<Span> = Vec::new();
@@ -160,7 +123,7 @@ fn draw_help(f: &mut Frame, app: &App, area: Rect) {
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1); 2])
         .split(area);
-    for (line, rect) in help_rows(app).iter().zip(rows.iter()) {
+    for (line, rect) in mode_hint_rows(app).iter().zip(rows.iter()) {
         // Show the keys the user rebound.
         let line: Vec<(String, &str)> =
             line.iter().map(|(k, d)| (app.keymap.show(k), *d)).collect();
