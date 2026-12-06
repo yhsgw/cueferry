@@ -471,6 +471,58 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         Ok(albums)
     }
 
+    /// Your top tracks (`GET /me/top/tracks`, `user-top-read`). `range` is `short_term` (about 4 weeks),
+    /// `medium_term` (about 6 months), or `long_term` (about a year).
+    pub async fn top_tracks(&self, range: &str, limit: u32) -> Result<Page<SearchItem>, ApiError> {
+        self.top_items("tracks", range, limit, SearchKind::Track)
+            .await
+    }
+
+    /// Your top artists (`GET /me/top/artists`, `user-top-read`).
+    pub async fn top_artists(&self, range: &str, limit: u32) -> Result<Page<SearchItem>, ApiError> {
+        self.top_items("artists", range, limit, SearchKind::Artist)
+            .await
+    }
+
+    async fn top_items(
+        &self,
+        what: &str,
+        range: &str,
+        limit: u32,
+        kind: SearchKind,
+    ) -> Result<Page<SearchItem>, ApiError> {
+        if !matches!(range, "short_term" | "medium_term" | "long_term") {
+            return Err(ApiError::InvalidInput);
+        }
+        let l = limit.clamp(1, MAX_PAGE).to_string();
+        let url = self.url(
+            &format!("me/top/{what}"),
+            &[("time_range", range), ("limit", &l)],
+        )?;
+        let reply = self.send(reqwest::Method::GET, url, false).await?;
+        page_of(&reply.body, |v| parse_item(kind, v))
+    }
+
+    /// A mix made from your own listening: your recent (short term) and medium term top tracks, taken
+    /// alternately, each track once. Two requests. Spotify's own mixes are not available to apps like this one.
+    pub async fn top_mix(&self, limit: u32) -> Result<Vec<SearchItem>, ApiError> {
+        let recent = self.top_tracks("short_term", MAX_PAGE).await?.items;
+        let steady = self.top_tracks("medium_term", MAX_PAGE).await?.items;
+        let mut mix: Vec<SearchItem> = Vec::new();
+        let longest = recent.len().max(steady.len());
+        for i in 0..longest {
+            for list in [&recent, &steady] {
+                if let Some(t) = list.get(i)
+                    && mix.iter().all(|m| m.uri != t.uri)
+                {
+                    mix.push(t.clone());
+                }
+            }
+        }
+        mix.truncate(limit.clamp(1, 2 * MAX_PAGE) as usize);
+        Ok(mix)
+    }
+
     /// The queue of the active device (`GET /me/player/queue`). `None` if there is no active device (204).
     pub async fn player_queue(&self) -> Result<Option<Value>, ApiError> {
         let url = self.url("me/player/queue", &[])?;
@@ -1702,6 +1754,92 @@ mod tests {
             client(&server, true).recent_albums(2).await.unwrap().len(),
             2
         );
+    }
+
+    fn top_entry(n: u32) -> serde_json::Value {
+        json!({"name": format!("T{n}"), "uri": format!("spotify:track:T{n}"),
+               "artists": [{"name": "Origa"}]})
+    }
+
+    #[tokio::test]
+    async fn top_tracks_send_the_range_and_clamp_the_limit() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me/top/tracks"))
+            .and(query_param("time_range", "short_term"))
+            .and(query_param("limit", "50"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "total": 2, "items": [top_entry(1), null, top_entry(2)]})))
+            .mount(&server)
+            .await;
+        let page = client(&server, true)
+            .top_tracks("short_term", 999)
+            .await
+            .unwrap();
+        assert_eq!(page.items.len(), 2);
+        assert_eq!(page.items[0].detail.as_deref(), Some("Origa"));
+    }
+
+    #[tokio::test]
+    async fn top_items_reject_an_unknown_range_before_any_request() {
+        let server = MockServer::start().await;
+        let c = client(&server, true);
+        for bad in ["", "all_time", "short_term&limit=1", "../x"] {
+            assert_eq!(
+                c.top_tracks(bad, 5).await.unwrap_err(),
+                ApiError::InvalidInput
+            );
+            assert_eq!(
+                c.top_artists(bad, 5).await.unwrap_err(),
+                ApiError::InvalidInput
+            );
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn top_artists_are_parsed_as_artists() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me/top/artists"))
+            .and(query_param("time_range", "long_term"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "items": [{"name": "Origa", "uri": "spotify:artist:AR1"}]})))
+            .mount(&server)
+            .await;
+        let page = client(&server, true)
+            .top_artists("long_term", 10)
+            .await
+            .unwrap();
+        assert_eq!(page.items[0].uri, "spotify:artist:AR1");
+        assert_eq!(page.items[0].detail, None);
+    }
+
+    #[tokio::test]
+    async fn the_mix_interleaves_recent_and_medium_term_favorites_without_repeats() {
+        let server = MockServer::start().await;
+        for (range, ids) in [("short_term", [1, 2, 3]), ("medium_term", [2, 4, 5])] {
+            Mock::given(method("GET"))
+                .and(path("/me/top/tracks"))
+                .and(query_param("time_range", range))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "items": ids.map(top_entry)})))
+                .mount(&server)
+                .await;
+        }
+        let mix = client(&server, true).top_mix(10).await.unwrap();
+        let uris: Vec<&str> = mix.iter().map(|i| i.uri.as_str()).collect();
+        assert_eq!(
+            uris,
+            [
+                "spotify:track:T1",
+                "spotify:track:T2",
+                "spotify:track:T4",
+                "spotify:track:T3",
+                "spotify:track:T5"
+            ]
+        );
+        assert_eq!(client(&server, true).top_mix(2).await.unwrap().len(), 2);
     }
 
     #[tokio::test]

@@ -234,6 +234,8 @@ fn spawn_open_browse(
             app::Browse::SavedAlbums => "library.albums",
             app::Browse::FollowedArtists => "library.artists",
             app::Browse::Recent => "history.recent",
+            app::Browse::TopMix => "top.mix",
+            app::Browse::TopArtists => "top.artists",
         };
         let r = Client::new(socket)
             .read(method, json!({"id": id, "limit": 50}))

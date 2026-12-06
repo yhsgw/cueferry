@@ -112,6 +112,10 @@ pub enum Browse {
     FollowedArtists,
     /// The recently played tracks (no ID).
     Recent,
+    /// A mix made from your top tracks (no ID).
+    TopMix,
+    /// Your top artists (no ID).
+    TopArtists,
 }
 
 /// A request to `cueferryd` that comes from a key press.
@@ -491,6 +495,8 @@ impl App {
             Browse::SavedAlbums => ts!("tui-opened-saved-albums").to_string(),
             Browse::FollowedArtists => ts!("tui-opened-followed-artists").to_string(),
             Browse::Recent => ts!("tui-opened-recent").to_string(),
+            Browse::TopMix => ts!("tui-opened-top-mix").to_string(),
+            Browse::TopArtists => ts!("tui-opened-top-artists").to_string(),
         };
         self.on_opened(token, message, r);
     }
@@ -646,6 +652,8 @@ impl App {
             Tab::Home => v.extend([
                 e("Enter", ts!("tui-hint-play"), KeyCode::Enter),
                 e("o", ts!("tui-hint-open-album"), c('o')),
+                e("m", ts!("tui-hint-mix"), c('m')),
+                e("t", ts!("tui-hint-top-artists"), c('t')),
             ]),
         }
         v.extend([
@@ -1095,6 +1103,21 @@ impl App {
             KeyCode::Enter if self.tab == Tab::Home => {
                 let it = self.home.get(self.selected)?;
                 Some(Cmd::Play(Some(it.uri.clone())))
+            }
+            // Your own mix and your top artists, opened in the results list (Esc comes back here).
+            KeyCode::Char(c @ ('m' | 't')) if self.tab == Tab::Home => {
+                self.last_search_id += 1;
+                self.sent = None;
+                Some(Cmd::OpenBrowse {
+                    token: self.last_search_id,
+                    kind: if c == 'm' {
+                        Browse::TopMix
+                    } else {
+                        Browse::TopArtists
+                    },
+                    id: String::new(),
+                    name: String::new(),
+                })
             }
             // Open the tracks of the selected album in the results list (Esc comes back here).
             KeyCode::Char('o') if self.tab == Tab::Home => {
@@ -2990,5 +3013,33 @@ mod tests {
         a.handle_key(key('m'));
         let hits: Vec<_> = a.menu_visible().iter().map(|m| m.key).collect();
         assert!(hits.contains(&"n"), "{hits:?}");
+    }
+
+    #[test]
+    fn home_m_and_t_open_the_mix_and_the_top_artists_and_esc_comes_back() {
+        for (k, want) in [('m', Browse::TopMix), ('t', Browse::TopArtists)] {
+            let mut a = App::new();
+            a.tab = Tab::Home;
+            a.on_home(Ok(albums()));
+            let Some(Cmd::OpenBrowse {
+                token, kind, id, ..
+            }) = a.handle_key(key(k))
+            else {
+                panic!("{k} should open a list");
+            };
+            assert_eq!((kind, id.as_str()), (want, ""));
+            a.on_browse_items(token, kind, "", Ok(items()));
+            assert_eq!(a.tab, Tab::Search);
+            assert_eq!(a.results.len(), items().len());
+            a.handle_key(code(KeyCode::Esc));
+            assert_eq!(a.tab, Tab::Home);
+        }
+    }
+
+    #[test]
+    fn m_and_t_do_nothing_outside_home() {
+        let mut a = App::new();
+        assert_eq!(a.handle_key(key('t')), None);
+        assert_eq!(a.handle_key(key('m')), None);
     }
 }

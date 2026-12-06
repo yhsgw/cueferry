@@ -32,6 +32,8 @@ const SCOPES: &[&str] = &[
     "user-follow-read",
     "user-read-recently-played",
     "user-library-modify",
+    // Home: your top tracks and artists. Applying it needs a new login (approval in the browser).
+    "user-top-read",
 ];
 
 /// On drop, remove the socket file and then release the lock.

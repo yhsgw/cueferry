@@ -843,6 +843,25 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                     .map_err(map_api_error)?;
                 Ok(json!({"items": items}))
             }
+            "top.artists" | "top.tracks" => {
+                let range = p["range"].as_str().unwrap_or("medium_term");
+                let limit = u32_param(p, "limit", 20)?;
+                let api = self.api()?;
+                let page = if req.method == "top.artists" {
+                    api.top_artists(range, limit).await
+                } else {
+                    api.top_tracks(range, limit).await
+                };
+                Ok(json!(page.map_err(map_api_error)?))
+            }
+            "top.mix" => {
+                let items = self
+                    .api()?
+                    .top_mix(u32_param(p, "limit", 50)?)
+                    .await
+                    .map_err(map_api_error)?;
+                Ok(json!({"items": items}))
+            }
             "library.save" => {
                 self.api()?
                     .library_save(&uris_param(p)?)
