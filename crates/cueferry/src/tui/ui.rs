@@ -137,25 +137,36 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
     if app.can_go_back() {
         second.push(("Esc", ts!("tui-hint-back")));
     }
-    match app.tab {
-        Tab::Search => second.extend([
-            ("[ ]", ts!("tui-hint-kind")),
+    if app.list_open() {
+        second.extend([
             ("Enter", ts!("tui-hint-play")),
             ("a", ts!("tui-hint-queue")),
             ("o", ts!("tui-hint-open")),
-        ]),
-        Tab::Library => second.extend([
-            ("Enter", ts!("tui-hint-open-play")),
-            ("P", ts!("tui-hint-play")),
-            ("A/R/H", ts!("tui-hint-library-lists")),
-        ]),
-        Tab::Devices => second.push(("Enter", ts!("tui-hint-play-here"))),
-        Tab::Queue => second.push(("Enter", ts!("tui-hint-skip-to"))),
-        Tab::Home => second.extend([
-            ("Enter", ts!("tui-hint-play")),
-            ("o", ts!("tui-hint-open-album")),
-            ("m/t", ts!("tui-hint-mix-top")),
-        ]),
+        ]);
+        if app.list_view().is_some_and(|v| v.albums.is_some()) {
+            second.push(("g", ts!("tui-hint-group")));
+        }
+    } else {
+        match app.tab {
+            Tab::Search => second.extend([
+                ("[ ]", ts!("tui-hint-kind")),
+                ("Enter", ts!("tui-hint-play")),
+                ("a", ts!("tui-hint-queue")),
+                ("o", ts!("tui-hint-open")),
+            ]),
+            Tab::Library => second.extend([
+                ("Enter", ts!("tui-hint-open-play")),
+                ("P", ts!("tui-hint-play")),
+                ("A/R/H", ts!("tui-hint-library-lists")),
+            ]),
+            Tab::Devices => second.push(("Enter", ts!("tui-hint-play-here"))),
+            Tab::Queue => second.push(("Enter", ts!("tui-hint-skip-to"))),
+            Tab::Home => second.extend([
+                ("Enter", ts!("tui-hint-play")),
+                ("o", ts!("tui-hint-open-album")),
+                ("m/t", ts!("tui-hint-mix-top")),
+            ]),
+        }
     }
     second.extend([
         ("f/F", ts!("tui-hint-favorite")),
@@ -329,6 +340,11 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_body(f: &mut Frame, app: &App, area: Rect) {
+    // A list opened from this tab covers the tab's own content.
+    if let Some(view) = app.list_view() {
+        draw_list_view(f, app, view, area);
+        return;
+    }
     match app.tab {
         Tab::Search => {
             let parts = Layout::default()
@@ -426,20 +442,45 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
     }
 }
 
+/// An opened list: its title (reversed) with a hint, and the rows below.
+fn draw_list_view(f: &mut Frame, app: &App, view: &crate::tui::app::ListView, area: Rect) {
+    let parts = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Min(0)])
+        .split(area);
+    let mut spans = vec![
+        Span::styled(
+            format!(" {} ", view.title),
+            Style::default().add_modifier(Modifier::REVERSED),
+        ),
+        Span::styled(ts!("tui-list-hint"), Style::default().fg(Color::DarkGray)),
+    ];
+    if view.albums.is_some() {
+        let hint = if view.by_album {
+            ts!("tui-list-group-tracks")
+        } else {
+            ts!("tui-list-group-albums")
+        };
+        spans.push(Span::styled(hint, Style::default().fg(Color::DarkGray)));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), parts[0]);
+    let items: Vec<ListItem> = view
+        .shown()
+        .iter()
+        .map(|it| {
+            let mut s = it.name.clone();
+            if let Some(d) = &it.detail {
+                s.push_str(" — ");
+                s.push_str(d);
+            }
+            ListItem::new(s)
+        })
+        .collect();
+    render_list(f, parts[1], items, app.selected, ts!("tui-no-results"));
+}
+
 /// The row for choosing the kind of search. The selected one is shown reversed.
 fn draw_kinds(f: &mut Frame, app: &App, area: Rect) {
-    // An opened list is not a search: show its title instead of the kinds.
-    if let Some(title) = &app.list_title {
-        let spans = vec![
-            Span::styled(
-                format!(" {title} "),
-                Style::default().add_modifier(Modifier::REVERSED),
-            ),
-            Span::styled(ts!("tui-list-hint"), Style::default().fg(Color::DarkGray)),
-        ];
-        f.render_widget(Paragraph::new(Line::from(spans)), area);
-        return;
-    }
     let mut spans: Vec<Span> = Vec::new();
     for k in Kind::ALL {
         let style = if app.kind == k {
@@ -499,7 +540,8 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::app::Item;
+    use crate::tui::app::{Cmd, Item};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use serde_json::json;
@@ -1060,13 +1102,51 @@ mod tests {
     }
 
     #[test]
-    fn an_opened_list_shows_its_title_instead_of_the_kinds() {
+    fn a_list_opened_in_home_shows_its_title_and_the_group_hint() {
         let mut a = app();
-        a.tab = Tab::Search;
-        assert!(render(&a, 90, 20).contains("[ ] で種別を切り替え"));
-        a.list_title = Some("あなたのミックス".into());
+        a.tab = Tab::Home;
+        a.on_home(Ok(vec![]));
+        let Some(Cmd::OpenBrowse { token, kind, .. }) =
+            a.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE))
+        else {
+            panic!("m should open the mix");
+        };
+        let rows = vec![Item {
+            name: "song".into(),
+            uri: "spotify:track:1".into(),
+            detail: Some("Origa".into()),
+        }];
+        a.on_browse_albums(token, kind, "", Ok(rows), Some(vec![]));
         let s = render(&a, 90, 20);
         assert!(s.contains("あなたのミックス"), "{s}");
+        assert!(s.contains("song — Origa"), "{s}");
+        assert!(s.contains("g: アルバム単位"), "{s}");
+        assert!(s.contains("Esc"), "{s}");
         assert!(!s.contains("[ ] で種別を切り替え"), "{s}");
+        // The Search tab is not affected.
+        a.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        assert!(render(&a, 90, 20).contains("[ ] で種別を切り替え"));
+    }
+
+    #[test]
+    fn a_list_in_the_library_is_drawn_and_tiny_screens_do_not_panic() {
+        let mut a = app();
+        a.tab = Tab::Library;
+        a.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::NONE));
+        let token = a.last_search_id;
+        a.on_browse_items(
+            token,
+            crate::tui::app::Browse::SavedAlbums,
+            "",
+            Ok(vec![Item {
+                name: "Alb".into(),
+                uri: "spotify:album:1".into(),
+                detail: None,
+            }]),
+        );
+        assert!(render(&a, 90, 20).contains("Alb"));
+        for (w, h) in [(1, 1), (10, 3), (20, 8), (5, 40)] {
+            let _ = render(&a, w, h);
+        }
     }
 }

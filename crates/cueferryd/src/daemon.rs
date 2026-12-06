@@ -855,12 +855,12 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 Ok(json!(page.map_err(map_api_error)?))
             }
             "top.mix" => {
-                let items = self
+                let mix = self
                     .api()?
                     .top_mix(u32_param(p, "limit", 50)?)
                     .await
                     .map_err(map_api_error)?;
-                Ok(json!({"items": items}))
+                Ok(json!({"items": mix.tracks, "albums": mix.albums}))
             }
             "library.save" => {
                 self.api()?

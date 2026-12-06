@@ -61,6 +61,13 @@ pub struct Page<T> {
     pub items: Vec<T>,
 }
 
+/// A mix made from your own listening: its tracks, and the albums of those tracks (in order of first appearance).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Mix {
+    pub tracks: Vec<SearchItem>,
+    pub albums: Vec<SearchItem>,
+}
+
 /// One page of followed artists. `after` is the cursor for the next page (`None` at the end).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ArtistPage {
@@ -505,22 +512,55 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
 
     /// A mix made from your own listening: your recent (short term) and medium term top tracks, taken
     /// alternately, each track once. Two requests. Spotify's own mixes are not available to apps like this one.
-    pub async fn top_mix(&self, limit: u32) -> Result<Vec<SearchItem>, ApiError> {
-        let recent = self.top_tracks("short_term", MAX_PAGE).await?.items;
-        let steady = self.top_tracks("medium_term", MAX_PAGE).await?.items;
-        let mut mix: Vec<SearchItem> = Vec::new();
+    pub async fn top_mix(&self, limit: u32) -> Result<Mix, ApiError> {
+        let recent = self.top_tracks_with_albums("short_term").await?;
+        let steady = self.top_tracks_with_albums("medium_term").await?;
+        let mut tracks: Vec<SearchItem> = Vec::new();
+        let mut albums: Vec<SearchItem> = Vec::new();
         let longest = recent.len().max(steady.len());
-        for i in 0..longest {
+        let max = limit.clamp(1, 2 * MAX_PAGE) as usize;
+        'fill: for i in 0..longest {
             for list in [&recent, &steady] {
-                if let Some(t) = list.get(i)
-                    && mix.iter().all(|m| m.uri != t.uri)
+                let Some((t, album)) = list.get(i) else {
+                    continue;
+                };
+                if tracks.iter().any(|m| m.uri == t.uri) {
+                    continue;
+                }
+                if tracks.len() >= max {
+                    break 'fill;
+                }
+                tracks.push(t.clone());
+                if let Some(a) = album
+                    && albums.iter().all(|x| x.uri != a.uri)
                 {
-                    mix.push(t.clone());
+                    albums.push(a.clone());
                 }
             }
         }
-        mix.truncate(limit.clamp(1, 2 * MAX_PAGE) as usize);
-        Ok(mix)
+        Ok(Mix { tracks, albums })
+    }
+
+    /// The top tracks of one range, each with its album (taken from the same response).
+    async fn top_tracks_with_albums(
+        &self,
+        range: &str,
+    ) -> Result<Vec<(SearchItem, Option<SearchItem>)>, ApiError> {
+        let l = MAX_PAGE.to_string();
+        let url = self.url("me/top/tracks", &[("time_range", range), ("limit", &l)])?;
+        let reply = self.send(reqwest::Method::GET, url, false).await?;
+        let items = reply.body["items"]
+            .as_array()
+            .ok_or_else(|| ApiError::BadResponse(ts!("api-missing-items").into()))?;
+        Ok(items
+            .iter()
+            .filter_map(|v| {
+                Some((
+                    parse_item(SearchKind::Track, v)?,
+                    parse_item(SearchKind::Album, &v["album"]),
+                ))
+            })
+            .collect())
     }
 
     /// The queue of the active device (`GET /me/player/queue`). `None` if there is no active device (204).
@@ -1828,7 +1868,7 @@ mod tests {
                 .await;
         }
         let mix = client(&server, true).top_mix(10).await.unwrap();
-        let uris: Vec<&str> = mix.iter().map(|i| i.uri.as_str()).collect();
+        let uris: Vec<&str> = mix.tracks.iter().map(|i| i.uri.as_str()).collect();
         assert_eq!(
             uris,
             [
@@ -1839,7 +1879,45 @@ mod tests {
                 "spotify:track:T5"
             ]
         );
-        assert_eq!(client(&server, true).top_mix(2).await.unwrap().len(), 2);
+        assert_eq!(
+            client(&server, true).top_mix(2).await.unwrap().tracks.len(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn the_mix_also_groups_its_tracks_by_album_in_order_without_extra_requests() {
+        let server = MockServer::start().await;
+        let entry = |n: u32, album: u32| {
+            json!({"name": format!("T{n}"), "uri": format!("spotify:track:T{n}"), "artists": [],
+                   "album": {"name": format!("Al{album}"), "uri": format!("spotify:album:A{album}"),
+                             "artists": [{"name": "Origa"}]}})
+        };
+        Mock::given(method("GET"))
+            .and(path("/me/top/tracks"))
+            .and(query_param("time_range", "short_term"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"items": [entry(1, 7), entry(2, 8), entry(3, 7)]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/me/top/tracks"))
+            .and(query_param("time_range", "medium_term"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": [
+                entry(4, 9), {"name": "no album", "uri": "spotify:track:T5", "artists": []}]})))
+            .mount(&server)
+            .await;
+        let mix = client(&server, true).top_mix(10).await.unwrap();
+        let albums: Vec<&str> = mix.albums.iter().map(|a| a.uri.as_str()).collect();
+        assert_eq!(
+            albums,
+            ["spotify:album:A7", "spotify:album:A9", "spotify:album:A8"]
+        );
+        assert_eq!(mix.albums[0].detail.as_deref(), Some("Origa"));
+        // Only the two top-track requests were made.
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 
     #[tokio::test]

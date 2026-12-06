@@ -24,7 +24,14 @@ enum Msg {
     Search(u64, Result<Vec<Item>, String>),
     Playlists(Result<Vec<Playlist>, String>),
     PlaylistItems(u64, String, Result<Vec<Item>, String>),
-    BrowseItems(u64, app::Browse, String, Result<Vec<Item>, String>),
+    /// An opened list: the rows, and the same rows grouped by album if the answer has them (the mix).
+    BrowseItems(
+        u64,
+        app::Browse,
+        String,
+        Result<Vec<Item>, String>,
+        Option<Vec<Item>>,
+    ),
     Devices(Result<Vec<Device>, String>),
     /// The recently played albums for the Home tab.
     Home(Result<Vec<Item>, String>),
@@ -237,10 +244,16 @@ fn spawn_open_browse(
             app::Browse::TopMix => "top.mix",
             app::Browse::TopArtists => "top.artists",
         };
+        let mut albums = None;
         let r = Client::new(socket)
             .read(method, json!({"id": id, "limit": 50}))
             .await
-            .map(|v| (items_of(&v), v["total"].as_u64()))
+            .map(|v| {
+                if kind == app::Browse::TopMix {
+                    albums = Some(items_of(&json!({"items": v["albums"]})));
+                }
+                (items_of(&v), v["total"].as_u64())
+            })
             .map_err(|e| e.to_string());
         // A list longer than one page shows how many of how many (the first 50 only).
         let (r, name) = match r {
@@ -250,7 +263,9 @@ fn spawn_open_browse(
             }
             Err(e) => (Err(e), name),
         };
-        let _ = tx.send(Msg::BrowseItems(token, kind, name, r)).await;
+        let _ = tx
+            .send(Msg::BrowseItems(token, kind, name, r, albums))
+            .await;
     });
 }
 
@@ -493,7 +508,9 @@ pub async fn run(socket: &Path) -> i32 {
                 Msg::Devices(Ok(l)) => app.on_devices(l),
                 Msg::Devices(Err(e)) => app.on_devices_error(e),
                 Msg::PlaylistItems(token, name, r) => app.on_playlist_items(token, &name, r),
-                Msg::BrowseItems(token, kind, name, r) => app.on_browse_items(token, kind, &name, r),
+                Msg::BrowseItems(token, kind, name, r, albums) => {
+                    app.on_browse_albums(token, kind, &name, r, albums)
+                }
                 Msg::Liked(uri, saved) => app.on_liked(&uri, saved),
                 Msg::Search(id, Ok(items)) => app.on_search_result(id, items),
                 Msg::Search(id, Err(e)) => app.on_search_error(id, e),

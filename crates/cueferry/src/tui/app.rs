@@ -295,15 +295,44 @@ impl View {
     }
 }
 
-/// The search results as they were before a list was opened in their place (Esc brings them back).
-#[derive(Debug, Clone)]
-struct Trail {
-    results: Vec<Item>,
-    selected: usize,
-    kind: Kind,
-    input: String,
-    sent: Option<(Kind, String)>,
-    list_title: Option<String>,
+/// A list opened from a tab (a playlist, an album, a mix, ...). It is shown in that tab, over the tab's own content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListView {
+    pub title: String,
+    pub items: Vec<Item>,
+    /// The same content grouped by album (a mix only). `g` switches between the two.
+    pub albums: Option<Vec<Item>>,
+    pub by_album: bool,
+}
+
+impl ListView {
+    /// The rows being shown.
+    pub fn shown(&self) -> &[Item] {
+        match (&self.albums, self.by_album) {
+            (Some(a), true) => a,
+            _ => &self.items,
+        }
+    }
+}
+
+/// The lists opened in one tab, oldest first. Esc closes the newest.
+#[derive(Debug, Clone, Default)]
+struct Stack {
+    views: Vec<ListView>,
+    /// For each view, the cursor of the level below it when it was opened (Esc puts it back).
+    parents: Vec<usize>,
+    /// The cursor of the newest view while the tab is not shown.
+    top_cursor: usize,
+}
+
+/// The tabs that can hold opened lists.
+fn stack_index(t: Tab) -> Option<usize> {
+    match t {
+        Tab::Search => Some(0),
+        Tab::Library => Some(1),
+        Tab::Home => Some(2),
+        Tab::Queue | Tab::Devices => None,
+    }
 }
 
 /// The state of choosing a playlist. The track to add is fixed when it opens (so it is not mixed up if the track changes meanwhile).
@@ -321,13 +350,10 @@ pub struct App {
     pub mode: Mode,
     pub input: String,
     pub results: Vec<Item>,
-    /// The title of the list in `results` when it is an opened list (a mix, an album, a playlist, ...) and not search results.
-    /// While it is set, the kind of search does not apply.
-    pub list_title: Option<String>,
-    /// The tab (Library or Home) the list in `results` was opened from, so Esc goes back there.
-    back_to: Option<Tab>,
-    /// The results replaced by opened lists (an album, an artist, a playlist), oldest first. Esc goes back one step.
-    trail: Vec<Trail>,
+    /// The lists opened in the Search, Library, and Home tabs. Each tab keeps its own, so leaving and coming back finds them as they were.
+    stacks: [Stack; 3],
+    /// The tab the latest opened list was asked for (the answer is shown there even if the user has moved on).
+    open_tab: Tab,
     pub selected: usize,
     pub last_search_id: u64,
     /// The kind of search.
@@ -341,8 +367,6 @@ pub struct App {
     pub home: Vec<Item>,
     /// When the Home list was last fetched (it is not fetched again within `HOME_TTL_MS`).
     home_loaded_ms: Option<u64>,
-    /// The cursor on Home when an album was opened from it (Esc puts it back).
-    home_cursor: usize,
     pub devices: Vec<Device>,
     /// When to fetch the device list again (the list lags behind a change of target).
     devices_reload_at: Option<u64>,
@@ -376,9 +400,8 @@ impl App {
             mode: Mode::Normal,
             input: String::new(),
             results: Vec::new(),
-            list_title: None,
-            back_to: None,
-            trail: Vec::new(),
+            stacks: Default::default(),
+            open_tab: Tab::Search,
             selected: 0,
             last_search_id: 0,
             kind: Kind::Track,
@@ -388,7 +411,6 @@ impl App {
             home: Vec::new(),
             menu: Menu::default(),
             home_loaded_ms: None,
-            home_cursor: 0,
             devices: Vec::new(),
             devices_reload_at: None,
             devices_retries: 0,
@@ -433,7 +455,7 @@ impl App {
     pub fn on_playlists(&mut self, list: Vec<Playlist>) {
         self.playlists = list;
         // Adjust only the cursor of the tab being shown (do not move the cursor of another tab).
-        if self.tab == Tab::Library {
+        if self.tab == Tab::Library && !self.list_open() {
             self.selected = self.selected.min(self.playlists.len().saturating_sub(1));
         }
     }
@@ -463,7 +485,7 @@ impl App {
                 self.home = items;
                 self.home_loaded_ms = Some(self.now_ms);
                 // Adjust only the cursor of the tab being shown.
-                if self.tab == Tab::Home {
+                if self.tab == Tab::Home && !self.list_open() {
                     self.selected = self.selected.min(self.home.len().saturating_sub(1));
                 }
             }
@@ -479,11 +501,11 @@ impl App {
         self.message = Some(t!("tui-playlists-failed", e = e));
     }
 
-    /// Put the opened playlist's contents into the results list (the Search tab). Playing and queueing tracks then work as they are.
+    /// Show the opened playlist's contents as a list in the tab it was opened from. Playing and queueing tracks then work as they are.
     /// A result whose `token` is not the latest (another search or action came later) is discarded.
     pub fn on_playlist_items(&mut self, token: u64, name: &str, r: Result<Vec<Item>, String>) {
         let message = t!("tui-opened-playlist", name = name);
-        self.on_opened(token, message, r);
+        self.on_opened(token, message, r, None);
     }
 
     /// The answer to opening an album or an artist (the same handling as a playlist).
@@ -494,6 +516,18 @@ impl App {
         name: &str,
         r: Result<Vec<Item>, String>,
     ) {
+        self.on_browse_albums(token, kind, name, r, None);
+    }
+
+    /// Like `on_browse_items`, with the same content grouped by album (the mix).
+    pub fn on_browse_albums(
+        &mut self,
+        token: u64,
+        kind: Browse,
+        name: &str,
+        r: Result<Vec<Item>, String>,
+        albums: Option<Vec<Item>>,
+    ) {
         let message = match kind {
             Browse::Album => t!("tui-opened-album", name = name),
             Browse::Artist => t!("tui-opened-artist", name = name),
@@ -503,50 +537,116 @@ impl App {
             Browse::TopMix => ts!("tui-opened-top-mix").to_string(),
             Browse::TopArtists => ts!("tui-opened-top-artists").to_string(),
         };
-        self.on_opened(token, message, r);
+        self.on_opened(token, message, r, albums);
     }
 
-    fn on_opened(&mut self, token: u64, message: String, r: Result<Vec<Item>, String>) {
+    fn on_opened(
+        &mut self,
+        token: u64,
+        message: String,
+        r: Result<Vec<Item>, String>,
+        albums: Option<Vec<Item>>,
+    ) {
         if token != self.last_search_id {
-            return;
-        }
-        // The user went to a tab that does not show results: leave the results alone.
-        if matches!(self.tab, Tab::Queue | Tab::Devices) {
             return;
         }
         match r {
             Ok(items) => {
-                let old = std::mem::replace(&mut self.results, items);
-                let old_title = self.list_title.replace(message.clone());
-                self.message = Some(message);
-                // Move to the Search tab only if it was opened from the Library tab. Do not force it if the user moved to another tab.
-                match self.tab {
-                    Tab::Library | Tab::Home => {
-                        self.back_to = Some(self.tab);
-                        if self.tab == Tab::Home {
-                            self.home_cursor = self.selected;
-                        }
-                        self.tab = Tab::Search;
-                        self.selected = 0;
-                        self.trail.clear();
-                    }
-                    Tab::Search => {
-                        // Remember what was replaced, so Esc can bring it back (only once the new list has arrived).
-                        self.trail.push(Trail {
-                            results: old,
-                            selected: self.selected,
-                            kind: self.kind,
-                            input: self.input.clone(),
-                            sent: self.sent.clone(),
-                            list_title: old_title,
-                        });
-                        self.selected = 0;
-                    }
-                    Tab::Queue | Tab::Devices => {}
-                }
+                self.message = Some(message.clone());
+                let view = ListView {
+                    title: message,
+                    items,
+                    albums,
+                    by_album: false,
+                };
+                self.push_view(self.open_tab, view);
             }
             Err(e) => self.message = Some(t!("tui-error", e = e)),
         }
+    }
+
+    /// Open a list in `origin`'s tab, over what it shows. If the user is on that tab, the cursor goes to the top of the new list.
+    fn push_view(&mut self, origin: Tab, view: ListView) {
+        let Some(i) = stack_index(origin) else {
+            return;
+        };
+        let shown = self.tab == origin;
+        let st = &mut self.stacks[i];
+        let below = if shown {
+            self.selected
+        } else if st.views.is_empty() {
+            0
+        } else {
+            st.top_cursor
+        };
+        st.parents.push(below);
+        st.views.push(view);
+        st.top_cursor = 0;
+        if shown {
+            self.selected = 0;
+        }
+    }
+
+    /// Close the newest list of the current tab (if any) and put the cursor back where it was.
+    fn pop_view(&mut self) {
+        let Some(i) = stack_index(self.tab) else {
+            return;
+        };
+        let st = &mut self.stacks[i];
+        if st.views.pop().is_some() {
+            self.selected = st.parents.pop().unwrap_or(0);
+            self.selected = self.selected.min(self.list_len().saturating_sub(1));
+        }
+    }
+
+    /// Whether the current tab is showing an opened list (and not its own content).
+    pub fn list_open(&self) -> bool {
+        self.list_view().is_some()
+    }
+
+    /// The opened list the current tab is showing.
+    pub fn list_view(&self) -> Option<&ListView> {
+        self.stacks[stack_index(self.tab)?].views.last()
+    }
+
+    fn list_view_mut(&mut self) -> Option<&mut ListView> {
+        self.stacks[stack_index(self.tab)?].views.last_mut()
+    }
+
+    /// The rows of the item list on screen: an opened list, or the search results. `None` on tabs that show something else.
+    fn shown_items(&self) -> Option<&[Item]> {
+        match self.list_view() {
+            Some(v) => Some(v.shown()),
+            None if self.tab == Tab::Search => Some(&self.results),
+            None => None,
+        }
+    }
+
+    /// Prepare to ask for a list to open in the current tab. Returns the number that tells the answer apart from older ones.
+    fn begin_open(&mut self) -> u64 {
+        self.last_search_id += 1;
+        self.open_tab = self.tab;
+        self.last_search_id
+    }
+
+    /// Move to a tab, keeping the lists each tab has open. A tab with an open list comes back with its cursor.
+    fn switch_to(&mut self, t: Tab) {
+        if t == self.tab {
+            return;
+        }
+        if let Some(i) = stack_index(self.tab)
+            && !self.stacks[i].views.is_empty()
+        {
+            self.stacks[i].top_cursor = self.selected;
+        }
+        self.tab = t;
+        self.selected = 0;
+        if let Some(i) = stack_index(t)
+            && !self.stacks[i].views.is_empty()
+        {
+            self.selected = self.stacks[i].top_cursor;
+        }
+        self.selected = self.selected.min(self.list_len().saturating_sub(1));
     }
 
     /// The URI of the playing track (only when it can be treated as a track).
@@ -579,18 +679,16 @@ impl App {
 
     /// The track selected in the list (URI and name). `None` if it is not a track or nothing is selected.
     fn selected_track(&self) -> Option<(String, String)> {
-        match self.tab {
-            Tab::Search => self
-                .results
-                .get(self.selected)
-                .map(|i| (i.uri.clone(), i.name.clone())),
-            Tab::Queue => self
+        if self.tab == Tab::Queue {
+            return self
                 .view
                 .queue
                 .get(self.selected)
-                .map(|t| (t.uri.clone(), t.name.clone())),
-            _ => None,
+                .map(|t| (t.uri.clone(), t.name.clone()));
         }
+        self.shown_items()?
+            .get(self.selected)
+            .map(|i| (i.uri.clone(), i.name.clone()))
     }
 
     /// The target of `f`/`c` (the playing track) or of `F`/`C` (the selected track). If it is not a track, show the reason and return `None`.
@@ -639,29 +737,40 @@ impl App {
         if self.can_go_back() {
             v.push(e("Esc", ts!("tui-hint-back"), KeyCode::Esc));
         }
-        match self.tab {
-            Tab::Search => v.extend([
+        if self.list_open() {
+            v.extend([
                 e("Enter", ts!("tui-hint-play"), KeyCode::Enter),
                 e("a", ts!("tui-hint-queue"), c('a')),
                 e("o", ts!("tui-hint-open"), c('o')),
-                e("]", ts!("tui-menu-kind-next"), c(']')),
-                e("[", ts!("tui-menu-kind-prev"), c('[')),
-            ]),
-            Tab::Library => v.extend([
-                e("Enter", ts!("tui-hint-open-play"), KeyCode::Enter),
-                e("P", ts!("tui-hint-play"), c('P')),
-                e("A", ts!("tui-opened-saved-albums"), c('A')),
-                e("R", ts!("tui-opened-followed-artists"), c('R')),
-                e("H", ts!("tui-opened-recent"), c('H')),
-            ]),
-            Tab::Devices => v.push(e("Enter", ts!("tui-hint-play-here"), KeyCode::Enter)),
-            Tab::Queue => v.push(e("Enter", ts!("tui-hint-skip-to"), KeyCode::Enter)),
-            Tab::Home => v.extend([
-                e("Enter", ts!("tui-hint-play"), KeyCode::Enter),
-                e("o", ts!("tui-hint-open-album"), c('o')),
-                e("m", ts!("tui-hint-mix"), c('m')),
-                e("t", ts!("tui-hint-top-artists"), c('t')),
-            ]),
+            ]);
+            if self.list_view().is_some_and(|l| l.albums.is_some()) {
+                v.push(e("g", ts!("tui-hint-group"), c('g')));
+            }
+        } else {
+            match self.tab {
+                Tab::Search => v.extend([
+                    e("Enter", ts!("tui-hint-play"), KeyCode::Enter),
+                    e("a", ts!("tui-hint-queue"), c('a')),
+                    e("o", ts!("tui-hint-open"), c('o')),
+                    e("]", ts!("tui-menu-kind-next"), c(']')),
+                    e("[", ts!("tui-menu-kind-prev"), c('[')),
+                ]),
+                Tab::Library => v.extend([
+                    e("Enter", ts!("tui-hint-open-play"), KeyCode::Enter),
+                    e("P", ts!("tui-hint-play"), c('P')),
+                    e("A", ts!("tui-opened-saved-albums"), c('A')),
+                    e("R", ts!("tui-opened-followed-artists"), c('R')),
+                    e("H", ts!("tui-opened-recent"), c('H')),
+                ]),
+                Tab::Devices => v.push(e("Enter", ts!("tui-hint-play-here"), KeyCode::Enter)),
+                Tab::Queue => v.push(e("Enter", ts!("tui-hint-skip-to"), KeyCode::Enter)),
+                Tab::Home => v.extend([
+                    e("Enter", ts!("tui-hint-play"), KeyCode::Enter),
+                    e("o", ts!("tui-hint-open-album"), c('o')),
+                    e("m", ts!("tui-hint-mix"), c('m')),
+                    e("t", ts!("tui-hint-top-artists"), c('t')),
+                ]),
+            }
         }
         v.extend([
             e("f", ts!("tui-hint-favorite"), c('f')),
@@ -784,9 +893,8 @@ impl App {
             return;
         }
         self.results = items;
-        self.list_title = None;
-        self.back_to = None;
-        self.trail.clear();
+        // The new results are what the Search tab shows now; lists opened from the older ones are closed.
+        self.stacks[0] = Stack::default();
         if self.tab == Tab::Search {
             self.selected = 0;
         }
@@ -842,7 +950,6 @@ impl App {
             return None;
         }
         self.last_search_id += 1;
-        self.trail.clear();
         self.message = Some(ts!("tui-searching").into());
         self.sent = Some((self.kind, query.clone()));
         Some(Cmd::Search {
@@ -855,7 +962,7 @@ impl App {
     /// Switch the kind. If there is a search term, search again with the new kind (the old kind's results are cleared).
     /// `[` and `]` in normal mode. On an opened list there is no search to redo, so say so instead of changing the kind.
     fn change_kind_key(&mut self, forward: bool) -> Option<Cmd> {
-        if self.list_title.is_some() {
+        if self.tab == Tab::Search && self.list_open() {
             self.message = Some(ts!("tui-kind-not-for-lists").into());
             return None;
         }
@@ -873,6 +980,9 @@ impl App {
     }
 
     fn list_len(&self) -> usize {
+        if let Some(v) = self.list_view() {
+            return v.shown().len();
+        }
         match self.tab {
             Tab::Search => self.results.len(),
             Tab::Queue => self.view.queue.len(),
@@ -883,11 +993,7 @@ impl App {
     }
 
     fn selected_item(&self) -> Option<&Item> {
-        if self.tab == Tab::Search {
-            self.results.get(self.selected)
-        } else {
-            None
-        }
+        self.shown_items()?.get(self.selected)
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<Cmd> {
@@ -917,7 +1023,7 @@ impl App {
             KeyCode::BackTab => self.change_kind(false),
             // While typing, the user can move over the results.
             KeyCode::Down => {
-                if self.selected + 1 < self.results.len() {
+                if self.selected + 1 < self.list_len() {
                     self.selected += 1;
                 }
                 None
@@ -1008,7 +1114,7 @@ impl App {
                 Some(Cmd::LoadPlaylists)
             }
             KeyCode::Char('/') => {
-                self.tab = Tab::Search;
+                self.switch_to(Tab::Search);
                 self.mode = Mode::Input;
                 self.input.clear();
                 self.edited_ms = None;
@@ -1016,8 +1122,8 @@ impl App {
             }
             KeyCode::Char(']') if self.tab == Tab::Search => self.change_kind_key(true),
             KeyCode::Char('[') if self.tab == Tab::Search => self.change_kind_key(false),
-            // Open the contents of a playlist in the search results.
-            KeyCode::Char('o') if self.tab == Tab::Search => {
+            // Open a playlist, an album, or an artist from the list on screen, over it.
+            KeyCode::Char('o') if self.shown_items().is_some() => {
                 let it = self.selected_item()?;
                 let name = it.name.clone();
                 let uri = it.uri.clone();
@@ -1029,10 +1135,7 @@ impl App {
                 } else {
                     (Some(Browse::Artist), browse("spotify:artist:")?)
                 };
-                self.last_search_id += 1;
-                // The results are replaced, so do not treat a search again with the same term as a duplicate.
-                self.sent = None;
-                let token = self.last_search_id;
+                let token = self.begin_open();
                 Some(match open {
                     (None, id) => Cmd::OpenPlaylist { token, id, name },
                     (Some(kind), id) => Cmd::OpenBrowse {
@@ -1069,22 +1172,22 @@ impl App {
                 None
             }
             // In the library, play the playlist (one whose contents cannot be read can still be played).
-            KeyCode::Char(c @ ('A' | 'R' | 'H')) if self.tab == Tab::Library => {
+            KeyCode::Char(c @ ('A' | 'R' | 'H'))
+                if self.tab == Tab::Library && !self.list_open() =>
+            {
                 let kind = match c {
                     'A' => Browse::SavedAlbums,
                     'R' => Browse::FollowedArtists,
                     _ => Browse::Recent,
                 };
-                self.last_search_id += 1;
-                self.sent = None;
                 Some(Cmd::OpenBrowse {
-                    token: self.last_search_id,
+                    token: self.begin_open(),
                     kind,
                     id: String::new(),
                     name: String::new(),
                 })
             }
-            KeyCode::Char('P') if self.tab == Tab::Library => {
+            KeyCode::Char('P') if self.tab == Tab::Library && !self.list_open() => {
                 let p = self.playlists.get(self.selected)?;
                 Some(Cmd::Play(Some(format!("spotify:playlist:{}", p.id))))
             }
@@ -1117,16 +1220,14 @@ impl App {
                     name: t.name.clone(),
                 })
             }
-            KeyCode::Enter if self.tab == Tab::Home => {
+            KeyCode::Enter if self.tab == Tab::Home && !self.list_open() => {
                 let it = self.home.get(self.selected)?;
                 Some(Cmd::Play(Some(it.uri.clone())))
             }
             // Your own mix and your top artists, opened in the results list (Esc comes back here).
-            KeyCode::Char(c @ ('m' | 't')) if self.tab == Tab::Home => {
-                self.last_search_id += 1;
-                self.sent = None;
+            KeyCode::Char(c @ ('m' | 't')) if self.tab == Tab::Home && !self.list_open() => {
                 Some(Cmd::OpenBrowse {
-                    token: self.last_search_id,
+                    token: self.begin_open(),
                     kind: if c == 'm' {
                         Browse::TopMix
                     } else {
@@ -1137,20 +1238,18 @@ impl App {
                 })
             }
             // Open the tracks of the selected album in the results list (Esc comes back here).
-            KeyCode::Char('o') if self.tab == Tab::Home => {
+            KeyCode::Char('o') if self.tab == Tab::Home && !self.list_open() => {
                 let it = self.home.get(self.selected)?;
                 let id = it.uri.strip_prefix("spotify:album:")?.to_string();
                 let name = it.name.clone();
-                self.last_search_id += 1;
-                self.sent = None;
                 Some(Cmd::OpenBrowse {
-                    token: self.last_search_id,
+                    token: self.begin_open(),
                     kind: Browse::Album,
                     id,
                     name,
                 })
             }
-            KeyCode::Enter if self.tab == Tab::Library => {
+            KeyCode::Enter if self.tab == Tab::Library && !self.list_open() => {
                 let p = self.playlists.get(self.selected)?;
                 // The contents of someone else's playlist cannot be fetched because of a Spotify rule. Play it without opening it.
                 if p.readable == Some(false) {
@@ -1158,11 +1257,9 @@ impl App {
                     return Some(Cmd::Play(Some(format!("spotify:playlist:{}", p.id))));
                 }
                 let (id, name) = (p.id.clone(), p.name.clone());
-                // A number shared with search. Results of earlier searches, or of a playlist opened earlier, are not used.
-                self.last_search_id += 1;
-                self.sent = None;
                 Some(Cmd::OpenPlaylist {
-                    token: self.last_search_id,
+                    // A number shared with search. Results of earlier searches, or of a list opened earlier, are not used.
+                    token: self.begin_open(),
                     id,
                     name,
                 })
@@ -1185,48 +1282,39 @@ impl App {
                     None
                 }
             }
+            // `g` groups a mix by album, and back to tracks.
+            KeyCode::Char('g') if self.list_view().is_some_and(|v| v.albums.is_some()) => {
+                if let Some(v) = self.list_view_mut() {
+                    v.by_album = !v.by_album;
+                }
+                self.selected = 0;
+                None
+            }
+            // Close the newest list of this tab.
             KeyCode::Esc => {
                 self.message = None;
-                if self.tab == Tab::Search
-                    && let Some(t) = self.trail.pop()
-                {
-                    // Back to the results from before the list was opened (no new search).
-                    self.results = t.results;
-                    self.selected = t.selected.min(self.results.len().saturating_sub(1));
-                    self.kind = t.kind;
-                    self.input = t.input;
-                    self.sent = t.sent;
-                    self.list_title = t.list_title;
-                    None
-                } else if let Some(origin) = self.back_to
-                    && self.tab == Tab::Search
-                {
-                    if origin == Tab::Home {
-                        // Back to the same row, without fetching again.
-                        self.goto(Tab::Home);
-                        self.selected = self.home_cursor.min(self.home.len().saturating_sub(1));
-                        return None;
-                    }
-                    self.goto(origin)
-                } else {
-                    None
-                }
+                self.pop_view();
+                None
             }
             _ => None,
         }
     }
 
-    /// Whether Esc on the Search tab goes back (to earlier results, or to the Library or Home tab it was opened from).
+    /// Whether Esc closes a list (the current tab is showing one that was opened from it).
     pub fn can_go_back(&self) -> bool {
-        self.tab == Tab::Search && (self.back_to.is_some() || !self.trail.is_empty())
+        self.list_open()
     }
 
+    /// Go to a tab. Pressing the key of the tab you are on shows its own content again (its open lists are closed).
     fn goto(&mut self, t: Tab) -> Option<Cmd> {
-        self.back_to = None;
-        self.trail.clear();
-        self.list_title = None;
-        self.tab = t;
-        self.selected = 0;
+        if t == self.tab {
+            if let Some(i) = stack_index(t) {
+                self.stacks[i] = Stack::default();
+            }
+            self.selected = 0;
+        } else {
+            self.switch_to(t);
+        }
         // Pending device-list retries belong to the Devices tab. Entering it starts a fresh budget.
         self.devices_reload_at = None;
         self.devices_retries = if t == Tab::Devices {
@@ -1674,19 +1762,25 @@ mod tests {
     }
 
     #[test]
-    fn opened_playlist_items_become_the_result_list_so_play_and_queue_keys_work() {
+    fn opened_playlist_items_are_shown_in_the_library_so_play_and_queue_keys_work() {
         let mut a = App::new();
         a.handle_key(key('3'));
         a.on_playlists(playlists());
         a.handle_key(code(KeyCode::Enter)); // open (token 1)
         a.on_playlist_items(1, "mix", Ok(items()));
-        assert_eq!(a.tab, Tab::Search);
-        assert_eq!(a.results.len(), 2);
+        assert_eq!(a.tab, Tab::Library);
+        assert!(a.results.is_empty(), "the search results are not touched");
+        assert_eq!(a.shown_items().unwrap().len(), 2);
         assert_eq!(a.selected, 0);
         assert!(a.message.as_deref().unwrap().contains("mix"));
         assert_eq!(
             a.handle_key(key('a')),
             Some(Cmd::QueueAdd("spotify:track:1".into()))
+        );
+        // Inside the list, Enter plays the row instead of opening a playlist.
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::Play(Some("spotify:track:1".into())))
         );
     }
 
@@ -1775,7 +1869,7 @@ mod tests {
     // ---- Code-review follow-ups ----
 
     #[test]
-    fn a_late_search_result_cannot_overwrite_an_opened_playlist_and_vice_versa() {
+    fn a_late_search_result_cannot_replace_an_opened_playlist_and_vice_versa() {
         let mut a = App::new();
         a.handle_key(key('/'));
         a.handle_key(key('x'));
@@ -1788,12 +1882,13 @@ mod tests {
             panic!()
         };
         a.on_playlist_items(token, "mix", Ok(items()));
-        // Even if the result of an earlier search arrives later, it does not overwrite the opened playlist.
+        // The result of an earlier search is dropped: it neither fills the results nor closes the list.
         a.on_search_result(search_id, vec![]);
-        assert_eq!(a.results.len(), 2);
+        assert_eq!(a.shown_items().unwrap().len(), 2);
+        assert!(a.list_open());
         // The result of an old (earlier opened) playlist is also discarded.
         a.on_playlist_items(token - 1, "old", Ok(vec![]));
-        assert_eq!(a.results.len(), 2);
+        assert_eq!(a.shown_items().unwrap().len(), 2);
         assert!(a.message.as_deref().unwrap().contains("mix"));
     }
 
@@ -2144,7 +2239,7 @@ mod tests {
     }
 
     #[test]
-    fn opened_browse_items_replace_the_results_and_a_stale_answer_is_dropped() {
+    fn opened_browse_items_are_shown_over_the_results_and_a_stale_answer_is_dropped() {
         let mut a = App::new();
         a.last_search_id = 1;
         a.on_search_result(1, items());
@@ -2154,24 +2249,25 @@ mod tests {
         };
         // A stale answer (an older token) is ignored.
         a.on_browse_items(token - 1, Browse::Album, "x", Ok(vec![]));
-        assert_eq!(a.results.len(), 2);
+        assert!(!a.list_open());
         let tracks = vec![Item {
             name: "one".into(),
             uri: "spotify:track:11".into(),
             detail: None,
         }];
         a.on_browse_items(token, Browse::Album, "an album", Ok(tracks.clone()));
-        assert_eq!(a.results, tracks);
+        assert_eq!(a.shown_items().unwrap(), tracks.as_slice());
+        assert_eq!(a.results, items(), "the search results stay underneath");
         assert_eq!(a.selected, 0);
         assert!(a.message.as_deref().unwrap().contains("an album"));
-        // An error is shown and the results stay.
+        // An error is shown and the list stays.
         let token = {
             a.handle_key(key('j')); // stays on the single track
             a.last_search_id
         };
         a.on_browse_items(token, Browse::Artist, "n", Err("boom".into()));
         assert!(a.message.as_deref().unwrap().contains("boom"));
-        assert_eq!(a.results, tracks);
+        assert_eq!(a.shown_items().unwrap(), tracks.as_slice());
     }
 
     #[test]
@@ -2221,8 +2317,8 @@ mod tests {
             detail: None,
         }];
         a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums.clone()));
-        assert_eq!(a.tab, Tab::Search);
-        assert_eq!(a.results, albums);
+        assert_eq!(a.tab, Tab::Library);
+        assert_eq!(a.shown_items().unwrap(), albums.as_slice());
     }
 
     fn opened_from_library(a: &mut App) {
@@ -2235,22 +2331,28 @@ mod tests {
             detail: None,
         }];
         a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums));
-        assert_eq!(a.tab, Tab::Search);
+        assert_eq!(
+            a.tab,
+            Tab::Library,
+            "the list opens in the tab it came from"
+        );
+        assert!(a.list_open());
     }
 
     #[test]
-    fn esc_goes_back_to_the_library_after_a_list_was_opened_from_it() {
+    fn esc_closes_a_list_opened_in_the_library_without_fetching_again() {
         let mut a = App::new();
+        a.on_playlists(playlists());
+        a.tab = Tab::Library;
+        a.handle_key(key('j'));
         opened_from_library(&mut a);
-        assert_eq!(
-            a.handle_key(code(KeyCode::Esc)),
-            Some(Cmd::LoadPlaylists),
-            "the library list is fetched again, like on entering the tab"
-        );
-        assert_eq!(a.tab, Tab::Library);
+        assert!(a.can_go_back());
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!((a.tab, a.list_open(), a.selected), (Tab::Library, false, 1));
         // Only once: the next Esc does nothing more.
         assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
         assert_eq!(a.tab, Tab::Library);
+        assert!(!a.can_go_back());
     }
 
     #[test]
@@ -2263,22 +2365,41 @@ mod tests {
     }
 
     #[test]
-    fn the_way_back_is_forgotten_once_the_user_goes_elsewhere_or_searches() {
-        // Going to another tab and returning.
+    fn a_list_stays_open_when_the_user_leaves_the_tab_and_comes_back() {
         let mut a = App::new();
         opened_from_library(&mut a);
         a.handle_key(key('2'));
-        a.handle_key(key('1'));
+        a.handle_key(key('3'));
+        assert!(a.list_open(), "the tab comes back as it was left");
         assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
-        assert_eq!(a.tab, Tab::Search);
-        // A new search replaced the list.
+        assert_eq!(a.tab, Tab::Library);
+        assert!(!a.list_open());
+    }
+
+    #[test]
+    fn pressing_the_key_of_the_tab_you_are_on_closes_its_lists() {
+        let mut a = App::new();
+        opened_from_library(&mut a);
+        assert_eq!(a.handle_key(key('3')), Some(Cmd::LoadPlaylists));
+        assert!(!a.list_open());
+    }
+
+    #[test]
+    fn a_new_search_closes_the_lists_of_the_search_tab_only() {
+        let mut a = App::new();
+        opened_from_library(&mut a);
         let mut b = App::new();
-        opened_from_library(&mut b);
+        searched_then_opened_album(&mut b);
         b.last_search_id += 1;
         let id = b.last_search_id;
         b.on_search_result(id, items());
-        assert_eq!(b.handle_key(code(KeyCode::Esc)), None);
-        assert_eq!(b.tab, Tab::Search);
+        assert!(!b.list_open());
+        assert_eq!(b.results, items());
+        // A search does not touch the Library's list.
+        a.last_search_id += 1;
+        let id = a.last_search_id;
+        a.on_search_result(id, items());
+        assert!(a.list_open());
     }
 
     /// Search for "q" as albums and open the album (the second row). Returns the results before opening.
@@ -2302,10 +2423,10 @@ mod tests {
     }
 
     #[test]
-    fn esc_restores_the_results_from_before_opening_an_album() {
+    fn esc_closes_the_album_and_shows_the_results_as_they_were() {
         let mut a = App::new();
         let before = searched_then_opened_album(&mut a);
-        assert_eq!(a.results.len(), 1);
+        assert_eq!(a.shown_items().unwrap().len(), 1);
         assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
         assert_eq!(a.results, before);
         assert_eq!(a.selected, 1, "the cursor is back on the album");
@@ -2332,24 +2453,30 @@ mod tests {
     #[test]
     fn opening_in_steps_goes_back_in_steps() {
         let mut a = App::new();
-        let first = searched_then_opened_album(&mut a);
-        let second = a.results.clone();
-        // Open the track's... nothing to open; use a fake nested list instead.
         a.results = vec![Item {
             name: "an artist".into(),
             uri: "spotify:artist:7".into(),
             detail: None,
         }];
-        let mid = a.results.clone();
-        a.selected = 0;
-        a.handle_key(key('o'));
-        let token = a.last_search_id;
-        a.on_browse_items(token, Browse::Artist, "an artist", Ok(second.clone()));
-        assert_eq!(a.results, second);
+        let step = |a: &mut App, rows: Vec<Item>| {
+            a.handle_key(key('o'));
+            let token = a.last_search_id;
+            a.on_browse_items(token, Browse::Artist, "an artist", Ok(rows));
+        };
+        let second = vec![Item {
+            name: "again".into(),
+            uri: "spotify:artist:8".into(),
+            detail: None,
+        }];
+        let third = items();
+        step(&mut a, second.clone());
+        step(&mut a, third.clone());
+        assert_eq!(a.shown_items().unwrap(), third.as_slice());
         a.handle_key(code(KeyCode::Esc));
-        assert_eq!(a.results, mid);
+        assert_eq!(a.shown_items().unwrap(), second.as_slice());
         a.handle_key(code(KeyCode::Esc));
-        assert_eq!(a.results, first);
+        assert_eq!(a.shown_items().unwrap()[0].name, "an artist");
+        assert!(!a.list_open());
     }
 
     #[test]
@@ -2370,38 +2497,36 @@ mod tests {
     }
 
     #[test]
-    fn the_way_back_to_the_results_is_forgotten_on_a_new_search_or_tab_change() {
+    fn the_opened_album_survives_a_tab_change_and_a_new_search_replaces_it() {
         let mut a = App::new();
         searched_then_opened_album(&mut a);
         a.handle_key(key('2'));
         a.handle_key(key('1'));
-        let opened = a.results.clone();
-        a.handle_key(code(KeyCode::Esc));
-        assert_eq!(a.results, opened, "leaving the tab forgets it");
+        assert!(a.list_open(), "leaving the tab does not close it");
         // A new search.
-        let mut b = App::new();
-        searched_then_opened_album(&mut b);
-        b.handle_key(key('/'));
-        b.input = "other".into();
-        b.handle_key(code(KeyCode::Enter));
-        let id = b.last_search_id;
-        b.on_search_result(id, items());
-        b.handle_key(code(KeyCode::Esc));
-        assert_eq!(b.results, items(), "the new results stay");
+        a.handle_key(key('/'));
+        a.input = "other".into();
+        a.handle_key(code(KeyCode::Enter));
+        let id = a.last_search_id;
+        a.on_search_result(id, items());
+        assert!(!a.list_open());
+        a.handle_key(code(KeyCode::Esc));
+        assert_eq!(a.results, items(), "the new results stay");
     }
 
     #[test]
-    fn esc_after_opening_from_the_library_still_goes_to_the_library() {
+    fn a_list_opened_inside_a_library_list_goes_back_step_by_step() {
         let mut a = App::new();
         opened_from_library(&mut a);
         a.handle_key(key('o')); // the saved album
         let token = a.last_search_id;
         a.on_browse_items(token, Browse::Album, "Alb", Ok(items()));
-        // First back to the list of saved albums, then to the library.
+        assert_eq!(a.shown_items().unwrap(), items().as_slice());
+        // First back to the list of saved albums, then to the library itself.
         assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
-        assert_eq!(a.results[0].name, "Alb");
-        assert_eq!(a.handle_key(code(KeyCode::Esc)), Some(Cmd::LoadPlaylists));
-        assert_eq!(a.tab, Tab::Library);
+        assert_eq!(a.shown_items().unwrap()[0].name, "Alb");
+        assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
+        assert_eq!((a.tab, a.list_open()), (Tab::Library, false));
     }
 
     #[test]
@@ -2852,7 +2977,7 @@ mod tests {
             panic!("o should open the album");
         };
         a.on_browse_items(token, Browse::Album, "Album One", Ok(items()));
-        assert_eq!(a.tab, Tab::Search);
+        assert_eq!(a.tab, Tab::Home, "the list opens inside Home");
         assert!(a.can_go_back());
         assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
         assert_eq!(a.tab, Tab::Home);
@@ -2918,7 +3043,10 @@ mod tests {
         a.on_search_result(0, Vec::new());
         let before = a.results.clone();
         a.on_browse_items(token, Browse::Album, "Album One", Ok(items()));
-        assert_eq!((a.tab, a.results), (Tab::Queue, before));
+        assert_eq!((a.tab, a.results.clone()), (Tab::Queue, before));
+        // The answer is not lost: Home shows it when the user comes back.
+        a.handle_key(key('5'));
+        assert!(a.list_open());
     }
     fn open_menu(a: &mut App) {
         assert_eq!(a.handle_key(key('?')), None);
@@ -3035,7 +3163,7 @@ mod tests {
     }
 
     #[test]
-    fn home_m_and_t_open_the_mix_and_the_top_artists_and_esc_comes_back() {
+    fn home_m_and_t_open_the_mix_and_the_top_artists_inside_home_and_esc_comes_back() {
         for (k, want) in [('m', Browse::TopMix), ('t', Browse::TopArtists)] {
             let mut a = App::new();
             a.tab = Tab::Home;
@@ -3048,10 +3176,10 @@ mod tests {
             };
             assert_eq!((kind, id.as_str()), (want, ""));
             a.on_browse_items(token, kind, "", Ok(items()));
-            assert_eq!(a.tab, Tab::Search);
-            assert_eq!(a.results.len(), items().len());
-            a.handle_key(code(KeyCode::Esc));
             assert_eq!(a.tab, Tab::Home);
+            assert_eq!(a.shown_items().unwrap().len(), items().len());
+            a.handle_key(code(KeyCode::Esc));
+            assert_eq!((a.tab, a.list_open()), (Tab::Home, false));
         }
     }
 
@@ -3062,63 +3190,114 @@ mod tests {
         assert_eq!(a.handle_key(key('m')), None);
     }
 
-    fn open_mix(a: &mut App) {
+    fn mix_albums() -> Vec<Item> {
+        vec![
+            Item {
+                name: "Al7".into(),
+                uri: "spotify:album:A7".into(),
+                detail: Some("Origa".into()),
+            },
+            Item {
+                name: "Al8".into(),
+                uri: "spotify:album:A8".into(),
+                detail: None,
+            },
+        ]
+    }
+
+    /// Open the mix from Home with its albums.
+    fn open_mix_with_albums(a: &mut App) {
         a.tab = Tab::Home;
         a.on_home(Ok(albums()));
         let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('m')) else {
             panic!("m should open the mix");
         };
-        a.on_browse_items(token, kind, "", Ok(items()));
+        a.on_browse_albums(token, kind, "", Ok(items()), Some(mix_albums()));
     }
 
     #[test]
-    fn an_opened_list_has_a_title_and_ignores_the_kind_keys() {
+    fn the_mix_stays_in_home_when_the_user_visits_other_tabs() {
         let mut a = App::new();
-        open_mix(&mut a);
-        assert_eq!(a.list_title.as_deref(), Some(ts!("tui-opened-top-mix")));
-        let (kind, shown) = (a.kind, a.results.clone());
+        open_mix_with_albums(&mut a);
+        a.handle_key(key('j'));
+        a.handle_key(key('2'));
+        a.handle_key(key('1'));
+        // The Search tab is the search: no mix tracks, and the kinds apply again.
+        assert!(!a.list_open());
+        assert!(a.results.is_empty());
         assert_eq!(a.handle_key(key(']')), None);
-        assert_eq!(a.handle_key(key('[')), None);
-        assert_eq!((a.kind, a.results.clone()), (kind, shown));
-        assert_eq!(a.message.as_deref(), Some(ts!("tui-kind-not-for-lists")));
-    }
-
-    #[test]
-    fn a_new_search_or_a_tab_change_ends_the_list_title() {
-        let mut a = App::new();
-        open_mix(&mut a);
-        a.handle_key(key('/'));
-        a.on_search_result(a.last_search_id, items());
-        assert_eq!(a.list_title, None);
-        a.handle_key(code(KeyCode::Esc));
-        a.handle_key(key(']'));
         assert_ne!(a.message.as_deref(), Some(ts!("tui-kind-not-for-lists")));
-        let mut b = App::new();
-        open_mix(&mut b);
-        b.handle_key(key('2'));
-        b.handle_key(key('1'));
-        assert_eq!(b.list_title, None);
+        // Home still has the mix open, with the cursor where it was.
+        a.handle_key(key('5'));
+        assert!(a.list_open());
+        assert_eq!(a.selected, 1);
+        assert_eq!(a.shown_items().unwrap(), items().as_slice());
     }
 
     #[test]
-    fn esc_restores_the_title_of_the_list_before() {
+    fn g_groups_the_mix_by_album_and_back() {
         let mut a = App::new();
-        open_mix(&mut a);
-        // Open an album from the mix's list (a list inside a list).
-        a.results = vec![Item {
-            name: "Album".into(),
-            uri: "spotify:album:A1".into(),
-            detail: None,
-        }];
-        let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('o')) else {
+        open_mix_with_albums(&mut a);
+        a.handle_key(key('j'));
+        assert_eq!(a.handle_key(key('g')), None);
+        assert_eq!(a.shown_items().unwrap(), mix_albums().as_slice());
+        assert_eq!(
+            a.selected, 0,
+            "the cursor starts at the top of the new view"
+        );
+        // Enter plays the album; o opens its tracks inside the mix's list.
+        assert_eq!(
+            a.handle_key(code(KeyCode::Enter)),
+            Some(Cmd::Play(Some("spotify:album:A7".into())))
+        );
+        let Some(Cmd::OpenBrowse { kind, id, .. }) = a.handle_key(key('o')) else {
             panic!("o should open the album");
         };
-        a.on_browse_items(token, kind, "Album", Ok(items()));
-        assert_eq!(
-            a.list_title.as_deref(),
-            Some(t!("tui-opened-album", name = "Album").as_str())
-        );
+        assert_eq!((kind, id.as_str()), (Browse::Album, "A7"));
+        assert_eq!(a.handle_key(key('g')), None);
+        assert_eq!(a.shown_items().unwrap(), items().as_slice());
+    }
+
+    #[test]
+    fn g_does_nothing_in_a_list_without_albums() {
+        let mut a = App::new();
+        opened_from_library(&mut a);
+        assert_eq!(a.handle_key(key('g')), None);
+        assert!(!a.menu_entries().iter().any(|m| m.key == "g"));
+        let mut b = App::new();
+        open_mix_with_albums(&mut b);
+        assert!(b.menu_entries().iter().any(|m| m.key == "g"));
+    }
+
+    #[test]
+    fn inside_a_library_list_the_root_keys_do_not_apply() {
+        let mut a = App::new();
+        a.on_playlists(playlists());
+        opened_from_library(&mut a);
+        // P, A, R, H belong to the playlists; inside a list they do nothing.
+        for c in ['P', 'A', 'R', 'H'] {
+            assert_eq!(a.handle_key(key(c)), None, "{c}");
+        }
+        assert!(a.list_open());
+    }
+
+    #[test]
+    fn slash_from_a_tab_with_an_open_list_searches_and_leaves_that_list_alone() {
+        let mut a = App::new();
+        opened_from_library(&mut a);
+        a.handle_key(key('/'));
+        assert_eq!((a.tab, a.mode), (Tab::Search, Mode::Input));
         a.handle_key(code(KeyCode::Esc));
-        assert_eq!(a.list_title.as_deref(), Some(ts!("tui-opened-top-mix")));
+        a.handle_key(key('3'));
+        assert!(a.list_open(), "the Library list is still open");
+    }
+
+    #[test]
+    fn the_menu_in_a_list_offers_the_list_actions_not_the_tab_root_ones() {
+        let mut a = App::new();
+        opened_from_library(&mut a);
+        let keys: Vec<&str> = a.menu_entries().iter().map(|m| m.key).collect();
+        assert!(keys.contains(&"a") && keys.contains(&"o") && keys.contains(&"Esc"));
+        assert!(!keys.contains(&"P") && !keys.contains(&"H"), "{keys:?}");
     }
 }
