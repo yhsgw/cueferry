@@ -384,6 +384,9 @@ err-io = 入出力エラー: { $message }
 tui-language-save-failed = 言語: { $name }(設定を保存できませんでした: { $e })
 tui-language-env-wins = 言語: { $name }(環境変数 CUEFERRY_LANG があるため、次回の起動では CUEFERRY_LANG が優先されます)
 tui-language-saved = 言語: { $name }(保存しました)
+tui-language-title = 言語
+tui-language-env-note = CUEFERRY_LANG が設定されています。次回の起動ではその値が優先されます
+tui-hint-quick = 直接選ぶ
 
 ## clap --help texts (key = help-<command words>[--<arg>])
 

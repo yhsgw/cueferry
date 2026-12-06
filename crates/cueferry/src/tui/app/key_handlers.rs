@@ -44,6 +44,54 @@ impl App {
         None
     }
 
+    /// The language picker. Its keys are fixed and never reach the normal-mode handler: a digit is a row here (not a tab),
+    /// and `q` cancels (it does not quit or close the list below).
+    pub(super) fn handle_language_key(&mut self, key: KeyEvent) -> Option<Cmd> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let langs = cueferry_i18n::Lang::picker_order();
+        let last = langs.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') if !ctrl => {
+                self.mode = Mode::Normal;
+                None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.lang_cursor = (self.lang_cursor + 1).min(last);
+                None
+            }
+            KeyCode::Char('n') if ctrl => {
+                self.lang_cursor = (self.lang_cursor + 1).min(last);
+                None
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.lang_cursor = self.lang_cursor.saturating_sub(1);
+                None
+            }
+            KeyCode::Char('p') if ctrl => {
+                self.lang_cursor = self.lang_cursor.saturating_sub(1);
+                None
+            }
+            KeyCode::Enter => self.choose_language(self.lang_cursor),
+            // 1-9 choose that row at once (the rows after the ninth are reached by moving).
+            KeyCode::Char(c @ '1'..='9') if !ctrl => {
+                let row = c as usize - '1' as usize;
+                if row <= last {
+                    self.choose_language(row)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Close the picker and, unless it is the language already in use, ask for the switch.
+    fn choose_language(&mut self, row: usize) -> Option<Cmd> {
+        self.mode = Mode::Normal;
+        let chosen = *cueferry_i18n::Lang::picker_order().get(row)?;
+        (chosen != cueferry_i18n::lang()).then_some(Cmd::SetLang(chosen))
+    }
+
     pub(super) fn handle_pick_key(&mut self, key: KeyEvent) -> Option<Cmd> {
         let n = self.pick_candidates().len();
         match key.code {
@@ -97,6 +145,7 @@ impl App {
             Mode::Input => self.handle_input_key(key),
             Mode::Pick => self.handle_pick_key(key),
             Mode::Menu => self.handle_menu_key(key),
+            Mode::Language => self.handle_language_key(key),
             Mode::Normal => self.handle_normal_key(key),
         }
     }
@@ -167,7 +216,10 @@ impl App {
             // Inside an opened list `q` goes back like Esc; at the root it quits (Ctrl-C quits from anywhere).
             KeyCode::Char('q') if self.list_open() => self.close_list(),
             KeyCode::Char('q') => Some(Cmd::Quit),
-            KeyCode::Char('L') => Some(Cmd::CycleLang),
+            KeyCode::Char('L') => {
+                self.open_language_picker(cueferry_i18n::lang());
+                None
+            }
             KeyCode::Char(' ') => Some(if self.view.status == "playing" {
                 Cmd::Pause
             } else {

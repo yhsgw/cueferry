@@ -385,6 +385,9 @@ err-io = Error de E/S: { $message }
 tui-language-save-failed = Idioma: { $name } (no se pudo guardar el ajuste: { $e })
 tui-language-env-wins = Idioma: { $name } (en el próximo inicio, la variable CUEFERRY_LANG tiene prioridad)
 tui-language-saved = Idioma: { $name } (guardado)
+tui-language-title = Idioma
+tui-language-env-note = CUEFERRY_LANG está definida: tendrá prioridad en el próximo inicio
+tui-hint-quick = Elegir directo
 
 ## clap --help texts (key = help-<command words>[--<arg>])
 

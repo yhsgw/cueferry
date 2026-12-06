@@ -36,6 +36,85 @@ pub fn draw(f: &mut Frame, app: &App) {
     if app.mode == Mode::Menu {
         draw_menu(f, app, rows[2]);
     }
+    if app.mode == Mode::Language {
+        draw_language(f, app);
+    }
+}
+
+/// The language picker: every language by its own name, `*` on the one in use, the first nine numbered.
+/// It is drawn over everything above the status line and the hint rows (not over the body only: the body can be a single row
+/// on a short screen). If the list does not fit with a frame, the frame is dropped; if even that does not fit, the list scrolls.
+fn draw_language(f: &mut Frame, app: &App) {
+    let full = f.area();
+    let avail = Rect {
+        height: full.height.saturating_sub(3),
+        ..full
+    };
+    if avail.height == 0 || avail.width == 0 {
+        return;
+    }
+    let current = cueferry_i18n::lang();
+    let rows: Vec<ListItem> = cueferry_i18n::Lang::picker_order()
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let mark = if *l == current { '*' } else { ' ' };
+            let number = if i < 9 {
+                (i + 1).to_string()
+            } else {
+                " ".into()
+            };
+            ListItem::new(format!("{mark} {number}  {}", l.native_name()))
+        })
+        .collect();
+    let n = rows.len() as u16;
+    let width = avail.width.min(40);
+    // The title is in the current language, plus the English word so that it can be found from any language.
+    let word = ts!("tui-language-title");
+    let mut title = if word == "Language" {
+        " Language ".to_string()
+    } else {
+        format!(" {word} · Language ")
+    };
+    if Span::raw(title.clone()).width() + 2 > width as usize {
+        title = " Language ".into();
+    }
+    let framed = n + 2 <= avail.height;
+    let titled = !framed && n < avail.height;
+    let height = if framed {
+        n + 2
+    } else if titled {
+        n + 1
+    } else {
+        avail.height
+    };
+    let rect = Rect {
+        x: avail.x + (avail.width - width) / 2,
+        y: avail.y + (avail.height - height) / 2,
+        width,
+        height,
+    };
+    f.render_widget(Clear, rect);
+    let list_area = if framed {
+        let block = Block::default().borders(Borders::ALL).title(title);
+        let inner = block.inner(rect);
+        f.render_widget(block, rect);
+        inner
+    } else if titled {
+        let parts = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(1), Constraint::Min(1)])
+            .split(rect);
+        f.render_widget(
+            Paragraph::new(title).style(Style::default().add_modifier(Modifier::BOLD)),
+            parts[0],
+        );
+        parts[1]
+    } else {
+        rect
+    };
+    let selected = app.lang_cursor.min(rows.len().saturating_sub(1));
+    render_list(f, list_area, rows, selected, "");
 }
 
 /// The launcher. Drawn over the body; on a short screen it takes the whole body.
@@ -462,6 +541,14 @@ fn fit_guide(guide: &str, width: u16) -> String {
 }
 
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
+    // Told before the choice is made: the saved language will not apply while `CUEFERRY_LANG` is set.
+    if app.mode == Mode::Language && app.lang_env_set {
+        f.render_widget(
+            Paragraph::new(ts!("tui-language-env-note")).style(Style::default().fg(Color::Yellow)),
+            area,
+        );
+        return;
+    }
     if app.mode == Mode::Input {
         f.render_widget(
             Paragraph::new(format!("/{}█   [{}]", app.input, app.kind.label())),

@@ -127,6 +127,8 @@ pub enum Mode {
     Pick,
     /// The action launcher (`?`): choose an action from a filtered list.
     Menu,
+    /// Choosing the display language (`L`).
+    Language,
 }
 
 /// One row of the launcher: the key shown, the description, and the key it presses.
@@ -188,8 +190,8 @@ impl Browse {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
     Quit,
-    /// Switch the display language to the next one (and save the setting).
-    CycleLang,
+    /// Switch the display language to this one (and save the setting).
+    SetLang(cueferry_i18n::Lang),
     Play(Option<String>),
     /// Play these tracks in order (the first now, the rest after it).
     PlayTracks(Vec<String>),
@@ -385,6 +387,10 @@ pub struct App {
     devices_retries: u8,
     pub picker: Option<Picker>,
     pub menu: Menu,
+    /// The row of the language picker under the cursor (an index into `Lang::picker_order()`).
+    pub lang_cursor: usize,
+    /// Whether `CUEFERRY_LANG` was set at startup: it wins over the saved language on the next start.
+    pub lang_env_set: bool,
     /// The last known answer to whether it is a favorite (the track URI and the result).
     liked: Option<(String, bool)>,
     /// The URI of the track last asked about for favorite status (so the same track is not asked again).
@@ -426,6 +432,8 @@ impl App {
             playlists: Vec::new(),
             home: Vec::new(),
             menu: Menu::default(),
+            lang_cursor: 0,
+            lang_env_set: false,
             home_loaded_ms: None,
             home_failed: false,
             home_asked_at_start: false,
@@ -439,6 +447,15 @@ impl App {
             now_ms: 0,
             keymap: super::keys::KeyMap::default(),
         }
+    }
+
+    /// Open the language picker with the cursor on `current`.
+    pub fn open_language_picker(&mut self, current: cueferry_i18n::Lang) {
+        self.lang_cursor = cueferry_i18n::Lang::picker_order()
+            .iter()
+            .position(|l| *l == current)
+            .unwrap_or(0);
+        self.mode = Mode::Language;
     }
 
     pub fn set_state(&mut self, v: &Value) {

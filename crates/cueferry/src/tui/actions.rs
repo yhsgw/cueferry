@@ -316,6 +316,15 @@ pub fn mode_hint_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
             ],
             vec![quit, ("j/k", ts!("tui-hint-select"))],
         ],
+        Mode::Language => [
+            vec![
+                ("Enter", ts!("tui-hint-confirm")),
+                ("Esc", ts!("tui-hint-cancel")),
+                ("↑↓", ts!("tui-hint-select")),
+                ("1~9", ts!("tui-hint-quick")),
+            ],
+            vec![quit],
+        ],
         // The same table feeds the launcher, so the two cannot disagree.
         Mode::Normal => [hint_row(app, 1), hint_row(app, 2)],
     }
@@ -432,6 +441,7 @@ mod tests {
             ),
             (Mode::Menu, vec!["Enter", "Esc", "↑↓", "Ctrl-n/p", "Ctrl-C"]),
             (Mode::Pick, vec!["Enter", "Esc", "↑↓", "j/k", "Ctrl-C"]),
+            (Mode::Language, vec!["Enter", "Esc", "↑↓", "1~9", "Ctrl-C"]),
         ] {
             let got = keys(mode);
             for k in want {
@@ -439,7 +449,7 @@ mod tests {
             }
         }
         // Ctrl-C leads the second row, so a narrow screen keeps it.
-        for mode in [Mode::Input, Mode::Menu, Mode::Pick] {
+        for mode in [Mode::Input, Mode::Menu, Mode::Pick, Mode::Language] {
             let mut a = app_on(Tab::Search);
             a.mode = mode;
             assert_eq!(mode_hint_rows(&a)[1][0].0, "Ctrl-C", "{mode:?}");

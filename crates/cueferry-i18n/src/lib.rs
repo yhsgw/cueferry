@@ -22,21 +22,21 @@ impl Lang {
     /// Japanese.
     pub const JA: Lang = Lang("ja");
 
-    /// The selectable languages (in switching order: the order of `catalog::SOURCES`).
+    /// The selectable languages (in the order of `catalog::SOURCES`).
     pub fn all() -> Vec<Lang> {
         catalog::SOURCES.iter().map(|(c, _)| Lang(c)).collect()
     }
 
-    /// The next language when switching (after the last comes the first).
-    pub fn next(self) -> Lang {
-        let all = Self::all();
-        let i = all.iter().position(|l| *l == self).unwrap_or(0);
-        all[(i + 1) % all.len()]
+    /// The languages in the order a language list shows them: English first, the others by code.
+    pub fn picker_order() -> Vec<Lang> {
+        let mut all = Self::all();
+        all.sort_by_key(|l| (l.code() != "en", l.code()));
+        all
     }
 
     /// The language's own name (used in the switching hint; the same whichever language is shown).
     pub fn native_name(self) -> String {
-        catalog::embedded().format(self.0, "lang-name", None)
+        catalog::embedded().name_of(self.0)
     }
 
     /// A short name sent over IPC (`ja`, `pt-br`, ...).
@@ -175,18 +175,24 @@ pub fn t(key: &str, args: Option<&catalog::FluentArgs>) -> String {
 /// A message without arguments as a `&'static str` (for places that need `&str`, such as tuples of labels).
 /// Each (language, key) is formatted once and kept for the life of the process. Prefer the `ts!` macro.
 pub fn ts(key: &'static str) -> &'static str {
+    ts_in(lang(), key)
+}
+
+/// `ts` in a given language. The language is read once, so a switch while this runs cannot store one language's text
+/// under another language's key.
+pub fn ts_in(lang: Lang, key: &'static str) -> &'static str {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static CACHE: OnceLock<Mutex<HashMap<(&'static str, &'static str), &'static str>>> =
         OnceLock::new();
-    let code = lang().code();
+    let code = lang.code();
     let mut cache = CACHE
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     cache
         .entry((code, key))
-        .or_insert_with(|| Box::leak(t(key, None).into_boxed_str()))
+        .or_insert_with(|| Box::leak(t_in(lang, key, None).into_boxed_str()))
 }
 
 /// `ts!("key")`: see `ts`.
@@ -250,6 +256,30 @@ mod tests {
     }
 
     #[test]
+    fn the_picker_lists_english_first_and_the_rest_by_code() {
+        let order = Lang::picker_order();
+        assert_eq!(order[0], Lang::EN, "English first");
+        let rest: Vec<&str> = order[1..].iter().map(|l| l.code()).collect();
+        let mut sorted = rest.clone();
+        sorted.sort();
+        assert_eq!(rest, sorted, "the others by code");
+        // The same set as `all`, each once.
+        let mut a: Vec<&str> = Lang::all().iter().map(|l| l.code()).collect();
+        let mut b: Vec<&str> = order.iter().map(|l| l.code()).collect();
+        a.sort();
+        b.sort();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_static_message_is_cached_under_the_language_it_was_formatted_in() {
+        // `ts_in` takes the language once, so a switch in between cannot store one language's text under another's key.
+        assert_eq!(ts_in(Lang::JA, "lang-name"), "日本語");
+        assert_eq!(ts_in(Lang::EN, "lang-name"), "English");
+        assert_eq!(ts_in(Lang::JA, "lang-name"), "日本語");
+    }
+
+    #[test]
     fn parses_locale_names() {
         assert_eq!(parse("ja_JP.UTF-8"), Lang::JA);
         assert_eq!(parse("ja"), Lang::JA);
@@ -303,20 +333,6 @@ mod tests {
         let g = env(&[("LANG", "ja_JP")]);
         assert_eq!(detect_with_saved(g, None), Lang::JA);
         assert_eq!(detect_with_saved(env(&[]), None), Lang::EN);
-    }
-
-    #[test]
-    fn languages_cycle() {
-        // Independent of how many languages there are: each step visits the next one, and a full round returns.
-        let all = Lang::all();
-        for (i, l) in all.iter().enumerate() {
-            assert_eq!(l.next(), all[(i + 1) % all.len()]);
-        }
-        let mut l = Lang::EN;
-        for _ in 0..all.len() {
-            l = l.next();
-        }
-        assert_eq!(l, Lang::EN);
     }
 
     #[test]

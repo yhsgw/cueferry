@@ -304,12 +304,11 @@ fn dispatch(
 ) -> bool {
     match cmd {
         Cmd::Quit => return true,
-        Cmd::CycleLang => {
-            let next = cueferry_i18n::lang().next();
+        Cmd::SetLang(next) => {
             app.message = Some(switch_language_with(
                 next,
                 cueferry_i18n::save,
-                std::env::var("CUEFERRY_LANG").is_ok_and(|v| !v.trim().is_empty()),
+                app.lang_env_set,
             ));
             // The later display and requests to `cueferryd` (the response wording) use the new language.
             cueferry_i18n::set_process_lang(next);
@@ -385,7 +384,7 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
         }
         let (method, params, ok_text): (&str, Value, &str) = match cmd {
             Cmd::Quit
-            | Cmd::CycleLang
+            | Cmd::SetLang(_)
             | Cmd::CheckLiked(_)
             | Cmd::ToggleFavorite(_)
             | Cmd::Search { .. }
@@ -487,6 +486,8 @@ pub async fn run(socket: &Path) -> i32 {
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut app = App::new();
+    // Read once: the same rule as the startup detection (set and not blank).
+    app.lang_env_set = std::env::var("CUEFERRY_LANG").is_ok_and(|v| !v.trim().is_empty());
     app.start_on_home();
     match load_keymap() {
         Ok(Some(m)) => app.keymap = m,
