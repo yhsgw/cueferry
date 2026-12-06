@@ -22,7 +22,7 @@ const SCOPES: &[&str] = &[
     "user-read-playback-state",
     "user-modify-playback-state",
     "user-read-currently-playing",
-    // M4: playlists and the library. Applying the added permissions needs a new login (approval in the browser).
+    // Playlists and the library. Applying the added permissions needs a new login (approval in the browser).
     "playlist-read-private",
     "playlist-read-collaborative",
     "playlist-modify-public",

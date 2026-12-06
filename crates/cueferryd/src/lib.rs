@@ -1,4 +1,4 @@
-//! `cueferryd`: the playback daemon. The foundation of the IPC server (M1).
+//! `cueferryd`: the playback daemon. The IPC server and the request handlers.
 
 pub mod daemon;
 pub mod hub;

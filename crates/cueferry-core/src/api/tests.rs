@@ -455,7 +455,7 @@ async fn a_broken_keyring_is_distinguished_from_a_network_outage() {
     );
 }
 
-// ---- M4: playlists and the library ----
+// ---- playlists and the library ----
 
 fn pl_json(id: &str) -> Value {
     json!({"id": id, "name": format!("pl-{id}"), "uri": format!("spotify:playlist:{id}"),

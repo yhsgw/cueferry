@@ -1,26 +1,18 @@
-//! Integration tests for operations on and the state of other devices (such as an Echo) (a fake Spotify).
+//! Integration tests: operations on and the state of other devices (such as an Echo) (a fake Spotify).
 
-use cueferry_core::api::ApiClient;
-use cueferry_core::auth::TokenManager;
-use cueferry_core::store::{MemoryStore, TokenStore};
-use cueferry_core::token::Tokens;
+mod common;
+
 use cueferry_proto::ErrorCode;
 use cueferry_proto::client::{Client, ClientError};
 use cueferryd::daemon::{DaemonHandler, RemoteRoute};
 use cueferryd::hub::Hub;
 use cueferryd::remote::{spawn_mux, spawn_poller};
-use cueferryd::runtime::{SOCKET_NAME, acquire_lock, bind_socket, own_uid, prepare_runtime_dir};
-use cueferryd::server::serve;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-
-fn now() -> u64 {
-    cueferry_core::token::unix_now()
-}
 
 struct Env {
     _base: tempfile::TempDir,
@@ -39,28 +31,7 @@ impl Drop for Env {
 
 /// `soloist_active`: whether Soloist (this PC) is active. `baseline`: the number of always-present subscribers.
 async fn start(server: &MockServer, soloist_active: bool, baseline: usize) -> Env {
-    let store = Arc::new(MemoryStore::default());
-    store
-        .save(&Tokens {
-            access_token: "A1".into(),
-            refresh_token: Some("R1".into()),
-            expires_at: now() + 3600,
-            scope: "s".into(),
-            authorized_at: now(),
-        })
-        .unwrap();
-    let mgr = Arc::new(TokenManager::new(
-        store,
-        cueferry_core::token::http_client(),
-        format!("{}/api/token", server.uri()),
-        "CID".into(),
-        Box::new(now),
-    ));
-    let api = Arc::new(ApiClient::new(
-        mgr.clone(),
-        cueferry_core::token::http_client(),
-        server.uri(),
-    ));
+    let (mgr, api) = common::logged_in(server);
     let soloist_hub = Arc::new(Hub::new(
         1,
         json!({"is_active": soloist_active, "device_name": "cueferry-soloist", "connected": true}),
@@ -85,18 +56,11 @@ async fn start(server: &MockServer, soloist_active: bool, baseline: usize) -> En
                 handle,
             }),
     );
-    let base = tempfile::tempdir().unwrap();
-    let dir = prepare_runtime_dir(base.path()).unwrap();
-    let lock = acquire_lock(&dir).unwrap();
-    let listener = bind_socket(&dir, &lock).unwrap();
     let hub = out.clone();
-    let server_task = tokio::spawn(async move {
-        let _lock = lock;
-        serve(listener, handler, hub, own_uid(), Duration::from_secs(5)).await;
-    });
+    let (base, path, server_task) = common::serve_on_socket(handler, hub);
     Env {
         _base: base,
-        path: dir.join(SOCKET_NAME),
+        path,
         out,
         tasks: vec![mux, poller, server_task],
     }

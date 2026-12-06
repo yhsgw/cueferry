@@ -1,36 +1,19 @@
-//! Integration tests for M2: go through search, queue, devices, and login over a real socket.
+//! Integration tests: search, queue, devices, and login over a real socket.
 
-use cueferry_core::api::ApiClient;
-use cueferry_core::auth::TokenManager;
+mod common;
+
 use cueferry_core::store::{MemoryStore, TokenStore};
-use cueferry_core::token::Tokens;
 use cueferry_proto::ErrorCode;
 use cueferry_proto::client::{Client, ClientError};
 use cueferryd::daemon::DaemonHandler;
 use cueferryd::hub::Hub;
 use cueferryd::login::{LoginConfig, LoginController};
-use cueferryd::runtime::{SOCKET_NAME, acquire_lock, bind_socket, own_uid, prepare_runtime_dir};
-use cueferryd::server::serve;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-
-fn now() -> u64 {
-    cueferry_core::token::unix_now()
-}
-
-fn tokens(access: &str) -> Tokens {
-    Tokens {
-        access_token: access.into(),
-        refresh_token: Some("R1".into()),
-        expires_at: now() + 3600,
-        scope: "s".into(),
-        authorized_at: now(),
-    }
-}
 
 struct Daemon {
     _base: tempfile::TempDir,
@@ -47,20 +30,10 @@ impl Drop for Daemon {
 async fn start(server: &MockServer, logged_in: bool) -> Daemon {
     let store = Arc::new(MemoryStore::default());
     if logged_in {
-        store.save(&tokens("A1")).unwrap();
+        store.save(&common::tokens("A1")).unwrap();
     }
-    let mgr = Arc::new(TokenManager::new(
-        store.clone(),
-        cueferry_core::token::http_client(),
-        format!("{}/api/token", server.uri()),
-        "CID".into(),
-        Box::new(now),
-    ));
-    let api = Arc::new(ApiClient::new(
-        mgr.clone(),
-        cueferry_core::token::http_client(),
-        server.uri(),
-    ));
+    let mgr = common::token_manager(store.clone(), server);
+    let api = common::api_client(&mgr, server);
     let login = Arc::new(LoginController::new(
         LoginConfig {
             client_id: "CID".into(),
@@ -75,17 +48,10 @@ async fn start(server: &MockServer, logged_in: bool) -> Daemon {
     ));
     let handler = Arc::new(DaemonHandler::new(mgr).with_api(api).with_login(login));
 
-    let base = tempfile::tempdir().unwrap();
-    let dir = prepare_runtime_dir(base.path()).unwrap();
-    let lock = acquire_lock(&dir).unwrap();
-    let listener = bind_socket(&dir, &lock).unwrap();
     let hub = Arc::new(Hub::new(1, json!({}), 16));
-    let task = tokio::spawn(async move {
-        let _lock = lock;
-        serve(listener, handler, hub, own_uid(), Duration::from_secs(5)).await;
-    });
+    let (base, path, task) = common::serve_on_socket(handler, hub);
     Daemon {
-        path: dir.join(SOCKET_NAME),
+        path,
         _base: base,
         task,
         store,

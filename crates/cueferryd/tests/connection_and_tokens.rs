@@ -1,4 +1,4 @@
-//! Integration tests for M1: connect cueferryd, token management, and the client over a real socket.
+//! Integration tests: connect cueferryd, token management, and the client over a real socket.
 
 use cueferry_core::auth::TokenManager;
 use cueferry_core::store::{MemoryStore, TokenStore};

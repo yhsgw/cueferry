@@ -1,15 +1,11 @@
 //! `playback.play_tracks`: play a list of tracks (a fake Soloist over a real socket, and a fake Spotify for another device).
 
-use cueferry_core::api::ApiClient;
-use cueferry_core::auth::TokenManager;
-use cueferry_core::store::{MemoryStore, TokenStore};
-use cueferry_core::token::Tokens;
+mod common;
+
 use cueferry_proto::ErrorCode;
 use cueferry_proto::client::{Client, ClientError};
 use cueferryd::daemon::DaemonHandler;
 use cueferryd::hub::Hub;
-use cueferryd::runtime::{SOCKET_NAME, acquire_lock, bind_socket, own_uid, prepare_runtime_dir};
-use cueferryd::server::serve;
 use cueferryd::soloist;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -19,10 +15,6 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 use wiremock::MockServer;
-
-fn now() -> u64 {
-    cueferry_core::token::unix_now()
-}
 
 fn item(uri: &str, name: &str) -> Value {
     json!({"uri": uri, "entity_type": "track", "decorations": {
@@ -141,28 +133,7 @@ impl Drop for Daemon {
 }
 
 async fn start(server: &MockServer, soloist_dir: PathBuf) -> Daemon {
-    let store = Arc::new(MemoryStore::default());
-    store
-        .save(&Tokens {
-            access_token: "A1".into(),
-            refresh_token: Some("R1".into()),
-            expires_at: now() + 3600,
-            scope: "s".into(),
-            authorized_at: now(),
-        })
-        .unwrap();
-    let mgr = Arc::new(TokenManager::new(
-        store,
-        cueferry_core::token::http_client(),
-        format!("{}/api/token", server.uri()),
-        "CID".into(),
-        Box::new(now),
-    ));
-    let api = Arc::new(ApiClient::new(
-        mgr.clone(),
-        cueferry_core::token::http_client(),
-        server.uri(),
-    ));
+    let (mgr, api) = common::logged_in(server);
     let hub = Arc::new(Hub::new(1, json!({}), 4));
     let backend = soloist::spawn(soloist_dir, hub.clone());
     let handler = Arc::new(
@@ -171,18 +142,11 @@ async fn start(server: &MockServer, soloist_dir: PathBuf) -> Daemon {
             .with_hub(hub.clone())
             .with_backend(backend),
     );
-    let base = tempfile::tempdir().unwrap();
-    let dir = prepare_runtime_dir(base.path()).unwrap();
-    let lock = acquire_lock(&dir).unwrap();
-    let listener = bind_socket(&dir, &lock).unwrap();
     let hub2 = hub.clone();
-    let task = tokio::spawn(async move {
-        let _lock = lock;
-        serve(listener, handler, hub2, own_uid(), Duration::from_secs(5)).await;
-    });
+    let (base, path, task) = common::serve_on_socket(handler, hub2);
     Daemon {
         hub,
-        path: dir.join(SOCKET_NAME),
+        path,
         _base: base,
         task,
     }

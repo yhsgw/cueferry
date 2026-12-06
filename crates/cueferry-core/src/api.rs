@@ -1,4 +1,4 @@
-//! Spotify Web API client (M2: search, queue add, device list).
+//! Spotify Web API client.
 //!
 //! - A 401 triggers a token refresh and one retry (a 401 means nothing ran, so this is safe).
 //! - A 429 is not retried automatically. `Retry-After` and `QUOTA_EXCEEDED` are returned to the caller.
