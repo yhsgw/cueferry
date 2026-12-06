@@ -34,3 +34,7 @@ Please have a native speaker review a translation before sending it.
 
 - Write the tests first, and run `cargo test --workspace`, `cargo clippy --workspace --all-targets` and `cargo fmt --check`.
 - In code, never write a user-facing string directly: add a key to `locales/en/cueferry.ftl` (and to `ja` if you can) and use `t!("key", name = value)` (a `String`), `ts!("key")` (a `&'static str`, for a message without values), or `t_in!(lang, "key", ...)` (in a given language). The tests fail if a key used in code is missing from English, or if an English key is unused.
+
+## Adding a TUI action
+
+The key hints at the bottom of the TUI and the `?` launcher are both made from one table, `actions()` in `crates/cueferry/src/tui/actions.rs`. For a new key, add its handling in `tui/app.rs` (`run_normal_key`), then add one row to the table: the key as shown, the description (a message key), the key the launcher presses, and, if it should also show in the hints, which row and priority (a lower number is kept longer on a narrow screen). If the launcher should hide the row when it would do nothing for the selected row, add the case to `menu_applies` in `app.rs`.

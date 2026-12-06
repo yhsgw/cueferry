@@ -2,6 +2,7 @@
 //!
 //! The subscription runs in its own task (so it is not interrupted in the middle of a read).
 
+pub mod actions;
 pub mod app;
 pub mod keys;
 pub mod ui;

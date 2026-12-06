@@ -1,5 +1,6 @@
 //! TUI drawing. It only reads the state (`App`) and does not change it.
 
+use super::actions::hint_row;
 use super::app::{App, Kind, Link, Mode, Tab};
 use cueferry_i18n::{t, ts};
 use ratatui::Frame;
@@ -128,67 +129,8 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
             vec![("Ctrl-C", ts!("tui-hint-quit"))],
         ];
     }
-    // Quit first, then the launcher, so both stay visible on a narrow screen.
-    let mut second = vec![
-        ("q", ts!("tui-hint-quit")),
-        ("?", ts!("tui-hint-menu")),
-        ("/", ts!("tui-hint-search")),
-    ];
-    if app.can_go_back() {
-        second.push(("Esc", ts!("tui-hint-back")));
-    }
-    if app.list_open() {
-        second.extend([
-            ("Enter", ts!("tui-hint-play")),
-            ("a", ts!("tui-hint-queue")),
-            ("o", ts!("tui-hint-open")),
-            ("P", ts!("tui-hint-play-from-here")),
-        ]);
-        if app.list_view().is_some_and(|v| v.albums.is_some()) {
-            second.push(("g", ts!("tui-hint-group")));
-        }
-    } else {
-        match app.tab {
-            Tab::Search => second.extend([
-                ("[ ]", ts!("tui-hint-kind")),
-                ("Enter", ts!("tui-hint-play")),
-                ("a", ts!("tui-hint-queue")),
-                ("o", ts!("tui-hint-open")),
-                ("P", ts!("tui-hint-play-from-here")),
-            ]),
-            Tab::Library => second.extend([
-                ("Enter", ts!("tui-hint-open-play")),
-                ("P", ts!("tui-hint-play")),
-                ("A/R/H", ts!("tui-hint-library-lists")),
-            ]),
-            Tab::Devices => second.push(("Enter", ts!("tui-hint-play-here"))),
-            Tab::Queue => second.push(("Enter", ts!("tui-hint-skip-to"))),
-            Tab::Home => second.extend([
-                ("Enter", ts!("tui-hint-play")),
-                ("o", ts!("tui-hint-open-album")),
-                ("m/t/d/w", ts!("tui-hint-discover")),
-            ]),
-        }
-    }
-    second.extend([
-        ("f/F", ts!("tui-hint-favorite")),
-        ("c/C", ts!("tui-hint-to-playlist")),
-        ("Tab", ts!("tui-hint-tabs")),
-        ("j/k", ts!("tui-hint-move")),
-        ("L", ts!("tui-hint-language")),
-    ]);
-    [
-        vec![
-            ("space", ts!("tui-hint-play-pause")),
-            ("n", ts!("tui-hint-next")),
-            ("p", ts!("tui-hint-prev")),
-            ("+/-", ts!("tui-hint-volume")),
-            ("←/→", ts!("tui-hint-seek")),
-            ("s", ts!("tui-hint-shuffle")),
-            ("r", ts!("tui-hint-repeat")),
-        ],
-        second,
-    ]
+    // The same table feeds the launcher, so the two cannot disagree.
+    [hint_row(app, 1), hint_row(app, 2)]
 }
 
 /// One line. The key name is reversed and the description is shown normally. Items that do not fit are dropped.

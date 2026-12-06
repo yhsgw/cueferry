@@ -778,76 +778,16 @@ impl App {
 
     /// The actions the launcher offers on the current tab. A row may still do nothing (for example, no track selected), as the key itself would.
     pub fn menu_entries(&self) -> Vec<MenuEntry> {
-        let e = |key, label, code| MenuEntry { key, label, code };
-        let c = KeyCode::Char;
-        let mut v = vec![
-            e("space", ts!("tui-hint-play-pause"), c(' ')),
-            e("n", ts!("tui-hint-next"), c('n')),
-            e("p", ts!("tui-hint-prev"), c('p')),
-            e("+", ts!("tui-hint-volume"), c('+')),
-            e("-", ts!("tui-hint-volume"), c('-')),
-            e("←", ts!("tui-hint-seek"), KeyCode::Left),
-            e("→", ts!("tui-hint-seek"), KeyCode::Right),
-            e("s", ts!("tui-hint-shuffle"), c('s')),
-            e("r", ts!("tui-hint-repeat"), c('r')),
-            e("/", ts!("tui-hint-search"), c('/')),
-        ];
-        if self.can_go_back() {
-            v.push(e("Esc", ts!("tui-hint-back"), KeyCode::Esc));
-        }
-        if self.list_open() {
-            v.extend([
-                e("Enter", ts!("tui-hint-play"), KeyCode::Enter),
-                e("a", ts!("tui-hint-queue"), c('a')),
-                e("P", ts!("tui-hint-play-from-here"), c('P')),
-                e("o", ts!("tui-hint-open"), c('o')),
-            ]);
-            if self.list_view().is_some_and(|l| l.albums.is_some()) {
-                v.push(e("g", ts!("tui-hint-group"), c('g')));
-            }
-        } else {
-            match self.tab {
-                Tab::Search => v.extend([
-                    e("Enter", ts!("tui-hint-play"), KeyCode::Enter),
-                    e("a", ts!("tui-hint-queue"), c('a')),
-                    e("P", ts!("tui-hint-play-from-here"), c('P')),
-                    e("o", ts!("tui-hint-open"), c('o')),
-                    e("]", ts!("tui-menu-kind-next"), c(']')),
-                    e("[", ts!("tui-menu-kind-prev"), c('[')),
-                ]),
-                Tab::Library => v.extend([
-                    e("Enter", ts!("tui-hint-open-play"), KeyCode::Enter),
-                    e("P", ts!("tui-hint-play"), c('P')),
-                    e("A", ts!("tui-opened-saved-albums"), c('A')),
-                    e("R", ts!("tui-opened-followed-artists"), c('R')),
-                    e("H", ts!("tui-opened-recent"), c('H')),
-                ]),
-                Tab::Devices => v.push(e("Enter", ts!("tui-hint-play-here"), KeyCode::Enter)),
-                Tab::Queue => v.push(e("Enter", ts!("tui-hint-skip-to"), KeyCode::Enter)),
-                Tab::Home => v.extend([
-                    e("Enter", ts!("tui-hint-play"), KeyCode::Enter),
-                    e("o", ts!("tui-hint-open-album"), c('o')),
-                    e("m", ts!("tui-hint-mix"), c('m')),
-                    e("t", ts!("tui-hint-top-artists"), c('t')),
-                    e("d", ts!("tui-hint-rediscover"), c('d')),
-                    e("w", ts!("tui-hint-new-releases"), c('w')),
-                ]),
-            }
-        }
-        v.extend([
-            e("f", ts!("tui-hint-favorite"), c('f')),
-            e("F", ts!("tui-menu-favorite-selected"), c('F')),
-            e("c", ts!("tui-hint-to-playlist"), c('c')),
-            e("C", ts!("tui-menu-playlist-selected"), c('C')),
-            e("1", ts!("tui-tab-search"), c('1')),
-            e("2", ts!("tui-tab-queue"), c('2')),
-            e("3", ts!("tui-tab-library"), c('3')),
-            e("4", ts!("tui-tab-devices"), c('4')),
-            e("5", ts!("tui-tab-home"), c('5')),
-            e("L", ts!("tui-hint-language"), c('L')),
-            e("q", ts!("tui-hint-quit"), c('q')),
-        ]);
-        v
+        super::actions::actions(self)
+            .into_iter()
+            .filter_map(|a| {
+                Some(MenuEntry {
+                    key: a.key,
+                    label: a.label,
+                    code: a.press?,
+                })
+            })
+            .collect()
     }
 
     /// What `o` opens for the selected row: a playlist, an album, an artist, or the album of a track.
