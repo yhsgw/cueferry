@@ -559,3 +559,112 @@ async fn a_volume_delta_without_a_known_device_volume_is_refused_not_guessed() {
     assert_eq!(code_of(e), ErrorCode::Unavailable);
     assert_eq!(hits(&server, "PUT", "/me/player/volume").await, 0);
 }
+
+/// The body of the one `PUT /me/player/play` the fake Spotify received (`None` if there was none or more than one).
+async fn the_only_play_body(server: &MockServer) -> Option<Value> {
+    let all = server.received_requests().await.unwrap();
+    let plays: Vec<_> = all
+        .iter()
+        .filter(|r| r.method.as_str() == "PUT" && r.url.path() == "/me/player/play")
+        .collect();
+    (plays.len() == 1).then(|| serde_json::from_slice(&plays[0].body).unwrap())
+}
+
+#[tokio::test]
+async fn a_list_goes_to_another_device_in_one_request_in_order() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    Mock::given(method("PUT"))
+        .and(path("/me/player/play"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    let uris = [
+        "spotify:track:a1",
+        "spotify:track:b2",
+        "spotify:episode:c3",
+        "spotify:track:d4",
+    ];
+    Client::new(env.path.clone())
+        .mutate("playback.play_tracks", json!({"uris": uris}))
+        .await
+        .unwrap();
+    // One request carries every URI, in order. Nothing is queued one by one (that would spend the shared quota).
+    assert_eq!(
+        the_only_play_body(&server).await,
+        Some(json!({"uris": uris}))
+    );
+    assert_eq!(hits(&server, "POST", "/me/player/queue").await, 0);
+}
+
+#[tokio::test]
+async fn a_list_stays_on_soloist_when_it_is_active_and_spends_no_web_api_request() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    let env = start(&server, true, 0).await;
+    // No backend (Soloist) is attached here, so the list cannot be played: Unavailable, not sent elsewhere.
+    let e = Client::new(env.path.clone())
+        .mutate(
+            "playback.play_tracks",
+            json!({"uris": ["spotify:track:a1"]}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(e), ErrorCode::Unavailable);
+    let all = server.received_requests().await.unwrap();
+    assert!(
+        all.iter().all(|r| !r.url.path().starts_with("/me/player")),
+        "{all:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_bad_list_is_refused_before_anything_is_sent_to_another_device() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    let env = start(&server, false, 0).await;
+    let mut c = Client::new(env.path.clone());
+    let too_many: Vec<String> = (0..=cueferry_proto::PLAY_TRACKS_MAX)
+        .map(|i| format!("spotify:track:t{i}"))
+        .collect();
+    for p in [
+        json!({}),
+        json!({"uris": []}),
+        json!({"uris": [7]}),
+        json!({"uris": ["spotify:album:abc"]}),
+        json!({"uris": ["spotify:track:ok", "nope"]}),
+        json!({"uris": too_many}),
+    ] {
+        let e = c
+            .mutate("playback.play_tracks", p.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(e), ErrorCode::BadRequest, "{p}");
+    }
+    assert_eq!(hits(&server, "PUT", "/me/player/play").await, 0);
+}
+
+#[tokio::test]
+async fn spotifys_refusal_of_a_list_is_reported_with_its_kind() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    Mock::given(method("PUT"))
+        .and(path("/me/player/play"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(
+            json!({"error": {"status": 404, "message": "No active device", "reason": "NO_ACTIVE_DEVICE"}}),
+        ))
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    let e = Client::new(env.path.clone())
+        .mutate(
+            "playback.play_tracks",
+            json!({"uris": ["spotify:track:a1"]}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(e), ErrorCode::NoActiveDevice);
+    // The list is sent once and never again by itself.
+    assert_eq!(hits(&server, "PUT", "/me/player/play").await, 1);
+}
