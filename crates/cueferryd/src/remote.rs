@@ -23,18 +23,40 @@ const ERROR_BACKOFF: Duration = Duration::from_secs(10);
 
 /// Turn the response of `GET /me/player` into JSON of the same shape as Soloist's state. `now_ms` is the time it was received.
 /// The position is based on the time it was received, not the server's clock (to avoid the effect of clock skew).
+/// The cover of the playing item: among the valid images the smallest one that is at least 250 px wide
+/// (Spotify gives 640, 300 and 64), else the widest one.
+fn pick_cover(images: &Value) -> Option<String> {
+    let mut valid: Vec<(u64, &str)> = images
+        .as_array()?
+        .iter()
+        .filter_map(|i| Some((i["width"].as_u64().unwrap_or(0), i["url"].as_str()?)))
+        .filter(|(_, url)| cueferry_proto::uri::valid_cover_url(url))
+        .collect();
+    valid.sort_by_key(|(w, _)| *w);
+    valid
+        .iter()
+        .find(|(w, _)| *w >= 250)
+        .or(valid.last())
+        .map(|(_, url)| url.to_string())
+}
+
 pub fn remote_view(player: &Value, now_ms: u64) -> Value {
     let playing = player["is_playing"].as_bool().unwrap_or(false);
     let item = &player["item"];
     let track = item["name"].as_str().map(|name| {
-        json!({
+        let mut t = json!({
             "uri": item["uri"].as_str().unwrap_or(""),
             "name": name,
             "artists": item["artists"].as_array().map(|a| a.iter()
                 .filter_map(|x| x["name"].as_str()).collect::<Vec<_>>()).unwrap_or_default(),
             "album": item["album"]["name"].as_str(),
             "duration_ms": item["duration_ms"].as_u64().unwrap_or(0),
-        })
+        });
+        // The queue does not carry covers; the field is left out when there is none.
+        if let Some(url) = pick_cover(&item["album"]["images"]) {
+            t["cover_url"] = json!(url);
+        }
+        t
     });
     json!({
         "connected": true,
@@ -237,6 +259,59 @@ mod tests {
                      "artists": [{"name": "Origa"}, {"name": "B"}],
                      "album": {"name": "OST"}}
         })
+    }
+
+    const IMG_640: &str = "https://i.scdn.co/image/ab67616d0000b273aaaaaaaaaaaaaaaaaaaaaaaa";
+    const IMG_300: &str = "https://i.scdn.co/image/ab67616d00001e02bbbbbbbbbbbbbbbbbbbbbbbb";
+    const IMG_64: &str = "https://i.scdn.co/image/ab67616d00004851cccccccccccccccccccccccc";
+
+    fn with_images(images: Value) -> Value {
+        let mut p = player();
+        p["item"]["album"]["images"] = images;
+        p
+    }
+
+    #[test]
+    fn the_cover_is_the_smallest_valid_image_of_at_least_250_px_else_the_widest() {
+        let img = |w: u64, u: &str| json!({"width": w, "height": w, "url": u});
+        let v = remote_view(
+            &with_images(json!([
+                img(640, IMG_640),
+                img(300, IMG_300),
+                img(64, IMG_64)
+            ])),
+            1,
+        );
+        assert_eq!(v["track"]["cover_url"], IMG_300);
+        let small = remote_view(&with_images(json!([img(64, IMG_64), img(200, IMG_300)])), 1);
+        assert_eq!(
+            small["track"]["cover_url"], IMG_300,
+            "the widest when none reaches 250"
+        );
+        let bad = remote_view(
+            &with_images(json!([
+                img(300, "https://evil.example/a.jpg"),
+                img(640, IMG_640)
+            ])),
+            1,
+        );
+        assert_eq!(
+            bad["track"]["cover_url"], IMG_640,
+            "an invalid URL is skipped"
+        );
+    }
+
+    #[test]
+    fn no_images_means_no_field_and_the_queue_never_has_one() {
+        let v = remote_view(&player(), 1);
+        assert!(v["track"].get("cover_url").is_none(), "{v}");
+        let none = remote_view(&with_images(json!([])), 1);
+        assert!(none["track"].get("cover_url").is_none());
+        let q = queue_view(&json!({"queue": [{"uri": "spotify:track:3X", "name": "n",
+            "album": {"name": "A", "images": [{"width": 300, "url": IMG_300}]}}]}));
+        assert!(q[0].get("cover_url").is_none(), "{q}");
+        let idle = remote_view(&json!({"device": {"name": "Echo"}, "item": null}), 1);
+        assert!(idle["track"].is_null());
     }
 
     #[test]

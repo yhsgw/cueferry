@@ -513,3 +513,89 @@ async fn a_backend_that_closes_immediately_does_not_cause_a_reconnect_storm() {
     let n = accepts.load(std::sync::atomic::Ordering::SeqCst);
     assert!(n <= 8, "too many reconnects: {n} in 2 seconds");
 }
+
+// ---- cover ----
+
+const COVER_L: &str = "https://i.scdn.co/image/ab67616d00001e02aaaaaaaaaaaaaaaaaaaaaaaa";
+const COVER_D: &str = "https://i.scdn.co/image/ab67616d00004851bbbbbbbbbbbbbbbbbbbbbbbb";
+const COVER_X: &str = "https://i.scdn.co/image/ab67616d0000b273cccccccccccccccccccccccc";
+
+fn with_cover(mut it: Value, covers: Value) -> Value {
+    it["decorations"]["visual_identity"] = json!({ "cover": covers });
+    it
+}
+
+fn track_cover(it: Value) -> Option<String> {
+    let mut ev = snapshot();
+    ev["item"] = it;
+    let mut s = PlaybackState::default();
+    s.apply(&ev);
+    s.track.and_then(|t| t.cover_url)
+}
+
+#[test]
+fn the_cover_of_the_playing_track_prefers_large_then_default_then_xlarge_then_small() {
+    let base = || item("a", "spotify:track:1", &["x"], "o", 1);
+    let c = |size: &str, url: &str| json!({"size": size, "url": url});
+    let all = json!([
+        c("small", COVER_D),
+        c("xlarge", COVER_X),
+        c("default", COVER_D),
+        c("large", COVER_L)
+    ]);
+    assert_eq!(
+        track_cover(with_cover(base(), all)).as_deref(),
+        Some(COVER_L)
+    );
+    let no_large = json!([c("xlarge", COVER_X), c("default", COVER_D)]);
+    assert_eq!(
+        track_cover(with_cover(base(), no_large)).as_deref(),
+        Some(COVER_D)
+    );
+    let only_xl = json!([c("small", COVER_D), c("xlarge", COVER_X)]);
+    assert_eq!(
+        track_cover(with_cover(base(), only_xl)).as_deref(),
+        Some(COVER_X)
+    );
+    let unknown = json!([c("huge", COVER_X)]);
+    assert_eq!(
+        track_cover(with_cover(base(), unknown)).as_deref(),
+        Some(COVER_X)
+    );
+}
+
+#[test]
+fn a_missing_or_invalid_cover_gives_none_and_an_invalid_preferred_one_does_not_hide_a_valid_one() {
+    let base = || item("a", "spotify:track:1", &["x"], "o", 1);
+    assert_eq!(track_cover(base()), None);
+    assert_eq!(track_cover(with_cover(base(), json!([]))), None);
+    let bad = json!([{"size": "large", "url": "https://evil.example/x.jpg"}]);
+    assert_eq!(track_cover(with_cover(base(), bad)), None);
+    let mixed = json!([
+        {"size": "large", "url": "http://i.scdn.co/image/ab67616d00001e02aaaaaaaa"},
+        {"size": "default", "url": COVER_D},
+        {"size": "small"},
+    ]);
+    assert_eq!(
+        track_cover(with_cover(base(), mixed)).as_deref(),
+        Some(COVER_D)
+    );
+}
+
+#[test]
+fn the_queue_does_not_carry_covers_and_a_state_without_one_leaves_the_field_out() {
+    let mut ev = json!({"type": "queue_changed", "upcoming": []});
+    let q = |c| with_cover(item("n", "spotify:track:2", &["y"], "o", 1), c);
+    ev["upcoming"] = json!([{"item": q(json!([{"size": "large", "url": COVER_L}]))}]);
+    let mut ps = PlaybackState::default();
+    ps.apply(&ev);
+    assert!(
+        ps.queue.iter().all(|t| t.cover_url.is_none()),
+        "{:?}",
+        ps.queue
+    );
+    let mut s = PlaybackState::default();
+    s.apply(&snapshot());
+    let v = serde_json::to_value(&s).unwrap();
+    assert!(v["track"].get("cover_url").is_none(), "{v}");
+}

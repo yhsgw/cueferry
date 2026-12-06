@@ -199,6 +199,46 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         Ok(json!(page.map_err(map_api_error)?))
     }
 
+    /// The cover of the track that is playing now, as a small RGB image (base64). The URL is read from the merged
+    /// playback state, never from the request, so a caller cannot make the daemon fetch anything else. Only the
+    /// last cover is kept, and the fetches are one at a time (the lock is held while one runs).
+    pub(super) async fn cover_current(&self) -> Result<Value, HandlerError> {
+        use base64::Engine as _;
+        let url = self
+            .hub
+            .as_ref()
+            .and_then(|h| {
+                h.snapshot().2["track"]["cover_url"]
+                    .as_str()
+                    .map(str::to_string)
+            })
+            .filter(|u| cueferry_proto::uri::valid_cover_url(u))
+            .ok_or_else(|| (ErrorCode::NotFound, ts!("daemon-no-cover").to_string()))?;
+        let mut cache = self.cover.lock().await;
+        if cache.as_ref().is_none_or(|(u, _)| *u != url) {
+            let fetched = match &self.cover_fetch {
+                Some(f) => f(url.clone()).await,
+                None => cueferry_core::cover::fetch_cover(&url).await,
+            };
+            let image = fetched.map_err(|e| {
+                (
+                    ErrorCode::Unavailable,
+                    t!("daemon-cover-failed", reason = format!("{e:?}")),
+                )
+            })?;
+            *cache = Some((url.clone(), image));
+        }
+        let (_, image) = cache
+            .as_ref()
+            .ok_or_else(|| (ErrorCode::Internal, ts!("daemon-no-cover").to_string()))?;
+        Ok(json!({
+            "url": url,
+            "width": image.width,
+            "height": image.height,
+            "data": base64::engine::general_purpose::STANDARD.encode(&image.rgb),
+        }))
+    }
+
     pub(super) async fn library_save(&self, p: &Value) -> Result<Value, HandlerError> {
         self.api()?
             .library_save(&uris_param(p)?)
