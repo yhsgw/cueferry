@@ -134,10 +134,10 @@ async fn items_of_a_non_owned_playlist_explain_the_restriction() {
     );
     // Not a missing permission (scope) but a Spotify rule. Use a dedicated code, and do not show the log-in-again hint.
     assert_eq!(code, ErrorCode::ContentUnavailable);
-    assert!(msg.contains("所有") || msg.contains("共同編集"), "{msg}");
+    assert!(msg.contains("collaborate"), "{msg}");
     assert!(
         msg.contains("cueferry play spotify:playlist:other"),
-        "再生はできることを案内する: {msg}"
+        "points out that it can still be played: {msg}"
     );
 }
 
@@ -160,7 +160,7 @@ async fn a_scope_error_on_playlist_items_stays_forbidden() {
     assert_eq!(
         code,
         ErrorCode::Forbidden,
-        "スコープ不足は、再ログインで直る"
+        "a missing scope is fixed by logging in again"
     );
 }
 
@@ -222,7 +222,7 @@ async fn playlist_list_still_works_when_the_user_lookup_fails() {
     assert_eq!(v["items"][0]["name"], "pl-p1");
     assert!(
         v["items"][0]["readable"].is_null(),
-        "判定できないときは null"
+        "null when it cannot be determined"
     );
 }
 
@@ -485,7 +485,7 @@ async fn device_use_picks_the_usable_one_among_same_named_devices_and_refuses_am
             .unwrap_err(),
     );
     assert_eq!(code, ErrorCode::BadRequest);
-    assert!(msg.contains("複数"), "{msg}");
+    assert!(msg.contains("Multiple"), "{msg}");
     let (code, _) = code_of(
         c.mutate("device.use", json!({"name": "Locked"}))
             .await

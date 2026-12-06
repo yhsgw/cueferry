@@ -212,7 +212,7 @@ async fn queue_add_confirms() {
     let env = start(&server, true).await;
     let o = cueferry(&env.socket, &["queue", "add", "spotify:track:2U"]).await;
     assert_eq!(o.code, 0, "{}", o.stderr);
-    assert!(o.stdout.contains("追加"), "{}", o.stdout);
+    assert!(o.stdout.contains("Added"), "{}", o.stdout);
     let o = cueferry(&env.socket, &["--json", "queue", "add", "spotify:track:2U"]).await;
     assert_eq!(
         serde_json::from_str::<Value>(&o.stdout).unwrap()["ok"],
@@ -235,7 +235,7 @@ async fn failures_use_distinct_exit_codes_and_helpful_messages() {
         o.code,
         cueferry_proto::ErrorCode::NoActiveDevice.exit_code()
     );
-    assert!(o.stderr.contains("デバイス"), "{}", o.stderr);
+    assert!(o.stderr.contains("device"), "{}", o.stderr);
     assert!(o.stdout.is_empty());
 }
 
@@ -335,7 +335,7 @@ async fn login_opens_the_browser_and_waits_for_completion() {
     });
     let o = cueferry_with_opener(&env.socket, &["login"], opener).await;
     assert_eq!(o.code, 0, "{}", o.stderr);
-    assert!(o.stdout.contains("ログインしました"), "{}", o.stdout);
+    assert!(o.stdout.contains("Logged in"), "{}", o.stdout);
     assert!(!o.stdout.contains("client_id") && !o.stdout.contains("accounts.spotify.com"));
     let o = cueferry(&env.socket, &["status"]).await;
     assert_eq!(o.code, 0);
@@ -557,21 +557,17 @@ async fn playlist_list_and_show_print_names_ids_and_original_positions() {
             .unwrap()
             .to_string()
     };
-    assert!(
-        line("followed").contains("中身は読めません"),
-        "{}",
-        o.stdout
-    );
-    assert!(!line("mix").contains("中身は読めません"));
-    assert!(!line("shared").contains("中身は読めません"));
-    assert!(!line("unknown").contains("中身は読めません"));
+    assert!(line("followed").contains("not readable"), "{}", o.stdout);
+    assert!(!line("mix").contains("not readable"));
+    assert!(!line("shared").contains("not readable"));
+    assert!(!line("unknown").contains("not readable"));
     assert!(
         o.stdout.contains("mix") && o.stdout.contains("p1") && o.stdout.contains("3"),
         "{}",
         o.stdout
     );
     assert!(
-        o.stdout.contains("非公開") && o.stdout.contains("公開"),
+        o.stdout.contains("private") && o.stdout.contains("public"),
         "{}",
         o.stdout
     );
@@ -586,7 +582,7 @@ async fn playlist_list_and_show_print_names_ids_and_original_positions() {
     let o = cueferry(&socket, &["playlist", "show", "p1"]).await;
     assert!(o.stdout.contains("1. a"), "{}", o.stdout);
     assert!(o.stdout.contains("4. d"), "{}", o.stdout);
-    assert!(o.stdout.contains("全 4 件"), "{}", o.stdout);
+    assert!(o.stdout.contains("4 in total"), "{}", o.stdout);
     task.abort();
 }
 
@@ -688,7 +684,7 @@ async fn playlist_create_requires_an_explicit_visibility() {
     assert!(calls(&log).is_empty());
     let o = cueferry(&socket, &["playlist", "create", "x", "--private"]).await;
     assert_eq!(o.code, 0, "{}", o.stderr);
-    assert!(o.stdout.contains("非公開"), "{}", o.stdout);
+    assert!(o.stdout.contains("private"), "{}", o.stdout);
     let o = cueferry(
         &socket,
         &["playlist", "create", "y", "--public", "--description", "d"],
@@ -781,16 +777,10 @@ async fn doctor_prints_a_checklist_and_warns_when_soloist_expires_soon() {
     let (_b, socket, _log, task) = recorder_with(status_json("soon", 9)).await;
     let o = cueferry(&socket, &["doctor"]).await;
     assert_eq!(o.code, 0, "{}", o.stderr);
-    for want in [
-        "cueferryd",
-        "ログイン",
-        "cueferry-soloist",
-        "2027-02-25",
-        "9",
-    ] {
+    for want in ["cueferryd", "Login", "cueferry-soloist", "2027-02-25", "9"] {
         assert!(o.stdout.contains(want), "{want}: {}", o.stdout);
     }
-    assert!(o.stdout.contains("警告"), "{}", o.stdout);
+    assert!(o.stdout.contains("warning"), "{}", o.stdout);
     task.abort();
 }
 
@@ -799,7 +789,7 @@ async fn doctor_reports_expired_and_problems_with_a_non_zero_exit() {
     let (_b, socket, _log, task) = recorder_with(status_json("expired", -3)).await;
     let o = cueferry(&socket, &["doctor"]).await;
     assert_ne!(o.code, 0);
-    assert!(o.stdout.contains("失効"), "{}", o.stdout);
+    assert!(o.stdout.contains("expired"), "{}", o.stdout);
     task.abort();
 
     let mut st = status_json("ok", 80);
@@ -808,8 +798,8 @@ async fn doctor_reports_expired_and_problems_with_a_non_zero_exit() {
     let (_b, socket, _log, task) = recorder_with(st).await;
     let o = cueferry(&socket, &["doctor"]).await;
     assert_ne!(o.code, 0);
-    assert!(o.stdout.contains("未ログイン"), "{}", o.stdout);
-    assert!(o.stdout.contains("未接続"), "{}", o.stdout);
+    assert!(o.stdout.contains("not logged in"), "{}", o.stdout);
+    assert!(o.stdout.contains("not connected"), "{}", o.stdout);
     task.abort();
 }
 
@@ -818,7 +808,7 @@ async fn doctor_when_everything_is_fine_exits_zero_and_json_passes_through() {
     let (_b, socket, _log, task) = recorder_with(status_json("ok", 80)).await;
     let o = cueferry(&socket, &["doctor"]).await;
     assert_eq!(o.code, 0);
-    assert!(!o.stdout.contains("警告"), "{}", o.stdout);
+    assert!(!o.stdout.contains("warning"), "{}", o.stdout);
     let o = cueferry(&socket, &["--json", "doctor"]).await;
     assert_eq!(
         serde_json::from_str::<Value>(&o.stdout).unwrap()["generation"],
@@ -940,7 +930,7 @@ async fn doctor_warns_about_loose_permissions_and_a_leftover_api_key_without_fai
     assert!(o.stdout.contains("644"), "{}", o.stdout);
     assert!(o.stdout.contains("chmod 600"), "{}", o.stdout);
     assert!(o.stdout.contains("api_key.txt"), "{}", o.stdout);
-    assert!(o.stdout.contains("削除"), "{}", o.stdout);
+    assert!(o.stdout.contains("deleted"), "{}", o.stdout);
     assert!(!o.stdout.contains("dummy-key"), "{}", o.stdout);
     task.abort();
 }
@@ -981,9 +971,9 @@ async fn completions_are_generated_for_each_shell() {
 #[tokio::test]
 async fn doctor_shows_the_supervised_soloist_process_state() {
     for (state, want, code_zero) in [
-        ("running", "管理", true),
-        ("restarting", "再起動", true),
-        ("expired", "失効", false),
+        ("running", "managed", true),
+        ("restarting", "restart", true),
+        ("expired", "expired", false),
     ] {
         let mut st = status_json("ok", 80);
         st["supervisor"] = json!(state);
@@ -999,20 +989,16 @@ async fn doctor_shows_the_supervised_soloist_process_state() {
 async fn doctor_does_not_blame_the_login_for_an_auth_outage_and_shows_the_spawn_error() {
     let mut st = status_json("ok", 80);
     st["logged_in"] = Value::Null;
-    st["auth_problem"] = json!("Spotify の認証サーバーに届きません");
+    st["auth_problem"] = json!("Cannot reach the Spotify auth server");
     st["supervisor"] = json!("restarting");
-    st["supervisor_error"] = json!("実行ファイルが見つかりません");
+    st["supervisor_error"] = json!("executable not found");
     let (_b, socket, _log, task) = recorder_with(st).await;
     let o = cueferry(&socket, &["doctor"]).await;
     assert_ne!(o.code, 0);
-    assert!(!o.stdout.contains("未ログイン"), "{}", o.stdout);
-    assert!(o.stdout.contains("確認できません"), "{}", o.stdout);
-    assert!(o.stdout.contains("認証サーバー"), "{}", o.stdout);
-    assert!(
-        o.stdout.contains("実行ファイルが見つかりません"),
-        "{}",
-        o.stdout
-    );
+    assert!(!o.stdout.contains("not logged in"), "{}", o.stdout);
+    assert!(o.stdout.contains("cannot determine"), "{}", o.stdout);
+    assert!(o.stdout.contains("auth server"), "{}", o.stdout);
+    assert!(o.stdout.contains("executable not found"), "{}", o.stdout);
     task.abort();
 }
 
@@ -1023,7 +1009,7 @@ async fn doctor_notes_an_externally_started_soloist() {
     let (_b, socket, _log, task) = recorder_with(st).await;
     let o = cueferry(&socket, &["doctor"]).await;
     assert_eq!(o.code, 0, "{}", o.stdout);
-    assert!(o.stdout.contains("別に起動"), "{}", o.stdout);
+    assert!(o.stdout.contains("another Soloist"), "{}", o.stdout);
     task.abort();
 }
 
@@ -1051,7 +1037,7 @@ async fn showing_a_playlist_that_is_not_readable_points_to_playing_it_not_to_log
     );
     assert!(
         !o.stderr.contains("cueferry login"),
-        "再ログインは無関係: {}",
+        "a re-login is irrelevant: {}",
         o.stderr
     );
     let j = cueferry(&env.socket, &["--json", "playlist", "show", "other"]).await;

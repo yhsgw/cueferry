@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(
             e.level(cutoff),
             Level::Expired,
-            "失効の時刻を過ぎたら、期限切れ"
+            "expired once the expiry time has passed"
         );
         // The date for display stays build date + 90 days.
         assert_eq!(e.date, (2027, 2, 25));

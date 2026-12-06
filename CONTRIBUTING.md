@@ -33,6 +33,7 @@ Please have a native speaker review a translation before sending it.
 ## Code
 
 - Write the tests first, and run `cargo test --workspace`, `cargo clippy --workspace --all-targets` and `cargo fmt --check`.
+- Write tests in English. `.cargo/config.toml` pins the display language of the tests to English, so assert on a stable part of the English message (for example `contains("not readable")`), not on a whole sentence. Use another language only to test that language: select it in the test (`with_lang(Lang::JA, ...)`), and keep the Japanese text to what the test is about (a translation, or the width of full-width characters).
 - In code, never write a user-facing string directly: add a key to `locales/en/cueferry.ftl` (and to `ja` if you can) and use `t!("key", name = value)` (a `String`), `ts!("key")` (a `&'static str`, for a message without values), or `t_in!(lang, "key", ...)` (in a given language). The tests fail if a key used in code is missing from English, or if an English key is unused.
 
 ## Adding a TUI action

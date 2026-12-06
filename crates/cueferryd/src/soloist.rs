@@ -574,7 +574,7 @@ mod tests {
         s.apply(&json!({"type": "volume_changed", "volume": 10}));
         assert!(
             !s.apply(&json!({"type": "volume_changed", "volume": 10})),
-            "同じ値は変更なし"
+            "the same value is not a change"
         );
     }
 
@@ -849,7 +849,7 @@ mod tests {
         h.command("pause", json!({})).await.unwrap();
         assert!(
             started.elapsed() >= Duration::from_millis(250),
-            "別コマンドの結果で完了した"
+            "completed by the result of another command"
         );
     }
 
@@ -884,7 +884,7 @@ mod tests {
         }
         assert!(
             f.accepts.load(std::sync::atomic::Ordering::SeqCst) >= 2,
-            "再接続していない"
+            "did not reconnect"
         );
         h.command("pause", json!({})).await.unwrap();
     }

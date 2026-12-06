@@ -289,7 +289,7 @@ async fn a_failure_while_queueing_stops_and_says_how_far_it_got() {
         .await
         .unwrap_err();
     let (_, msg) = code_of(e);
-    assert!(msg.contains("途中"), "{msg}");
+    assert!(msg.contains("queued"), "{msg}");
     // Played the first, queued the second, the third failed, the fourth is not sent.
     assert_eq!(
         fake.sent(),

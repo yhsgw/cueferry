@@ -1,4 +1,5 @@
-# Many tests assert the Japanese messages, so pin the display language to Japanese.
-# An CUEFERRY_LANG already set in the environment takes precedence.
+# Pin the display language of the tests to English, so that they do not depend on the
+# developer's locale or saved setting. A test that needs another language selects it itself
+# (`with_lang(Lang::JA, ...)`). A CUEFERRY_LANG already set in the environment takes precedence.
 [env]
-CUEFERRY_LANG = "ja"
+CUEFERRY_LANG = "en"

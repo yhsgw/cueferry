@@ -325,7 +325,7 @@ async fn the_remote_state_is_polled_only_while_someone_is_watching() {
     assert_eq!(
         hits(&server, "GET", "/me/player").await,
         0,
-        "誰も見ていない"
+        "nobody is watching"
     );
     // When a subscriber (such as the TUI) appears, start fetching.
     let _sub = env.out.subscribe();
@@ -456,7 +456,7 @@ async fn skip_to_on_another_device_stops_at_the_first_failure() {
         .await
         .unwrap_err();
     match e {
-        ClientError::Server(b) => assert!(b.message.contains("途中"), "{}", b.message),
+        ClientError::Server(b) => assert!(b.message.contains("stopped after"), "{}", b.message),
         e => panic!("{e:?}"),
     }
     assert_eq!(hits(&server, "POST", "/me/player/next").await, 2);

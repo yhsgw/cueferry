@@ -287,7 +287,7 @@ mod tests {
         };
         assert!(
             wait_for(|| counted() >= 3).await,
-            "再起動されない: {}",
+            "not restarted: {}",
             counted()
         );
         assert!(matches!(
@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&log).unwrap().lines().count(),
             1,
-            "再起動された"
+            "restarted"
         );
         assert_eq!(sup.state(), State::Expired);
     }
@@ -345,7 +345,7 @@ mod tests {
         sup.stop().await;
         assert!(
             wait_for(|| !std::path::Path::new(&proc).exists()).await,
-            "子プロセスが残った"
+            "a child process was left behind"
         );
     }
 
@@ -371,7 +371,7 @@ mod tests {
         drop(sup);
         assert!(
             wait_for(|| !std::path::Path::new(&proc).exists()).await,
-            "子プロセスが残った"
+            "a child process was left behind"
         );
     }
 
@@ -423,10 +423,7 @@ mod tests {
         let sup = Supervisor::spawn(config(dir.path().join("nope"), dir.path().join("data")));
         assert!(wait_for(|| sup.last_error().is_some()).await);
         let e = sup.last_error().unwrap();
-        assert!(
-            e.contains("見つかりません") || e.contains("No such file"),
-            "{e}"
-        );
+        assert!(e.contains("not found"), "{e}");
         sup.stop().await;
     }
 

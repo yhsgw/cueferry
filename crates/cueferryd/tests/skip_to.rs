@@ -262,7 +262,7 @@ async fn a_changed_queue_is_refused_without_sending_anything() {
         .unwrap_err();
     let (code, msg) = code_of(e);
     assert_eq!(code, ErrorCode::NotFound);
-    assert!(msg.contains("キュー"), "{msg}");
+    assert!(msg.contains("queue"), "{msg}");
     // A row beyond the end of the queue.
     let e = c
         .mutate(
@@ -314,7 +314,7 @@ async fn a_failure_midway_stops_and_says_how_far_it_got() {
         .await
         .unwrap_err();
     let (_, msg) = code_of(e);
-    assert!(msg.contains("途中"), "{msg}");
+    assert!(msg.contains("stopped after"), "{msg}");
     assert!(msg.contains('1'), "how many were done: {msg}");
     assert_eq!(fake.skips(), 2, "nothing is sent after the failed one");
 }

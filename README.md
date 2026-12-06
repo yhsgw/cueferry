@@ -144,7 +144,7 @@ cargo fmt --check
 scripts/test-install.sh   # tests for the install script
 scripts/test-uninstall.sh # tests for the uninstall script
 ```
-Many tests assert Japanese messages, so `.cargo/config.toml` sets `CUEFERRY_LANG=ja` for cargo.
+The tests run in English: `.cargo/config.toml` sets `CUEFERRY_LANG=en` for cargo, so they do not depend on your locale or saved setting.
 
 ## License
 MIT (`LICENSE`). It covers only the code in this repository. **Soloist is not included and cannot be redistributed** (each user obtains it and accepts its terms). Each user also registers their own Spotify Client ID. Spotify's trademarks and terms are outside this license.

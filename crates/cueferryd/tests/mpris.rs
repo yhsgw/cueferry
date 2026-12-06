@@ -122,7 +122,7 @@ async fn methods_are_forwarded_as_ipc_calls() {
     assert_eq!(
         last_call(&e.calls).0,
         "playback.pause",
-        "再生中なら一時停止"
+        "pauses when playing"
     );
     e.proxy.call_method("Next", &()).await.unwrap();
     assert_eq!(last_call(&e.calls).0, "playback.next");
@@ -221,7 +221,7 @@ async fn a_slow_setter_does_not_block_other_reads_or_updates() {
     assert_eq!(status, "Playing");
     assert!(
         started.elapsed() < Duration::from_millis(400),
-        "読み取りが、設定の完了を待った: {:?}",
+        "the read waited for the setup to finish: {:?}",
         started.elapsed()
     );
     // State updates (notifications) do not stall either.
@@ -258,7 +258,7 @@ async fn blocking_zbus_works_inside_the_tokio_runtime() {
     let r = tokio::spawn(async { zbus::blocking::Connection::session().is_ok() }).await;
     assert!(
         r.is_ok(),
-        "tokio のランタイム内で、blocking の接続がパニックした"
+        "the blocking connection panicked inside the tokio runtime"
     );
 }
 
@@ -282,6 +282,6 @@ async fn seeked_is_emitted_only_for_a_position_jump_with_the_same_status() {
     let pos: i64 = msg.body().deserialize().unwrap();
     assert!(
         (149_000_000..=151_000_000).contains(&pos),
-        "最初の信号は、2回目の更新(150秒)のもの: {pos}"
+        "the first signal is from the second update (150 s): {pos}"
     );
 }

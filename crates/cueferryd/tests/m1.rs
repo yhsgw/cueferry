@@ -201,7 +201,7 @@ async fn restart_is_detected_by_generation_and_requires_a_new_snapshot() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(
         path.exists(),
-        "残存ソケットの回収を検証するため、残っている必要がある"
+        "the stale socket must remain, to test that it is reclaimed"
     );
     let d2 = start_daemon(base.path(), 2, mgr).await;
 

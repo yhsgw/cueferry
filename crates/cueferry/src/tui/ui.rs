@@ -572,15 +572,15 @@ mod tests {
         ]);
         let s = render(&a, 100, 20);
         let line = |n: &str| s.lines().find(|l| l.contains(n)).unwrap().to_string();
-        assert!(line("followed").contains("再生のみ"), "{s}");
-        assert!(!line("own").contains("再生のみ"), "{s}");
+        assert!(line("followed").contains("play only"), "{s}");
+        assert!(!line("own").contains("play only"), "{s}");
     }
 
     #[test]
     fn the_search_tab_shows_the_kinds_and_marks_the_selected_one() {
         let mut a = app();
         let s = render(&a, 100, 20);
-        for label in ["曲", "アルバム", "アーティスト", "プレイリスト"] {
+        for label in ["Tracks", "Albums", "Artists", "Playlists"] {
             assert!(s.contains(label), "{label}\n{s}");
         }
         a.kind = Kind::Album;
@@ -593,7 +593,7 @@ mod tests {
             .filter(|x| buf[(*x, y)].modifier.contains(Modifier::REVERSED))
             .map(|x| buf[(x, y)].symbol().to_string())
             .collect();
-        assert_eq!(marked.trim(), "アルバム");
+        assert_eq!(marked.trim(), "Albums");
     }
 
     #[test]
@@ -604,9 +604,9 @@ mod tests {
         assert!(s.contains("Origa, B — OST"));
         assert!(s.contains("1:00 / 3:20"), "{s}");
         assert!(s.contains("▶"));
-        assert!(s.contains("音量 40%"));
-        assert!(s.contains("シャッフル:オン"));
-        assert!(s.contains("リピート:コンテキスト"));
+        assert!(s.contains("Volume 40%"));
+        assert!(s.contains("Shuffle: on"));
+        assert!(s.contains("Repeat: context"));
         assert!(s.contains("[cueferry-soloist]"));
     }
 
@@ -617,9 +617,9 @@ mod tests {
         assert!(render(&a, 90, 20).contains("⏸"));
         let empty = App::new();
         let s = render(&empty, 90, 20);
-        assert!(s.contains("再生していません"), "{s}");
+        assert!(s.contains("not playing"), "{s}");
         assert!(
-            s.contains("[切断]"),
+            s.contains("[Disconnected]"),
             "the initial state is not connected: {s}"
         );
     }
@@ -629,15 +629,15 @@ mod tests {
         let mut a = app();
         a.link = Link::Disconnected;
         let s = render(&a, 90, 20);
-        assert!(s.contains("[切断]"), "{s}");
-        assert!(s.contains("古い情報"));
+        assert!(s.contains("[Disconnected]"), "{s}");
+        assert!(s.contains("stale"));
     }
 
     #[test]
     fn backend_down_is_shown_separately() {
         let mut a = app();
         a.view.backend_connected = false;
-        assert!(render(&a, 90, 20).contains("[Soloist 未接続]"));
+        assert!(render(&a, 90, 20).contains("[Soloist not connected]"));
     }
 
     #[test]
@@ -681,7 +681,7 @@ mod tests {
         let s = render(&a, 90, 20);
         assert!(s.contains("next one — C"), "{s}");
         a.view.queue.clear();
-        assert!(render(&a, 90, 20).contains("キューは空です"));
+        assert!(render(&a, 90, 20).contains("The queue is empty"));
     }
 
     #[test]
@@ -690,10 +690,10 @@ mod tests {
         a.tab = Tab::Queue;
         let s = render(&a, 160, 20);
         assert!(s.contains("Enter"), "{s}");
-        assert!(s.contains("この曲まで進めて再生"), "{s}");
+        assert!(s.contains("Skip to this"), "{s}");
         // The other tabs do not show it.
         a.tab = Tab::Search;
-        assert!(!render(&a, 160, 20).contains("この曲まで進めて再生"));
+        assert!(!render(&a, 160, 20).contains("Skip to this"));
     }
 
     #[test]
@@ -707,14 +707,14 @@ mod tests {
     #[test]
     fn messages_are_shown_above_the_key_help_which_stays() {
         let mut a = app();
-        a.message = Some("キューに追加しました".into());
+        a.message = Some("Added to the queue".into());
         let s = render(&a, 120, 20);
         let rows: Vec<&str> = s.lines().collect();
         let msg = rows
             .iter()
-            .position(|l| l.contains("キューに追加しました"))
+            .position(|l| l.contains("Added to the queue"))
             .unwrap();
-        let help = rows.iter().position(|l| l.contains("q 終了")).unwrap();
+        let help = rows.iter().position(|l| l.contains("q Quit")).unwrap();
         assert!(msg < help, "the message is above the key hints: {s}");
         assert_eq!(
             rows.len() - 1,
@@ -735,12 +735,12 @@ mod tests {
         let s = render(&app(), 120, 20);
         let help = last_rows(&s, 2);
         for want in [
-            "space 再生/停止",
-            "n 次の曲",
-            "+/- 音量",
-            "←/→ シーク",
-            "q 終了",
-            "/ 検索",
+            "space Play/Pause",
+            "n Next",
+            "+/- Volume",
+            "←/→ Seek",
+            "q Quit",
+            "/ Search",
         ] {
             assert!(help.contains(want), "{want}\n{s}");
         }
@@ -751,24 +751,27 @@ mod tests {
         let mut a = app();
         let search = last_rows(&render(&a, 140, 20), 2);
         assert!(
-            search.contains("[ ] 種別") && search.contains("a キュー追加"),
+            search.contains("[ ] Kind") && search.contains("a Queue"),
             "{search}"
         );
-        assert!(!search.contains("P 再生"), "{search}");
+        // On the Search tab, `P` plays from the cursor; it is the Library's plain `P Play` that differs.
+        assert!(search.contains("P Play from here"), "{search}");
         a.tab = Tab::Library;
         let lib = last_rows(&render(&a, 140, 20), 2);
         assert!(
-            lib.contains("P 再生") && lib.contains("Enter 開く/再生"),
+            lib.contains("P Play")
+                && !lib.contains("P Play from here")
+                && lib.contains("Enter Open/Play"),
             "{lib}"
         );
         assert!(
-            !lib.contains("[ ] 種別") && !lib.contains("a キュー追加"),
+            !lib.contains("[ ] Kind") && !lib.contains("a Queue"),
             "{lib}"
         );
         a.tab = Tab::Queue;
         let q = last_rows(&render(&a, 140, 20), 2);
-        assert!(!q.contains("a キュー追加") && !q.contains("P 再生"), "{q}");
-        assert!(q.contains("q 終了"), "{q}");
+        assert!(!q.contains("a Queue") && !q.contains("P Play"), "{q}");
+        assert!(q.contains("q Quit"), "{q}");
     }
 
     #[test]
@@ -779,15 +782,15 @@ mod tests {
         let s = render(&a, 120, 20);
         let help = last_rows(&s, 2);
         for want in [
-            "Enter 確定",
-            "Esc 取消",
-            "Tab 種別",
-            "↑↓ 選択",
-            "Ctrl-C 終了",
+            "Enter Confirm",
+            "Esc Cancel",
+            "Tab Kind",
+            "↑↓ Select",
+            "Ctrl-C Quit",
         ] {
             assert!(help.contains(want), "{want}\n{s}");
         }
-        assert!(!help.contains("space 再生/停止"), "{help}");
+        assert!(!help.contains("space Play/Pause"), "{help}");
         assert!(
             s.contains("/x"),
             "the input field stays above the hints: {s}"
@@ -808,7 +811,7 @@ mod tests {
         // Only the key names are reversed; the descriptions are not.
         assert!(marked.contains('q') && marked.contains('/'), "{marked:?}");
         assert!(
-            !marked.contains("終了") && !marked.contains("検索"),
+            !marked.contains("Quit") && !marked.contains("Search"),
             "{marked:?}"
         );
     }
@@ -819,13 +822,13 @@ mod tests {
         for w in [20u16, 30, 40, 60] {
             let s = render(&a, w, 20);
             assert!(
-                last_rows(&s, 2).contains("q 終了"),
-                "幅{w}で終了が消えた\n{s}"
+                last_rows(&s, 2).contains("q Quit"),
+                "quit disappeared at width {w}\n{s}"
             );
             for l in s.lines() {
                 assert!(
                     Span::raw(l.to_string()).width() <= w as usize,
-                    "幅{w}を超えた: {l}"
+                    "exceeded width {w}: {l}"
                 );
             }
         }
@@ -846,7 +849,7 @@ mod tests {
     fn the_menu_hint_stays_on_a_narrow_screen() {
         let a = app();
         let s = render(&a, 30, 14);
-        assert!(s.contains("? メニュー"), "{s}");
+        assert!(s.contains("? Menu"), "{s}");
     }
 
     #[test]
@@ -855,12 +858,12 @@ mod tests {
         let mut a = app();
         a.handle_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
         let s = render(&a, 60, 24);
-        assert!(s.contains("メニュー:"), "{s}");
+        assert!(s.contains("Menu:"), "{s}");
         assert!(s.contains("space"), "{s}");
         for c in "zzzz".chars() {
             a.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
         }
-        assert!(render(&a, 60, 24).contains("一致する操作がありません"));
+        assert!(render(&a, 60, 24).contains("No matching action"));
         // Tiny terminals must not panic with the menu open either.
         for (w, h) in [(1, 1), (10, 3), (20, 8), (5, 40)] {
             let _ = render(&a, w, h);
@@ -888,7 +891,7 @@ mod tests {
         ]);
         a.selected = 1;
         let s = render(&a, 90, 20);
-        assert!(s.contains("mix (3 曲)"), "{s}");
+        assert!(s.contains("mix (3 tracks)"), "{s}");
         assert!(
             s.lines()
                 .find(|l| l.contains("other"))
@@ -897,7 +900,7 @@ mod tests {
             "{s}"
         );
         a.playlists.clear();
-        assert!(render(&a, 90, 20).contains("プレイリストがありません"));
+        assert!(render(&a, 90, 20).contains("No playlists"));
     }
 
     fn dev(name: &str, active: bool, restricted: bool) -> crate::tui::app::Device {
@@ -915,24 +918,24 @@ mod tests {
         let mut a = app();
         a.start_on_home();
         let loading = render(&a, 100, 20);
-        assert!(loading.contains("読み込み中"), "{loading}");
+        assert!(loading.contains("Loading"), "{loading}");
         assert!(
-            loading.contains("ミックス") && loading.contains("新作"),
+            loading.contains("Mix") && loading.contains("New releases"),
             "{loading}"
         );
         a.on_home(Ok(vec![]));
         let empty = render(&a, 100, 20);
-        assert!(empty.contains("まだ再生履歴がありません"), "{empty}");
-        assert!(!empty.contains("読み込み中"), "{empty}");
-        assert!(empty.contains("ミックス"), "{empty}");
+        assert!(empty.contains("No play history yet"), "{empty}");
+        assert!(!empty.contains("Loading"), "{empty}");
+        assert!(empty.contains("Mix"), "{empty}");
         let mut f = app();
         f.start_on_home();
         f.on_home(Err("boom".into()));
         let failed = render(&f, 100, 20);
-        assert!(failed.contains("1 で再取得"), "{failed}");
-        assert!(!failed.contains("まだ再生履歴がありません"), "{failed}");
-        assert!(failed.contains("ミックス"), "{failed}");
-        assert!(!failed.contains("読み込み中"), "{failed}");
+        assert!(failed.contains("Press 1 to retry"), "{failed}");
+        assert!(!failed.contains("No play history yet"), "{failed}");
+        assert!(failed.contains("Mix"), "{failed}");
+        assert!(!failed.contains("Loading"), "{failed}");
         let mut r = app();
         r.start_on_home();
         r.on_home(Ok(vec![Item {
@@ -943,13 +946,14 @@ mod tests {
         }]));
         let ready = render(&r, 100, 20);
         assert!(
-            ready.contains("Album A — Artist") && ready.contains("ミックス"),
+            ready.contains("Album A — Artist") && ready.contains("Mix"),
             "{ready}"
         );
     }
 
     #[test]
     fn the_home_guide_drops_whole_items_from_the_end() {
+        // Full-width text on purpose: widths are counted in columns, not in characters.
         let g = "m ミックス · t よく聴くアーティスト · d 最近聴いていない · w 新作";
         assert_eq!(fit_guide(g, 200), g);
         let w = |s: &str| Span::raw(s.to_string()).width();
@@ -977,6 +981,7 @@ mod tests {
 
     #[test]
     fn the_tab_bar_drops_whole_tabs_and_always_keeps_the_active_one() {
+        // Full-width labels on purpose: widths are counted in columns, not in characters.
         let labels = [
             "1 ホーム",
             "2 検索",
@@ -1015,7 +1020,7 @@ mod tests {
 
     #[test]
     fn the_tab_bar_has_a_devices_tab() {
-        assert!(render(&app(), 100, 20).contains("5 デバイス"));
+        assert!(render(&app(), 100, 20).contains("5 Devices"));
     }
 
     #[test]
@@ -1042,11 +1047,11 @@ mod tests {
             !line("Echo").contains('*') && line("Echo").contains("Echo (Speaker)"),
             "{s}"
         );
-        assert!(line("Locked").contains("制限あり"), "{s}");
-        assert!(last_rows(&s, 2).contains("Enter この機器で再生"), "{s}");
+        assert!(line("Locked").contains("[restricted]"), "{s}");
+        assert!(last_rows(&s, 2).contains("Enter Play here"), "{s}");
         // When empty
         a.on_devices(vec![]);
-        assert!(render(&a, 100, 20).contains("デバイスがありません"));
+        assert!(render(&a, 100, 20).contains("No devices"));
     }
 
     #[test]
@@ -1054,9 +1059,12 @@ mod tests {
         let mut a = app();
         a.tab = Tab::Queue;
         a.view.queue.clear();
-        assert!(render(&a, 100, 20).contains("キューは空です"));
+        assert!(render(&a, 100, 20).contains("The queue is empty"));
         a.view.control = "remote".into();
-        assert!(render(&a, 100, 20).contains("他のデバイスで再生中は、キューを表示できません"));
+        assert!(
+            render(&a, 100, 20)
+                .contains("The queue cannot be shown while playing on another device")
+        );
     }
 
     #[test]
@@ -1069,7 +1077,7 @@ mod tests {
         a.link = Link::Connected;
         let s = render(&a, 100, 20);
         assert!(s.contains("[Echo]"), "{s}");
-        assert!(!s.contains("非アクティブ"), "{s}");
+        assert!(!s.contains("(inactive)"), "{s}");
     }
     #[test]
     fn now_playing_shows_whether_the_track_is_a_favorite() {
@@ -1083,7 +1091,7 @@ mod tests {
         };
         assert!(
             !title(&a).contains('♥') && !title(&a).contains('♡'),
-            "未確認は出さない"
+            "nothing is shown while it is unknown"
         );
         a.on_liked("spotify:track:1", true);
         assert!(title(&a).contains("♥ rise"), "{}", title(&a));
@@ -1151,7 +1159,7 @@ mod tests {
         let token = a.last_search_id;
         a.on_browse_items(token, crate::tui::app::Browse::SavedAlbums, "", Ok(vec![]));
         let after = last_rows(&render(&a, 160, 20), 2);
-        assert!(after.contains("Esc 戻る"), "{after}");
+        assert!(after.contains("Esc Back"), "{after}");
     }
 
     #[test]
@@ -1159,7 +1167,7 @@ mod tests {
         let a = app();
         let help = last_rows(&render(&a, 160, 20), 2);
         assert!(
-            help.contains("f/F お気に入り") && help.contains("c/C プレイリストへ"),
+            help.contains("f/F Favorite") && help.contains("c/C To playlist"),
             "{help}"
         );
     }
@@ -1182,14 +1190,14 @@ mod tests {
         }];
         a.on_browse_albums(token, kind, "", Ok(rows), Some(vec![]));
         let s = render(&a, 90, 20);
-        assert!(s.contains("あなたのミックス"), "{s}");
+        assert!(s.contains("Your mix"), "{s}");
         assert!(s.contains("song — Origa"), "{s}");
-        assert!(s.contains("v: アルバム単位"), "{s}");
+        assert!(s.contains("v: group by album"), "{s}");
         assert!(s.contains("Esc"), "{s}");
-        assert!(!s.contains("[ ] で種別を切り替え"), "{s}");
+        assert!(!s.contains("[ ] switches the kind"), "{s}");
         // The Search tab is not affected.
         a.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
-        assert!(render(&a, 90, 20).contains("[ ] で種別を切り替え"));
+        assert!(render(&a, 90, 20).contains("[ ] switches the kind"));
     }
 
     #[test]

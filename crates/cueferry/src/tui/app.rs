@@ -2065,7 +2065,7 @@ mod tests {
         // For a kind that cannot be played, show the reason.
         a.results[1].uri = "spotify:user:x".into();
         assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
-        assert!(a.message.as_deref().unwrap().contains("再生できません"));
+        assert!(a.message.as_deref().unwrap().contains("cannot be played"));
     }
 
     #[test]
@@ -2185,22 +2185,22 @@ mod tests {
         let mut a = App::new();
         a.last_search_id = 1;
         a.on_search_result(1, vec![]);
-        assert!(a.message.as_deref().unwrap().contains("見つかりません"));
+        assert!(a.message.as_deref().unwrap().contains("No results"));
     }
 
     #[test]
     fn a_successful_command_does_not_wipe_an_unrelated_message() {
         let mut a = App::new();
-        a.message = Some("検索中…".into());
+        a.message = Some("Searching…".into());
         a.on_command_done(Ok(String::new()));
-        assert_eq!(a.message.as_deref(), Some("検索中…"));
-        a.on_command_done(Ok("キューに追加しました".into()));
-        assert_eq!(a.message.as_deref(), Some("キューに追加しました"));
-        a.on_command_done(Err("失敗".into()));
-        assert!(a.message.as_deref().unwrap().contains("失敗"));
+        assert_eq!(a.message.as_deref(), Some("Searching…"));
+        a.on_command_done(Ok("Added to the queue".into()));
+        assert_eq!(a.message.as_deref(), Some("Added to the queue"));
+        a.on_command_done(Err("failed".into()));
+        assert!(a.message.as_deref().unwrap().contains("failed"));
         // A silent success does not clear the error display.
         a.on_command_done(Ok(String::new()));
-        assert!(a.message.as_deref().unwrap().contains("失敗"));
+        assert!(a.message.as_deref().unwrap().contains("failed"));
     }
 
     fn playlists() -> Vec<Playlist> {
@@ -2279,12 +2279,17 @@ mod tests {
         a.on_playlist_items(
             1,
             "mix",
-            Err("このプレイリストの中身は取得できません".into()),
+            Err("the contents of this playlist cannot be retrieved".into()),
         );
-        assert!(a.message.as_deref().unwrap().contains("取得できません"));
+        assert!(
+            a.message
+                .as_deref()
+                .unwrap()
+                .contains("cannot be retrieved")
+        );
         assert_eq!(a.tab, Tab::Search);
-        a.on_playlists_error("スコープ不足".into());
-        assert!(a.message.as_deref().unwrap().contains("スコープ不足"));
+        a.on_playlists_error("missing scope".into());
+        assert!(a.message.as_deref().unwrap().contains("missing scope"));
     }
 
     fn mixed_playlists() -> Vec<Playlist> {
@@ -2317,7 +2322,7 @@ mod tests {
             a.handle_key(code(KeyCode::Enter)),
             Some(Cmd::Play(Some("spotify:playlist:followed".into())))
         );
-        assert!(a.message.as_deref().unwrap().contains("中身は読めません"));
+        assert!(a.message.as_deref().unwrap().contains("not readable"));
         // Cannot be decided: try opening first (if it fails, the reason is shown).
         a.handle_key(key('j'));
         assert!(matches!(
@@ -2605,8 +2610,8 @@ mod tests {
         let Some(Cmd::Search { id, .. }) = a.on_tick() else {
             panic!()
         };
-        a.on_search_error(id, "混み合っています".into());
-        assert!(a.message.as_deref().unwrap().contains("混み合って"));
+        a.on_search_error(id, "busy".into());
+        assert!(a.message.as_deref().unwrap().contains("busy"));
         assert_eq!(
             a.handle_key(code(KeyCode::Enter)),
             Some(Cmd::Search {
@@ -2616,8 +2621,8 @@ mod tests {
             })
         );
         // A failure of an old search is not shown.
-        a.on_search_error(1, "古い失敗".into());
-        assert!(!a.message.as_deref().unwrap().contains("古い失敗"));
+        a.on_search_error(1, "an old failure".into());
+        assert!(!a.message.as_deref().unwrap().contains("an old failure"));
     }
 
     #[test]
@@ -3036,7 +3041,7 @@ mod tests {
         a.on_search_result(1, items());
         a.handle_key(key('j')); // album
         assert_eq!(a.handle_key(key('a')), None);
-        assert!(a.message.as_deref().unwrap().contains("曲のみ"));
+        assert!(a.message.as_deref().unwrap().contains("Only tracks"));
     }
 
     // ---- Choosing a device (the playback target) ----
@@ -3093,12 +3098,17 @@ mod tests {
         a.on_devices(devices());
         // Already the target
         assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
-        assert!(a.message.as_deref().unwrap().contains("すでに"));
+        assert!(a.message.as_deref().unwrap().contains("already"));
         // Cannot be controlled
         a.handle_key(key('j'));
         a.handle_key(key('j'));
         assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
-        assert!(a.message.as_deref().unwrap().contains("制御できません"));
+        assert!(
+            a.message
+                .as_deref()
+                .unwrap()
+                .contains("cannot be controlled")
+        );
     }
 
     #[test]
@@ -3113,8 +3123,8 @@ mod tests {
         assert_eq!(a.selected, 0);
         a.on_devices(vec![]);
         assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
-        a.on_devices_error("接続できません".into());
-        assert!(a.message.as_deref().unwrap().contains("接続できません"));
+        a.on_devices_error("cannot connect".into());
+        assert!(a.message.as_deref().unwrap().contains("cannot connect"));
         // When on another tab, do not move the cursor.
         let mut b = App::new();
         b.handle_key(key('5'));
