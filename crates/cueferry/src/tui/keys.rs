@@ -2,7 +2,7 @@
 //!
 //! Format: one `action = key` per line; `#` starts a comment; `key` is one character or `space`.
 //! A rebound action stops responding to its default key. Typing mode, the playlist picker, `Enter`, the arrows, `Tab`,
-//! the tab numbers `1`-`5`, `j`/`k`/`P`/`=`, and the list commands `m`/`t`/`d`/`w`/`g`/`A`/`R`/`H` are fixed and cannot be bound.
+//! the tab numbers `1`-`5`, `j`/`k`/`P`/`=`, and the list commands `m`/`t`/`d`/`w`/`v`/`g`/`G`/`A`/`R`/`H` are fixed and cannot be bound.
 //! The arrows always keep their own meaning, even when `seek_back`/`seek_forward` are rebound.
 
 use std::collections::{HashMap, HashSet};
@@ -34,7 +34,8 @@ pub const ACTIONS: &[(&str, char)] = &[
 /// Keys that are fixed in the TUI (tab numbers, movement, and so on). They cannot be bound to an action.
 const RESERVED: &[char] = &[
     '1', '2', '3', '4', '5', '?', '=', 'j', 'k', 'P', // tabs, movement, bulk play
-    'm', 't', 'd', 'w', 'g', 'A', 'R', 'H', // Home, Library and list commands
+    'm', 't', 'd', 'w', 'v', 'g', 'G', 'A', 'R',
+    'H', // Home, Library, list commands, first/last row
 ];
 
 /// The key map. The default (empty) map leaves every key as it is.
@@ -156,7 +157,7 @@ mod tests {
     #[test]
     fn keys_used_by_a_tab_or_list_are_fixed() {
         // Binding an action to one of these would make the Home / Library / list command unreachable.
-        for k in ['m', 't', 'd', 'w', 'g', 'A', 'R', 'H'] {
+        for k in ['m', 't', 'd', 'w', 'g', 'G', 'v', 'A', 'R', 'H'] {
             let err = KeyMap::parse(&format!("next = {k}")).unwrap_err();
             assert!(err.contains("fixed key"), "{k}: {err}");
         }

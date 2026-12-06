@@ -648,6 +648,15 @@ impl App {
     }
 
     /// Close the newest list of the current tab (if any) and put the cursor back where it was.
+    /// Esc and `q` inside a list: close the newest list of this tab.
+    fn close_list(&mut self) -> Option<Cmd> {
+        self.message = None;
+        // A list that was asked for but has not arrived yet is no longer wanted.
+        self.last_search_id += 1;
+        self.pop_view();
+        None
+    }
+
     fn pop_view(&mut self) {
         let Some(i) = stack_index(self.tab) else {
             return;
@@ -1128,6 +1137,8 @@ impl App {
                 self.mode = Mode::Menu;
                 None
             }
+            // Inside an opened list `q` goes back like Esc; at the root it quits (Ctrl-C quits from anywhere).
+            KeyCode::Char('q') if self.list_open() => self.close_list(),
             KeyCode::Char('q') => Some(Cmd::Quit),
             KeyCode::Char('L') => Some(Cmd::CycleLang),
             KeyCode::Char(' ') => Some(if self.view.status == "playing" {
@@ -1236,11 +1247,11 @@ impl App {
                 self.selected = self.selected.saturating_sub(PAGE_ROWS);
                 None
             }
-            KeyCode::Home => {
+            KeyCode::Home | KeyCode::Char('g') => {
                 self.selected = 0;
                 None
             }
-            KeyCode::End => {
+            KeyCode::End | KeyCode::Char('G') => {
                 self.selected = self.list_len().saturating_sub(1);
                 None
             }
@@ -1408,8 +1419,8 @@ impl App {
                     None
                 }
             }
-            // `g` groups a mix by album, and back to tracks.
-            KeyCode::Char('g') if self.list_view().is_some_and(|v| v.albums.is_some()) => {
+            // `v` switches a mix between tracks and albums (the view).
+            KeyCode::Char('v') if self.list_view().is_some_and(|v| v.albums.is_some()) => {
                 let here = self.selected;
                 // Each view keeps its own row.
                 let there = self.list_view_mut().map(|v| {
@@ -1420,13 +1431,7 @@ impl App {
                 None
             }
             // Close the newest list of this tab.
-            KeyCode::Esc => {
-                self.message = None;
-                // A list that was asked for but has not arrived yet is no longer wanted.
-                self.last_search_id += 1;
-                self.pop_view();
-                None
-            }
+            KeyCode::Esc => self.close_list(),
             _ => None,
         }
     }
@@ -1586,6 +1591,98 @@ mod tests {
         assert_eq!(a.handle_key(key(' ')), Some(Cmd::Pause));
         a.view.status = "paused".into();
         assert_eq!(a.handle_key(key(' ')), Some(Cmd::Play(None)));
+    }
+
+    #[test]
+    fn g_and_capital_g_jump_to_the_first_and_last_row() {
+        let mut a = app_with_queue(25);
+        a.handle_key(key('G'));
+        assert_eq!(a.selected, 24);
+        a.handle_key(key('g'));
+        assert_eq!(a.selected, 0);
+        let mut e = App::new();
+        e.handle_key(key('G'));
+        assert_eq!(e.selected, 0);
+        // While typing they are text.
+        let mut t = App::new();
+        t.handle_key(key('/'));
+        t.handle_key(key('g'));
+        t.handle_key(key('G'));
+        assert_eq!(t.input, "gG");
+    }
+
+    #[test]
+    fn q_goes_back_inside_a_list_and_quits_at_the_root() {
+        let mut a = App::new();
+        let before = searched_then_opened_album(&mut a);
+        assert_eq!(a.handle_key(key('q')), None, "q closes the list");
+        assert_eq!(a.results, before);
+        assert_eq!(a.selected, 1, "the cursor is back on the album");
+        assert_eq!(
+            a.handle_key(key('q')),
+            Some(Cmd::Quit),
+            "nothing left to close"
+        );
+    }
+
+    #[test]
+    fn q_closes_nested_lists_one_level_at_a_time_then_quits() {
+        let mut a = App::new();
+        a.tab = Tab::Home;
+        a.on_home(Ok(albums()));
+        let (token, kind) = open_home_list(&mut a, 'm');
+        a.on_browse_albums(token, kind, "", Ok(items()), Some(mix_albums()));
+        assert_eq!(a.handle_key(key('q')), None);
+        assert!(!a.list_open());
+        assert_eq!(a.handle_key(key('q')), Some(Cmd::Quit), "Home root quits");
+    }
+
+    #[test]
+    fn q_acts_like_esc_for_a_pending_open_and_ctrl_c_still_quits_in_a_list() {
+        let mut a = App::new();
+        searched_then_opened_album(&mut a);
+        let id = a.last_search_id;
+        a.handle_key(key('q'));
+        assert_ne!(a.last_search_id, id, "the same invalidation as Esc");
+        let mut b = App::new();
+        searched_then_opened_album(&mut b);
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(b.handle_key(ctrl_c), Some(Cmd::Quit));
+    }
+
+    #[test]
+    fn a_rebound_quit_goes_back_too_and_the_menu_row_follows_the_state() {
+        let mut a = App::new();
+        a.keymap = super::super::keys::KeyMap::parse("quit = x\nnext = q").unwrap();
+        searched_then_opened_album(&mut a);
+        assert_eq!(a.handle_key(key('q')), Some(Cmd::Next), "q is next now");
+        assert!(a.list_open());
+        assert_eq!(a.handle_key(key('x')), None, "x goes back");
+        assert!(!a.list_open());
+        assert_eq!(a.handle_key(key('x')), Some(Cmd::Quit));
+        // The launcher row of q says Back while a list is open and Quit otherwise.
+        let mut b = App::new();
+        let label = |b: &App| {
+            b.menu_entries()
+                .into_iter()
+                .find(|m| m.key == "q")
+                .map(|m| m.label)
+        };
+        assert_eq!(label(&b), Some(ts!("tui-hint-quit")));
+        searched_then_opened_album(&mut b);
+        assert_eq!(label(&b), Some(ts!("tui-hint-back")));
+    }
+
+    #[test]
+    fn q_is_text_in_typing_and_the_menu() {
+        let mut a = App::new();
+        a.handle_key(key('/'));
+        assert_eq!(a.handle_key(key('q')), None);
+        assert_eq!(a.input, "q");
+        let mut b = App::new();
+        open_menu(&mut b);
+        assert_eq!(b.handle_key(key('q')), None);
+        assert_eq!(b.menu.filter, "q");
     }
 
     #[test]
@@ -3434,11 +3531,11 @@ mod tests {
     }
 
     #[test]
-    fn g_groups_the_mix_by_album_and_back() {
+    fn v_groups_the_mix_by_album_and_back() {
         let mut a = App::new();
         open_mix_with_albums(&mut a);
         a.handle_key(key('j'));
-        assert_eq!(a.handle_key(key('g')), None);
+        assert_eq!(a.handle_key(key('v')), None);
         assert_eq!(a.shown_items().unwrap(), mix_albums().as_slice());
         assert_eq!(
             a.selected, 0,
@@ -3453,19 +3550,19 @@ mod tests {
             panic!("o should open the album");
         };
         assert_eq!((kind, id.as_str()), (Browse::Album, "A7"));
-        assert_eq!(a.handle_key(key('g')), None);
+        assert_eq!(a.handle_key(key('v')), None);
         assert_eq!(a.shown_items().unwrap(), items().as_slice());
     }
 
     #[test]
-    fn g_does_nothing_in_a_list_without_albums() {
+    fn v_does_nothing_in_a_list_without_albums() {
         let mut a = App::new();
         opened_from_library(&mut a);
-        assert_eq!(a.handle_key(key('g')), None);
-        assert!(!a.menu_entries().iter().any(|m| m.key == "g"));
+        assert_eq!(a.handle_key(key('v')), None);
+        assert!(!a.menu_entries().iter().any(|m| m.key == "v"));
         let mut b = App::new();
         open_mix_with_albums(&mut b);
-        assert!(b.menu_entries().iter().any(|m| m.key == "g"));
+        assert!(b.menu_entries().iter().any(|m| m.key == "v"));
     }
 
     #[test]
@@ -3807,12 +3904,12 @@ mod tests {
         a.on_browse_albums(token, kind, "", Ok(items()), Some(mix_albums()));
         a.handle_key(code(KeyCode::Esc));
         assert_eq!(a.handle_key(key('m')), None);
-        assert_eq!(a.handle_key(key('g')), None);
+        assert_eq!(a.handle_key(key('v')), None);
         assert_eq!(a.shown_items().unwrap(), mix_albums().as_slice());
     }
 
     #[test]
-    fn g_remembers_the_row_of_each_view() {
+    fn v_remembers_the_row_of_each_view() {
         let mut a = App::new();
         a.tab = Tab::Home;
         a.on_home(Ok(albums()));
@@ -3823,15 +3920,15 @@ mod tests {
         a.handle_key(key('j'));
         a.handle_key(key('j'));
         assert_eq!(a.selected, 2);
-        a.handle_key(key('g'));
+        a.handle_key(key('v'));
         assert_eq!(a.selected, 0, "the albums start at the top");
         a.handle_key(key('j'));
-        a.handle_key(key('g'));
+        a.handle_key(key('v'));
         assert_eq!(
             a.selected, 2,
             "the tracks come back to the row they were on"
         );
-        a.handle_key(key('g'));
+        a.handle_key(key('v'));
         assert_eq!(a.selected, 1, "and so do the albums");
     }
 

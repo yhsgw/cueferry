@@ -47,6 +47,12 @@ pub fn actions(app: &App) -> Vec<Action> {
     };
     // The same hint with the launcher's own label.
     let same = |row, prio, keys, label| Some((row, prio, keys, label));
+    // `q` goes back inside an opened list and quits at the root.
+    let q_label = if app.list_open() {
+        ts!("tui-hint-back")
+    } else {
+        ts!("tui-hint-quit")
+    };
     let mut v = vec![
         act(
             "space",
@@ -147,10 +153,10 @@ pub fn actions(app: &App) -> Vec<Action> {
         ]);
         if app.list_view().is_some_and(|l| l.albums.is_some()) {
             v.push(act(
-                "g",
+                "v",
                 ts!("tui-hint-group"),
-                Some(c('g')),
-                same(2, 54, "g", ts!("tui-hint-group")),
+                Some(c('v')),
+                same(2, 54, "v", ts!("tui-hint-group")),
             ));
         }
     } else {
@@ -261,12 +267,7 @@ pub fn actions(app: &App) -> Vec<Action> {
             Some(c('L')),
             same(2, 100, "L", ts!("tui-hint-language")),
         ),
-        act(
-            "q",
-            ts!("tui-hint-quit"),
-            Some(c('q')),
-            same(2, 10, "q", ts!("tui-hint-quit")),
-        ),
+        act("q", q_label, Some(c('q')), same(2, 10, "q", q_label)),
     ]);
     v
 }
@@ -415,7 +416,7 @@ mod tests {
     fn what_depends_on_a_list_is_offered_only_while_one_is_open() {
         let mut a = app_on(Tab::Library);
         let keys = |a: &App| -> Vec<&'static str> { actions(a).iter().map(|x| x.key).collect() };
-        assert!(keys(&a).contains(&"H") && !keys(&a).contains(&"g") && !keys(&a).contains(&"Esc"));
+        assert!(keys(&a).contains(&"H") && !keys(&a).contains(&"v") && !keys(&a).contains(&"Esc"));
         a.tab = Tab::Home;
         a.on_home(Ok(vec![Item {
             name: "x".into(),
@@ -423,7 +424,7 @@ mod tests {
             detail: None,
             album: None,
         }]));
-        assert!(keys(&a).contains(&"m") && !keys(&a).contains(&"g"));
+        assert!(keys(&a).contains(&"m") && !keys(&a).contains(&"v"));
     }
 
     #[test]

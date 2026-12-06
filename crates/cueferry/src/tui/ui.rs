@@ -1030,7 +1030,7 @@ mod tests {
         let s = render(&a, 90, 20);
         assert!(s.contains("あなたのミックス"), "{s}");
         assert!(s.contains("song — Origa"), "{s}");
-        assert!(s.contains("g: アルバム単位"), "{s}");
+        assert!(s.contains("v: アルバム単位"), "{s}");
         assert!(s.contains("Esc"), "{s}");
         assert!(!s.contains("[ ] で種別を切り替え"), "{s}");
         // The Search tab is not affected.
