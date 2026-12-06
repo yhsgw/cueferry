@@ -326,7 +326,21 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                     ListItem::new(s)
                 })
                 .collect();
-            render_list(f, area, items, app.selected, ts!("tui-home-empty"));
+            // One line that says what the tab can do (no request), then the albums.
+            let parts = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Length(1), Constraint::Min(0)])
+                .split(area);
+            f.render_widget(
+                Paragraph::new(ts!("tui-home-guide")).style(Style::default().fg(Color::DarkGray)),
+                parts[0],
+            );
+            let empty = if app.home_loading() {
+                ts!("tui-home-loading")
+            } else {
+                ts!("tui-home-empty")
+            };
+            render_list(f, parts[1], items, app.selected, empty);
         }
         Tab::Library => {
             let items: Vec<ListItem> = app
@@ -856,6 +870,51 @@ mod tests {
             is_active: active,
             is_restricted: restricted,
             volume: Some(24),
+        }
+    }
+
+    #[test]
+    fn home_shows_the_guide_line_in_every_state() {
+        let mut a = app();
+        a.start_on_home();
+        let loading = render(&a, 100, 20);
+        assert!(loading.contains("読み込み中"), "{loading}");
+        assert!(
+            loading.contains("ミックス") && loading.contains("新作"),
+            "{loading}"
+        );
+        a.on_home(Ok(vec![]));
+        let empty = render(&a, 100, 20);
+        assert!(empty.contains("まだ再生履歴がありません"), "{empty}");
+        assert!(!empty.contains("読み込み中"), "{empty}");
+        assert!(empty.contains("ミックス"), "{empty}");
+        let mut f = app();
+        f.start_on_home();
+        f.on_home(Err("boom".into()));
+        let failed = render(&f, 100, 20);
+        assert!(failed.contains("ミックス"), "{failed}");
+        assert!(!failed.contains("読み込み中"), "{failed}");
+        let mut r = app();
+        r.start_on_home();
+        r.on_home(Ok(vec![Item {
+            name: "Album A".into(),
+            uri: "spotify:album:1".into(),
+            detail: Some("Artist".into()),
+            album: None,
+        }]));
+        let ready = render(&r, 100, 20);
+        assert!(
+            ready.contains("Album A — Artist") && ready.contains("ミックス"),
+            "{ready}"
+        );
+    }
+
+    #[test]
+    fn the_home_guide_is_cut_on_a_narrow_screen_without_panicking() {
+        let mut a = app();
+        a.start_on_home();
+        for w in [10u16, 20, 30, 40] {
+            let _ = render(&a, w, 12);
         }
     }
 

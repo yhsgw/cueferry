@@ -410,6 +410,10 @@ pub struct App {
     pub home: Vec<Item>,
     /// When the Home list was last fetched (it is not fetched again within `HOME_TTL_MS`).
     home_loaded_ms: Option<u64>,
+    /// The last fetch of the Home list failed (so "loading" is not shown any more).
+    home_failed: bool,
+    /// The Home list was asked for when the link first came up (a reconnection does not ask again).
+    home_asked_at_start: bool,
     pub devices: Vec<Device>,
     /// When to fetch the device list again (the list lags behind a change of target).
     devices_reload_at: Option<u64>,
@@ -458,6 +462,8 @@ impl App {
             home: Vec::new(),
             menu: Menu::default(),
             home_loaded_ms: None,
+            home_failed: false,
+            home_asked_at_start: false,
             devices: Vec::new(),
             devices_reload_at: None,
             devices_retries: 0,
@@ -531,13 +537,41 @@ impl App {
             Ok(items) => {
                 self.home = items;
                 self.home_loaded_ms = Some(self.now_ms);
+                self.home_failed = false;
                 // Adjust only the cursor of the tab being shown.
                 if self.tab == Tab::Home && !self.list_open() {
                     self.selected = self.selected.min(self.home.len().saturating_sub(1));
                 }
             }
-            Err(e) => self.message = Some(t!("tui-home-failed", e = e)),
+            Err(e) => {
+                self.home_failed = true;
+                self.message = Some(t!("tui-home-failed", e = e));
+            }
         }
+    }
+
+    /// Start on the Home tab (the first tab). The list is asked for when the link comes up ([`App::on_link_up`]).
+    pub fn start_on_home(&mut self) {
+        self.switch_to(Tab::Home);
+    }
+
+    /// The Home list has not arrived yet (and did not fail).
+    pub fn home_loading(&self) -> bool {
+        self.home_loaded_ms.is_none() && !self.home_failed
+    }
+
+    /// The last fetch of the Home list failed.
+    pub fn home_failed(&self) -> bool {
+        self.home_failed
+    }
+
+    /// The link to the daemon came up. If the app started on Home, ask for its list (once: a reconnection does not).
+    pub fn on_link_up(&mut self) -> Option<Cmd> {
+        if self.home_asked_at_start || self.tab != Tab::Home || self.home_loaded_ms.is_some() {
+            return None;
+        }
+        self.home_asked_at_start = true;
+        Some(Cmd::LoadHome)
     }
 
     pub fn on_devices_error(&mut self, e: String) {
@@ -1704,6 +1738,42 @@ mod tests {
             a.handle_key(code(KeyCode::Tab));
             assert_eq!(a.tab, *tab, "Tab goes to the next one and wraps");
         }
+    }
+
+    #[test]
+    fn starting_on_home_asks_for_the_home_list_once_when_the_link_comes_up() {
+        let mut a = App::new();
+        assert_eq!(a.on_link_up(), None, "not on Home: nothing to ask");
+        let mut a = App::new();
+        a.start_on_home();
+        assert_eq!(a.tab, Tab::Home);
+        assert!(a.home_loading());
+        assert_eq!(a.on_link_up(), Some(Cmd::LoadHome));
+        assert_eq!(a.on_link_up(), None, "a reconnection does not ask again");
+    }
+
+    #[test]
+    fn a_loaded_home_is_not_asked_for_again_and_a_failed_one_can_be_retried_with_1() {
+        let mut a = App::new();
+        a.start_on_home();
+        a.now_ms = 1_000;
+        a.on_home(Err("boom".into()));
+        assert!(!a.home_loading() && a.home_failed());
+        // `1` on Home again asks, because nothing was loaded.
+        assert_eq!(a.handle_key(key('1')), Some(Cmd::LoadHome));
+        a.on_home(Ok(vec![]));
+        assert!(!a.home_loading() && !a.home_failed());
+        assert_eq!(a.handle_key(key('1')), None, "fresh: not fetched again");
+        assert_eq!(a.on_link_up(), None);
+    }
+
+    #[test]
+    fn slash_leaves_home_for_search_when_starting_on_home() {
+        let mut a = App::new();
+        a.start_on_home();
+        a.handle_key(key('/'));
+        assert_eq!(a.tab, Tab::Search);
+        assert_eq!(a.mode, Mode::Input);
     }
 
     #[test]

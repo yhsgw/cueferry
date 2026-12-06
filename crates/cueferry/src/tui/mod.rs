@@ -487,6 +487,7 @@ pub async fn run(socket: &Path) -> i32 {
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut app = App::new();
+    app.start_on_home();
     match load_keymap() {
         Ok(Some(m)) => app.keymap = m,
         Ok(None) => {}
@@ -514,7 +515,12 @@ pub async fn run(socket: &Path) -> i32 {
             },
             Some(m) = rx.recv() => match m {
                 Msg::State(v) => app.set_state(&v),
-                Msg::Link(up) => app.link = if up { Link::Connected } else { Link::Disconnected },
+                Msg::Link(up) => {
+                    app.link = if up { Link::Connected } else { Link::Disconnected };
+                    if up && let Some(cmd) = app.on_link_up() {
+                        dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
+                    }
+                }
                 Msg::Done(r) => app.on_command_done(r),
                 Msg::Playlists(Ok(l)) => app.on_playlists(l),
                 Msg::Playlists(Err(e)) => app.on_playlists_error(e),
