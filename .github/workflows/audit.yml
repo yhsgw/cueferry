@@ -1,19 +1,12 @@
 name: Audit
 
-# `cargo install cargo-audit` takes about six minutes, so this runs only when the dependencies change
-# and weekly (a new advisory for an unchanged dependency tree is still noticed). No third-party actions.
+# The repository is public, so minutes are free: audit on every push and pull request, and weekly (a new advisory for an
+# unchanged dependency tree is still noticed). `cargo install cargo-audit` takes about six minutes, so this is not a required
+# check. No third-party actions.
 on:
   push:
     branches: [main]
-    paths:
-      - "Cargo.lock"
-      - "**/Cargo.toml"
-      - ".github/workflows/audit.yml"
   pull_request:
-    paths:
-      - "Cargo.lock"
-      - "**/Cargo.toml"
-      - ".github/workflows/audit.yml"
   schedule:
     - cron: "0 3 * * 1"
   workflow_dispatch:
