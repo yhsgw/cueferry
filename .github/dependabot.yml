@@ -7,6 +7,11 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps"
+    ignore:
+      # zbus 6 needs a code change in cueferryd, and `keyring` (via secret-service) still uses zbus 5, so
+      # a second zbus would be built and the unmaintained-crate warnings would stay. Revisit when keyring moves to zbus 6.
+      - dependency-name: "zbus"
+        update-types: ["version-update:semver-major"]
     groups:
       cargo-minor-and-patch:
         update-types: ["minor", "patch"]
