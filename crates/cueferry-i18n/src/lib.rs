@@ -116,10 +116,23 @@ pub fn read_saved_from(path: &Path) -> Option<Lang> {
 
 /// Write the language to the settings file (creating the directory if needed).
 pub fn save_to(path: &Path, lang: Lang) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
     }
-    std::fs::write(path, format!("{}\n", lang.code()))
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    // `mode` applies only when the file is created; tighten one that already exists.
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    writeln!(f, "{}", lang.code())
 }
 
 /// Save to the settings file (the location is `config_path`).
@@ -326,6 +339,18 @@ mod tests {
         }
         std::fs::write(&path, "xx\n").unwrap();
         assert_eq!(read_saved_from(&path), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_setting_is_private_to_the_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("cueferry-i18n-perm-{}", std::process::id()));
+        let path = dir.join("cueferry/lang");
+        save_to(&path, Lang::EN).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600, "file mode");
+        assert_eq!(mode(path.parent().unwrap()), 0o700, "directory mode");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
