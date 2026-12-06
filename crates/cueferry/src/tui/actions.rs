@@ -243,11 +243,10 @@ pub fn actions(app: &App) -> Vec<Action> {
             same(2, 70, "c/C", ts!("tui-hint-to-playlist")),
         ),
         act("C", ts!("tui-menu-playlist-selected"), Some(c('C')), None),
-        act("1", ts!("tui-tab-home"), Some(c('1')), None),
-        act("2", ts!("tui-tab-search"), Some(c('2')), None),
-        act("3", ts!("tui-tab-queue"), Some(c('3')), None),
-        act("4", ts!("tui-tab-library"), Some(c('4')), None),
-        act("5", ts!("tui-tab-devices"), Some(c('5')), None),
+    ]);
+    // The tab rows follow `Tab::ALL`.
+    v.extend(Tab::ALL.map(|t| act(t.key_text(), t.label(), Some(c(t.key())), None)));
+    v.extend([
         // Hints for the tabs and the cursor: they are keys, not launcher rows.
         act(
             "Tab",
@@ -327,14 +326,6 @@ mod tests {
     use super::*;
     use crate::tui::app::{Item, Mode, Tab};
 
-    const TABS: [Tab; 5] = [
-        Tab::Home,
-        Tab::Search,
-        Tab::Queue,
-        Tab::Library,
-        Tab::Devices,
-    ];
-
     fn app_on(tab: Tab) -> App {
         let mut a = App::new();
         a.tab = tab;
@@ -343,7 +334,7 @@ mod tests {
 
     #[test]
     fn launcher_keys_are_unique_on_every_tab_and_in_a_list() {
-        for tab in TABS {
+        for tab in Tab::ALL {
             let a = app_on(tab);
             let keys: Vec<&str> = actions(&a)
                 .iter()
@@ -360,7 +351,7 @@ mod tests {
     #[test]
     fn a_hint_without_a_launcher_row_is_one_of_the_keys_that_only_the_bar_shows() {
         let bar_only = ["?", "Tab", "j/k"];
-        for tab in TABS {
+        for tab in Tab::ALL {
             let a = app_on(tab);
             for x in actions(&a) {
                 if x.hint.is_some() && x.press.is_none() {
@@ -388,7 +379,7 @@ mod tests {
 
     #[test]
     fn the_bar_has_both_rows_and_keeps_quit_and_the_menu_first_on_the_second() {
-        for tab in TABS {
+        for tab in Tab::ALL {
             let a = app_on(tab);
             assert!(!hint_row(&a, 1).is_empty());
             let second = hint_row(&a, 2);

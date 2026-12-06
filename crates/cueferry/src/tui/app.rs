@@ -16,6 +16,52 @@ pub enum Tab {
     Devices,
 }
 
+impl Tab {
+    /// Every tab in the order shown. The tab bar, the Tab key, the number keys and the launcher all follow it.
+    pub const ALL: [Tab; 5] = [
+        Tab::Home,
+        Tab::Search,
+        Tab::Queue,
+        Tab::Library,
+        Tab::Devices,
+    ];
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|t| *t == self).unwrap_or(0)
+    }
+
+    /// The next tab, wrapping around.
+    pub fn next(self) -> Tab {
+        Self::ALL[(self.index() + 1) % Self::ALL.len()]
+    }
+
+    /// The number key that opens the tab (`1` for the first).
+    pub fn key(self) -> char {
+        char::from_digit(self.index() as u32 + 1, 10).unwrap_or('?')
+    }
+
+    /// The same key as launcher text.
+    pub fn key_text(self) -> &'static str {
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9"][self.index()]
+    }
+
+    /// The tab a number key opens.
+    pub fn from_key(c: char) -> Option<Tab> {
+        let n = c.to_digit(10)? as usize;
+        Self::ALL.get(n.checked_sub(1)?).copied()
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::Home => ts!("tui-tab-home"),
+            Tab::Search => ts!("tui-tab-search"),
+            Tab::Queue => ts!("tui-tab-queue"),
+            Tab::Library => ts!("tui-tab-library"),
+            Tab::Devices => ts!("tui-tab-devices"),
+        }
+    }
+}
+
 /// The kind of search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

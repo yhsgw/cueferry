@@ -241,21 +241,11 @@ impl App {
                     },
                 })
             }
-            KeyCode::Tab => {
-                let next = match self.tab {
-                    Tab::Home => Tab::Search,
-                    Tab::Search => Tab::Queue,
-                    Tab::Queue => Tab::Library,
-                    Tab::Library => Tab::Devices,
-                    Tab::Devices => Tab::Home,
-                };
-                self.goto(next)
+            KeyCode::Tab => self.goto(self.tab.next()),
+            KeyCode::Char(c) if Tab::from_key(c).is_some() => {
+                let tab = Tab::from_key(c)?;
+                self.goto(tab)
             }
-            KeyCode::Char('1') => self.goto(Tab::Home),
-            KeyCode::Char('2') => self.goto(Tab::Search),
-            KeyCode::Char('3') => self.goto(Tab::Queue),
-            KeyCode::Char('4') => self.goto(Tab::Library),
-            KeyCode::Char('5') => self.goto(Tab::Devices),
             KeyCode::Char('j') | KeyCode::Down => {
                 if self.selected + 1 < self.list_len() {
                     self.selected += 1;

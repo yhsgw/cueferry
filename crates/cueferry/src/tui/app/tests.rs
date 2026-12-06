@@ -1504,7 +1504,7 @@ fn devices() -> Vec<Device> {
 }
 
 #[test]
-fn the_devices_tab_is_reached_with_4_and_tab_and_loads_the_list() {
+fn the_devices_tab_is_reached_with_5_and_tab_and_loads_the_list() {
     let mut a = App::new();
     assert_eq!(a.handle_key(key('5')), Some(Cmd::LoadDevices));
     assert_eq!(a.tab, Tab::Devices);
@@ -1883,7 +1883,7 @@ fn albums() -> Vec<Item> {
 }
 
 #[test]
-fn the_home_tab_is_reached_with_5_and_tab_and_loads_the_albums() {
+fn the_home_tab_is_reached_with_1_and_tab_and_loads_the_albums() {
     let mut a = App::new();
     assert_eq!(a.handle_key(key('1')), Some(Cmd::LoadHome));
     assert_eq!(a.tab, Tab::Home);
@@ -2667,4 +2667,54 @@ fn p_on_a_nothing_or_a_non_track_row_sends_nothing_before_collecting() {
     a.handle_key(key('j'));
     assert_eq!(a.handle_key(key('P')), None);
     assert_eq!(a.message.as_deref(), Some(ts!("tui-play-from-here-tracks")));
+}
+
+// ---- the order of the tabs has one source: `Tab::ALL` ----
+
+/// Fails to compile when a tab is added, so `Tab::ALL` and the checks below are updated with it.
+fn tab_slot(t: Tab) -> usize {
+    match t {
+        Tab::Home => 0,
+        Tab::Search => 1,
+        Tab::Queue => 2,
+        Tab::Library => 3,
+        Tab::Devices => 4,
+    }
+}
+
+#[test]
+fn tab_all_lists_every_tab_once_in_the_visible_order() {
+    let slots: Vec<usize> = Tab::ALL.iter().map(|t| tab_slot(*t)).collect();
+    assert_eq!(
+        slots,
+        vec![0, 1, 2, 3, 4],
+        "Home, Search, Queue, Library, Devices"
+    );
+}
+
+#[test]
+fn number_keys_and_the_tab_key_follow_tab_all() {
+    for (i, t) in Tab::ALL.iter().enumerate() {
+        let digit = char::from_digit(i as u32 + 1, 10).unwrap();
+        assert_eq!(t.key(), digit);
+        assert_eq!(Tab::from_key(digit), Some(*t));
+        let mut a = App::new();
+        a.handle_key(key(digit));
+        assert_eq!(a.tab, *t, "pressing {digit}");
+    }
+    assert_eq!(Tab::from_key('0'), None);
+    assert_eq!(Tab::from_key('6'), None);
+    // The Tab key walks the same order and wraps around.
+    let mut a = App::new();
+    a.tab = Tab::ALL[0];
+    for expected in Tab::ALL.iter().skip(1).chain(Tab::ALL.iter().take(1)) {
+        a.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(a.tab, *expected);
+    }
+}
+
+#[test]
+fn every_tab_has_a_distinct_label() {
+    let labels: std::collections::HashSet<&str> = Tab::ALL.iter().map(|t| t.label()).collect();
+    assert_eq!(labels.len(), Tab::ALL.len());
 }

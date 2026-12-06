@@ -240,15 +240,8 @@ fn visible_tabs(labels: &[&str], active: usize, width: u16) -> Vec<usize> {
 }
 
 fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
-    let tabs = [
-        (ts!("tui-tab-home"), Tab::Home),
-        (ts!("tui-tab-search"), Tab::Search),
-        (ts!("tui-tab-queue"), Tab::Queue),
-        (ts!("tui-tab-library"), Tab::Library),
-        (ts!("tui-tab-devices"), Tab::Devices),
-    ];
-    let labels: Vec<&str> = tabs.iter().map(|t| t.0).collect();
-    let active = tabs.iter().position(|t| t.1 == app.tab).unwrap_or(0);
+    let labels: Vec<&str> = Tab::ALL.iter().map(|t| t.label()).collect();
+    let active = Tab::ALL.iter().position(|t| *t == app.tab).unwrap_or(0);
     let spans: Vec<Span> = visible_tabs(&labels, active, area.width)
         .into_iter()
         .map(|i| {

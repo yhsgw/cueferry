@@ -155,6 +155,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_number_key_of_every_tab_is_reserved() {
+        for t in crate::tui::app::Tab::ALL {
+            assert!(
+                RESERVED.contains(&t.key()),
+                "{} is the key of a tab",
+                t.key()
+            );
+        }
+    }
+
+    #[test]
     fn keys_used_by_a_tab_or_list_are_fixed() {
         // Binding an action to one of these would make the Home / Library / list command unreachable.
         for k in ['m', 't', 'd', 'w', 'g', 'G', 'v', 'A', 'R', 'H'] {
