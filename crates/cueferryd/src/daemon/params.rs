@@ -13,18 +13,6 @@ pub(super) fn str_param<'a>(p: &'a Value, key: &str) -> Result<&'a str, HandlerE
         .ok_or((ErrorCode::BadRequest, t!("daemon-arg-required", key = key)))
 }
 
-/// A playlist specifier. Accepts an ID or `spotify:playlist:<id>` (the contents are validated in the API layer).
-pub(super) fn playlist_id(p: &Value) -> Result<String, HandlerError> {
-    let raw = p["id"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| bad(ts!("daemon-arg-id-required")))?;
-    Ok(raw
-        .strip_prefix("spotify:playlist:")
-        .unwrap_or(raw)
-        .to_string())
-}
-
 /// An ID, or a URI of the given kind (`spotify:<kind>:<id>`), as an ID.
 pub(super) fn id_param(p: &Value, kind: &str) -> Result<String, HandlerError> {
     let raw = p["id"]

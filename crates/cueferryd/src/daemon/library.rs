@@ -28,7 +28,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     }
 
     pub(super) async fn playlist_items(&self, p: &Value) -> Result<Value, HandlerError> {
-        let id = playlist_id(p)?;
+        let id = id_param(p, "playlist")?;
         let page = self
             .api()?
             .playlist_items(&id, u32_param(p, "limit", 20)?, u32_param(p, "offset", 0)?)
@@ -46,7 +46,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     }
 
     pub(super) async fn playlist_add(&self, p: &Value) -> Result<Value, HandlerError> {
-        let id = playlist_id(p)?;
+        let id = id_param(p, "playlist")?;
         let uris = uris_param(p)?;
         let position = opt_u32(p, "position")?;
         let snap = self
@@ -58,7 +58,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     }
 
     pub(super) async fn playlist_remove(&self, p: &Value) -> Result<Value, HandlerError> {
-        let id = playlist_id(p)?;
+        let id = id_param(p, "playlist")?;
         let uris = uris_param(p)?;
         let snap = self
             .api()?
@@ -69,7 +69,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     }
 
     pub(super) async fn playlist_move(&self, p: &Value) -> Result<Value, HandlerError> {
-        let id = playlist_id(p)?;
+        let id = id_param(p, "playlist")?;
         let from = opt_u32(p, "from")?.ok_or_else(|| bad(ts!("daemon-arg-from-required")))?;
         let to = opt_u32(p, "to")?.ok_or_else(|| bad(ts!("daemon-arg-to-required")))?;
         let count = u32_param(p, "count", 1)?;
@@ -93,7 +93,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     }
 
     pub(super) async fn playlist_delete(&self, p: &Value) -> Result<Value, HandlerError> {
-        let id = playlist_id(p)?;
+        let id = id_param(p, "playlist")?;
         self.api()?
             .playlist_delete(&id)
             .await
