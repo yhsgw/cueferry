@@ -1,6 +1,6 @@
 //! TUI drawing. It only reads the state (`App`) and does not change it.
 
-use super::actions::mode_hint_rows;
+use super::actions::mode_hints;
 use super::app::{App, Kind, Link, Mode, Tab};
 use crate::diagnosis::Blocker;
 use cueferry_i18n::{t, ts};
@@ -23,7 +23,7 @@ pub fn draw(f: &mut Frame, app: &App) {
             Constraint::Length(1), // tabs
             Constraint::Min(1),    // body
             Constraint::Length(1), // status line (message, input field)
-            Constraint::Length(2), // key hints (nano style)
+            Constraint::Length(1), // key hints (one row of context)
         ])
         .split(f.area());
     draw_now_playing(f, app, rows[0]);
@@ -48,7 +48,7 @@ pub fn draw(f: &mut Frame, app: &App) {
 fn draw_language(f: &mut Frame, app: &App) {
     let full = f.area();
     let avail = Rect {
-        height: full.height.saturating_sub(3),
+        height: full.height.saturating_sub(2),
         ..full
     };
     if avail.height == 0 || avail.width == 0 {
@@ -177,14 +177,15 @@ fn draw_picker(f: &mut Frame, app: &App, area: Rect) {
 }
 
 /// One line. The key name is reversed and the description is shown normally. Items that do not fit are dropped.
+/// If the first two (quit and the menu) do not both fit with their descriptions, the keys alone are shown instead, so that
+/// a narrow screen still tells how to get out and how to open the menu.
 fn help_line(items: &[(String, &str)], width: u16) -> Line<'static> {
+    let reversed = Style::default().add_modifier(Modifier::REVERSED);
     let mut spans: Vec<Span> = Vec::new();
     let mut used = 0usize;
+    let mut shown = 0usize;
     for (key, label) in items {
-        let k = Span::styled(
-            key.to_string(),
-            Style::default().add_modifier(Modifier::REVERSED),
-        );
+        let k = Span::styled(key.to_string(), reversed);
         let l = Span::raw(format!(" {label}  "));
         let w = k.width() + l.width();
         // The trailing margin need not fit.
@@ -192,23 +193,38 @@ fn help_line(items: &[(String, &str)], width: u16) -> Line<'static> {
             break;
         }
         used += w;
+        shown += 1;
         spans.push(k);
         spans.push(l);
+    }
+    if shown >= items.len().min(2) {
+        return Line::from(spans);
+    }
+    // Keys only, as many as fit.
+    let mut spans: Vec<Span> = Vec::new();
+    let mut used = 0usize;
+    for (key, _) in items {
+        let k = Span::styled(key.to_string(), reversed);
+        let gap = usize::from(!spans.is_empty());
+        if used + gap + k.width() > width as usize {
+            break;
+        }
+        used += gap + k.width();
+        if gap == 1 {
+            spans.push(Span::raw(" "));
+        }
+        spans.push(k);
     }
     Line::from(spans)
 }
 
 fn draw_help(f: &mut Frame, app: &App, area: Rect) {
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1); 2])
-        .split(area);
-    for (line, rect) in mode_hint_rows(app).iter().zip(rows.iter()) {
-        // Show the keys the user rebound.
-        let line: Vec<(String, &str)> =
-            line.iter().map(|(k, d)| (app.keymap.show(k), *d)).collect();
-        f.render_widget(Paragraph::new(help_line(&line, rect.width)), *rect);
-    }
+    // Show the keys the user rebound.
+    let line: Vec<(String, &str)> = mode_hints(app)
+        .iter()
+        .map(|(k, d)| (app.keymap.show(k), *d))
+        .collect();
+    f.render_widget(Paragraph::new(help_line(&line, area.width)), area);
 }
 
 /// What is wrong and the next step, for the setup guide.

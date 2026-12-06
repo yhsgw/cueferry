@@ -232,25 +232,42 @@ fn last_rows(s: &str, n: usize) -> String {
 }
 
 #[test]
-fn the_key_help_fills_the_bottom_two_rows_in_normal_mode() {
+fn the_key_help_is_one_row_of_context_in_normal_mode() {
     let s = render(&app(), 120, 20);
-    let help = last_rows(&s, 2);
-    for want in [
-        "space Play/Pause",
+    let help = last_rows(&s, 1);
+    for want in ["space Play/Pause", "q Quit", "? Menu", "/ Search"] {
+        assert!(help.contains(want), "{want}\n{s}");
+    }
+    // The transport keys are in the launcher, not in the bar.
+    for gone in [
         "n Next",
         "+/- Volume",
         "←/→ Seek",
-        "q Quit",
-        "/ Search",
+        "s Shuffle",
+        "L Language",
     ] {
-        assert!(help.contains(want), "{want}\n{s}");
+        assert!(!help.contains(gone), "{gone}\n{s}");
     }
+    // The status line sits directly above the one hint row (nothing is between them).
+    let rows: Vec<&str> = s.lines().collect();
+    assert!(!rows[rows.len() - 2].contains("q Quit"), "{s}");
+}
+
+#[test]
+fn the_key_help_survives_a_very_narrow_screen_as_keys_only() {
+    for w in [10u16, 14, 16, 20, 30] {
+        let help = last_rows(&render(&app(), w, 20), 1);
+        assert!(help.contains('q') && help.contains('?'), "{w}: {help:?}");
+    }
+    // Too narrow for the words: the keys alone, still both.
+    let help = last_rows(&render(&app(), 8, 20), 1);
+    assert!(help.contains("q ?"), "{help:?}");
 }
 
 #[test]
 fn the_key_help_depends_on_the_tab() {
     let mut a = app();
-    let search = last_rows(&render(&a, 140, 20), 2);
+    let search = last_rows(&render(&a, 140, 20), 1);
     assert!(
         search.contains("[ ] Kind") && search.contains("a Queue"),
         "{search}"
@@ -258,7 +275,7 @@ fn the_key_help_depends_on_the_tab() {
     // On the Search tab, `P` plays from the cursor; it is the Library's plain `P Play` that differs.
     assert!(search.contains("P Play from here"), "{search}");
     a.tab = Tab::Library;
-    let lib = last_rows(&render(&a, 140, 20), 2);
+    let lib = last_rows(&render(&a, 140, 20), 1);
     assert!(
         lib.contains("P Play")
             && !lib.contains("P Play from here")
@@ -270,7 +287,7 @@ fn the_key_help_depends_on_the_tab() {
         "{lib}"
     );
     a.tab = Tab::Queue;
-    let q = last_rows(&render(&a, 140, 20), 2);
+    let q = last_rows(&render(&a, 140, 20), 1);
     assert!(!q.contains("a Queue") && !q.contains("P Play"), "{q}");
     assert!(q.contains("q Quit"), "{q}");
 }
@@ -281,7 +298,7 @@ fn the_key_help_in_input_mode_lists_the_input_keys() {
     a.mode = Mode::Input;
     a.input = "x".into();
     let s = render(&a, 120, 20);
-    let help = last_rows(&s, 2);
+    let help = last_rows(&s, 1);
     for want in [
         "Enter Confirm",
         "Esc Cancel",
@@ -323,7 +340,7 @@ fn narrow_terminals_drop_the_lowest_priority_keys_and_keep_quit() {
     for w in [20u16, 30, 40, 60] {
         let s = render(&a, w, 20);
         assert!(
-            last_rows(&s, 2).contains("q Quit"),
+            last_rows(&s, 1).contains("q Quit"),
             "quit disappeared at width {w}\n{s}"
         );
         for l in s.lines() {
@@ -549,7 +566,7 @@ fn the_devices_tab_lists_devices_marks_the_active_one_and_the_locked_ones() {
         "{s}"
     );
     assert!(line("Locked").contains("[restricted]"), "{s}");
-    assert!(last_rows(&s, 2).contains("Enter Play here"), "{s}");
+    assert!(last_rows(&s, 1).contains("Enter Play here"), "{s}");
     // When empty
     a.on_devices(vec![]);
     assert!(render(&a, 100, 20).contains("No devices"));
@@ -638,7 +655,7 @@ fn the_picker_lists_writable_playlists_with_the_track_and_the_selection() {
         "a mark on the selected row\n{s}"
     );
     assert!(!line("my mix").contains('>'), "{s}");
-    let help = last_rows(&s, 2);
+    let help = last_rows(&s, 1);
     assert!(help.contains("Enter") && help.contains("Esc"), "{help}");
     // Even on a small terminal, do not panic.
     for (w, h) in [(1, 1), (10, 3), (20, 5), (30, 8)] {
@@ -649,7 +666,7 @@ fn the_picker_lists_writable_playlists_with_the_track_and_the_selection() {
 #[test]
 fn the_key_help_offers_esc_to_go_back_only_after_opening_from_the_library() {
     let mut a = app();
-    let before = last_rows(&render(&a, 160, 20), 2);
+    let before = last_rows(&render(&a, 160, 20), 1);
     assert!(!before.contains("Esc"), "{before}");
     a.tab = Tab::Library;
     a.handle_key(crossterm::event::KeyEvent::new(
@@ -658,18 +675,24 @@ fn the_key_help_offers_esc_to_go_back_only_after_opening_from_the_library() {
     ));
     let token = a.last_search_id;
     a.on_browse_items(token, crate::tui::app::Browse::SavedAlbums, "", Ok(vec![]));
-    let after = last_rows(&render(&a, 160, 20), 2);
+    let after = last_rows(&render(&a, 160, 20), 1);
     assert!(after.contains("Esc Back"), "{after}");
 }
 
 #[test]
-fn the_key_help_mentions_favorites_and_playlists() {
-    let a = app();
-    let help = last_rows(&render(&a, 160, 20), 2);
+fn favorites_and_playlists_are_in_the_launcher_not_in_the_key_help() {
+    let mut a = app();
+    let help = last_rows(&render(&a, 160, 20), 1);
     assert!(
-        help.contains("f/F Favorite") && help.contains("c/C To playlist"),
+        !help.contains("Favorite") && !help.contains("To playlist"),
         "{help}"
     );
+    a.handle_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
+    for c in "favor".chars() {
+        a.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    let s = render(&a, 100, 24);
+    assert!(s.contains("Favorite"), "{s}");
 }
 
 #[test]
