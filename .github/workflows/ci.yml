@@ -4,12 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    # Weekly, so a new advisory for an unchanged dependency tree is still noticed.
-    - cron: "0 3 * * 1"
 
 permissions:
   contents: read
+
+# A newer push to the same ref makes an older run pointless (the secrets job scans the whole history anyway).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -20,13 +22,6 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --locked
-
-  audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: cargo install cargo-audit --locked
-      - run: cargo audit
 
   secrets:
     runs-on: ubuntu-latest
