@@ -12,6 +12,7 @@
 use crate::auth::{TokenError, TokenManager};
 use crate::store::TokenStore;
 use cueferry_i18n::{t, ts};
+use cueferry_proto::uri::{valid_context_uri, valid_playable_uri, valid_track_uri};
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::Arc;
@@ -484,26 +485,6 @@ pub fn playlist_readable(
     }
 }
 
-/// `spotify:track:<id>` or `spotify:episode:<id>`.
-pub fn valid_playable_uri(uri: &str) -> bool {
-    let mut it = uri.split(':');
-    matches!(
-        (it.next(), it.next(), it.next(), it.next()),
-        (Some("spotify"), Some("track" | "episode"), Some(id), None)
-            if !id.is_empty() && id.len() <= 32 && id.chars().all(|c| c.is_ascii_alphanumeric())
-    )
-}
-
-/// A URI that can be played as a context: `spotify:album|artist|playlist|show:<id>` (tracks and episodes are not included).
-pub fn valid_context_uri(uri: &str) -> bool {
-    let mut it = uri.split(':');
-    matches!(
-        (it.next(), it.next(), it.next(), it.next()),
-        (Some("spotify"), Some("album" | "artist" | "playlist" | "show"), Some(id), None)
-            if !id.is_empty() && id.len() <= 32 && id.chars().all(|c| c.is_ascii_alphanumeric())
-    )
-}
-
 fn classify(r: Reply) -> Result<Reply, ApiError> {
     let message = || {
         let m = r.body["error"]["message"]
@@ -548,11 +529,6 @@ fn check_uris(uris: &[String], max: usize, valid: fn(&str) -> bool) -> Result<()
         return Err(ApiError::InvalidInput);
     }
     Ok(())
-}
-
-/// Only `spotify:track:<id>` (the library's target).
-pub fn valid_track_uri(uri: &str) -> bool {
-    valid_playable_uri(uri) && uri.starts_with("spotify:track:")
 }
 
 fn snapshot_of(r: &Reply) -> Result<String, ApiError> {

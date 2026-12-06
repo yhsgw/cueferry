@@ -1,29 +1,5 @@
 use super::*;
 
-#[test]
-fn context_uris_are_albums_artists_playlists_and_shows_only() {
-    for ok in [
-        "spotify:album:0ETFjACtuP2ADo6LFhL6HN",
-        "spotify:artist:3WrFJ7ztbogyGnTHbHJFl2",
-        "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
-        "spotify:show:abc123",
-    ] {
-        assert!(valid_context_uri(ok), "{ok}");
-    }
-    for bad in [
-        "",
-        "spotify:track:abc",
-        "spotify:album:",
-        "spotify:album:a:b",
-        "spotify:album:a b",
-        "spotify:user:x:playlist:y",
-        "https://open.spotify.com/album/x",
-        "spotify:album:../x",
-    ] {
-        assert!(!valid_context_uri(bad), "{bad:?}");
-    }
-}
-
 use crate::auth::TokenManager;
 use crate::store::{MemoryStore, TokenStore};
 use crate::token::Tokens;

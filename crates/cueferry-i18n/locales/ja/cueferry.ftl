@@ -291,6 +291,7 @@ daemon-arg-uri-string = uri は文字列で指定してください
 daemon-skip-no-state = 再生状態を取得できないため、キューの曲を確認できません
 daemon-skip-queue-changed = キューが更新されたか、まだ読み込まれていません。もう一度選んでください
 daemon-arg-play-tracks = uris は曲またはエピソードの URI を 1〜{ $max } 件で指定してください
+daemon-arg-play-tracks-item = uris[{ $index }] は曲またはエピソードの URI ではありません
 daemon-play-partial = { $msg }(再生は始まりましたが、キューに入ったのは { $total } 曲中 { $done } 曲までで、途中で止まりました。キューを確認してください)
 daemon-skip-partial = { $msg }({ $done } / { $total } 曲分で止まりました。途中までです。状態を確認してください)
 daemon-no-backend = 再生バックエンドが未構成です

@@ -292,6 +292,7 @@ daemon-arg-uri-string = uri must be a string
 daemon-skip-no-state = The playback state is not available, so the queue cannot be checked
 daemon-skip-queue-changed = The queue has changed or is not loaded yet. Choose again
 daemon-arg-play-tracks = uris must be 1 to { $max } track or episode URIs
+daemon-arg-play-tracks-item = uris[{ $index }] is not a track or episode URI
 daemon-play-partial = { $msg } (started playing, but only { $done } of { $total } tracks were queued; check the queue)
 daemon-skip-partial = { $msg } (stopped after { $done } of { $total } skips; check the state)
 daemon-no-backend = The playback backend is not configured

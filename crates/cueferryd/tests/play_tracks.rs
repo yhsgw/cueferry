@@ -240,6 +240,28 @@ async fn bad_lists_are_rejected_without_sending_anything() {
 }
 
 #[tokio::test]
+async fn a_malformed_uri_is_named_by_its_position() {
+    let server = MockServer::start().await;
+    let fake = fake_soloist(None).await;
+    let d = start(&server, fake.dir.path().to_path_buf()).await;
+    queue_ready(&d).await;
+    let e = Client::new(d.path.clone())
+        .mutate(
+            "playback.play_tracks",
+            json!({"uris": ["spotify:track:ok", "spotify:track:ok2", "spotify:track:"]}),
+        )
+        .await
+        .unwrap_err();
+    let (code, msg) = code_of(e);
+    assert_eq!(code, ErrorCode::BadRequest);
+    assert!(msg.contains("uris[2]"), "{msg}");
+    assert!(
+        fake.sent().is_empty(),
+        "nothing is played when one URI is bad"
+    );
+}
+
+#[tokio::test]
 async fn a_failure_while_queueing_stops_and_says_how_far_it_got() {
     let server = MockServer::start().await;
     let fake = fake_soloist(Some(2)).await;

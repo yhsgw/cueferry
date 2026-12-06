@@ -2718,3 +2718,40 @@ fn every_tab_has_a_distinct_label() {
     let labels: std::collections::HashSet<&str> = Tab::ALL.iter().map(|t| t.label()).collect();
     assert_eq!(labels.len(), Tab::ALL.len());
 }
+
+#[test]
+fn p_never_sends_a_uri_the_daemon_would_refuse() {
+    // The daemon refuses a whole list when one URI is malformed, so the TUI must not offer such a row.
+    let mut a = App::new();
+    a.tab = Tab::Home;
+    a.on_home(Ok(albums()));
+    let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('m')) else {
+        panic!("m should open the mix");
+    };
+    let rows: Vec<Item> = [
+        "spotify:track:T1",
+        "spotify:track:",
+        "spotify:track:a b",
+        "spotify:track:T4",
+    ]
+    .iter()
+    .map(|u| Item {
+        name: (*u).into(),
+        uri: (*u).into(),
+        detail: None,
+        album: None,
+    })
+    .collect();
+    a.on_browse_albums(token, kind, "", Ok(rows), None);
+    let Some(Cmd::PlayTracks(uris)) = a.handle_key(key('P')) else {
+        panic!("P should play from the first row");
+    };
+    assert_eq!(uris, vec!["spotify:track:T1", "spotify:track:T4"]);
+    assert!(
+        uris.iter()
+            .all(|u| cueferry_proto::uri::valid_playable_uri(u))
+    );
+    // A malformed row is not a place to start from either.
+    a.handle_key(key('j'));
+    assert_eq!(a.handle_key(key('P')), None);
+}

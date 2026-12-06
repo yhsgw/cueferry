@@ -11,8 +11,8 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         match p["uri"].as_str() {
             Some(uri) => {
                 // A track or episode, or a context (album, artist, playlist, show).
-                if !cueferry_core::api::valid_playable_uri(uri)
-                    && !cueferry_core::api::valid_context_uri(uri)
+                if !cueferry_proto::uri::valid_playable_uri(uri)
+                    && !cueferry_proto::uri::valid_context_uri(uri)
                 {
                     return Err(bad(ts!("daemon-arg-uri-kind")));
                 }
@@ -33,16 +33,18 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
 
     pub(super) async fn playback_play_tracks(&self, p: &Value) -> Result<Value, HandlerError> {
         let uris = uris_param(p)?;
-        if uris.is_empty()
-            || uris.len() > cueferry_proto::PLAY_TRACKS_MAX
-            || !uris
-                .iter()
-                .all(|u| cueferry_core::api::valid_playable_uri(u))
-        {
+        if uris.is_empty() || uris.len() > cueferry_proto::PLAY_TRACKS_MAX {
             return Err(bad(&t!(
                 "daemon-arg-play-tracks",
                 max = cueferry_proto::PLAY_TRACKS_MAX
             )));
+        }
+        // All of them are checked before anything is played: a list cannot be taken back once it is queued.
+        if let Some(index) = uris
+            .iter()
+            .position(|u| !cueferry_proto::uri::valid_playable_uri(u))
+        {
+            return Err(bad(&t!("daemon-arg-play-tracks-item", index = index)));
         }
         // Another device takes the whole list in one call.
         if self.use_remote().await {

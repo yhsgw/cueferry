@@ -29,7 +29,7 @@ cueferry is an unofficial tool. It is not affiliated with, endorsed by, or spons
 
 - `cueferryd` is the only holder of tokens. It calls the Web API, aggregates state, supervises Soloist, and pushes state changes to clients.
 - `cueferry` is display and input only. It holds no tokens and talks only to `cueferryd`.
-- Cargo workspace: `cueferry-proto` (IPC types and client) is used by `cueferry`; `cueferry-core` (auth, Web API client) is used by `cueferryd`; `cueferry` does not depend on `cueferry-core`. `cueferry-i18n` (display language and the message catalogs) is shared by all of them.
+- Cargo workspace: `cueferry-proto` (IPC types and client) is used by `cueferry`; `cueferry-core` (auth, Web API client) is used by `cueferryd`; `cueferry` does not depend on `cueferry-core`. `cueferry-core` uses `cueferry-proto` only for the URI rules (`cueferry-proto/src/uri.rs`): the daemon, the Web API client and the TUI all decide with the same functions what a playable, track or context URI is, so the TUI never offers a row that the daemon would refuse. `cueferry-i18n` (display language and the message catalogs) is shared by all of them.
 
 ### Active-device model
 

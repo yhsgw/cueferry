@@ -295,14 +295,17 @@ impl App {
                     return None;
                 }
                 // The cursor has to be on a track; rows that are not tracks further down are left out.
-                if !rows.get(self.selected).is_some_and(|i| is_playable(&i.uri)) {
+                if !rows
+                    .get(self.selected)
+                    .is_some_and(|i| valid_playable_uri(&i.uri))
+                {
                     self.message = Some(ts!("tui-play-from-here-tracks").into());
                     return None;
                 }
                 let uris: Vec<String> = rows
                     .iter()
                     .skip(self.selected)
-                    .filter(|i| is_playable(&i.uri))
+                    .filter(|i| valid_playable_uri(&i.uri))
                     .take(cueferry_proto::PLAY_TRACKS_MAX)
                     .map(|i| i.uri.clone())
                     .collect();
@@ -420,7 +423,7 @@ impl App {
             }
             KeyCode::Enter => {
                 let it = self.selected_item()?;
-                if is_playable(&it.uri) || is_context(&it.uri) {
+                if valid_playable_uri(&it.uri) || valid_context_uri(&it.uri) {
                     Some(Cmd::Play(Some(it.uri.clone())))
                 } else {
                     self.message = Some(ts!("tui-cannot-play-kind").into());
@@ -429,7 +432,7 @@ impl App {
             }
             KeyCode::Char('a') => {
                 let it = self.selected_item()?;
-                if is_playable(&it.uri) {
+                if valid_playable_uri(&it.uri) {
                     Some(Cmd::QueueAdd(it.uri.clone()))
                 } else {
                     self.message = Some(ts!("tui-only-tracks-queue").into());

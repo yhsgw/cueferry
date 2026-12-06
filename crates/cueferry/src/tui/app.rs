@@ -3,6 +3,7 @@
 use crate::view::View;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use cueferry_i18n::{t, ts};
+use cueferry_proto::uri::{valid_context_uri, valid_playable_uri, valid_track_uri};
 use serde_json::Value;
 
 mod key_handlers;
@@ -731,7 +732,7 @@ impl App {
     /// The URI of the playing track (only when it can be treated as a track).
     fn playing_uri(&self) -> Option<String> {
         let t = self.view.track.as_ref()?;
-        is_track(&t.uri).then(|| t.uri.clone())
+        valid_track_uri(&t.uri).then(|| t.uri.clone())
     }
 
     /// Receive the answer on whether it is a favorite. The answer is kept per track, and an old track's answer is not used for display.
@@ -781,7 +782,7 @@ impl App {
                 .map(|t| (t.uri.clone(), t.name.clone()))
         };
         match found {
-            Some((uri, name)) if is_track(&uri) => Some((uri, name)),
+            Some((uri, name)) if valid_track_uri(&uri) => Some((uri, name)),
             Some(_) => {
                 self.message = Some(ts!("tui-only-tracks").into());
                 None
@@ -843,9 +844,9 @@ impl App {
                 .home
                 .get(self.selected)
                 .is_some_and(|i| i.uri.starts_with("spotify:album:")),
-            "a" => selected.is_some_and(|i| is_playable(&i.uri)),
+            "a" => selected.is_some_and(|i| valid_playable_uri(&i.uri)),
             "Enter" if on_items => {
-                selected.is_some_and(|i| is_playable(&i.uri) || is_context(&i.uri))
+                selected.is_some_and(|i| valid_playable_uri(&i.uri) || valid_context_uri(&i.uri))
             }
             "Enter" => match self.tab {
                 Tab::Home => !self.home.is_empty(),
@@ -854,9 +855,11 @@ impl App {
                 Tab::Devices => !self.devices.is_empty(),
                 Tab::Search => false,
             },
-            "P" if on_items => selected.is_some_and(|i| is_playable(&i.uri)),
+            "P" if on_items => selected.is_some_and(|i| valid_playable_uri(&i.uri)),
             "P" => !self.playlists.is_empty(),
-            "F" | "C" => self.selected_track().is_some_and(|(uri, _)| is_track(&uri)),
+            "F" | "C" => self
+                .selected_track()
+                .is_some_and(|(uri, _)| valid_track_uri(&uri)),
             "f" | "c" => self.playing_uri().is_some(),
             _ => true,
         }
@@ -1036,26 +1039,6 @@ impl App {
             .map_or(i64::MAX, |t| t.duration_ms as i64);
         (pos + delta_ms).clamp(0, dur) as u64
     }
-}
-
-/// A track (it can be added to favorites and to a playlist).
-fn is_track(uri: &str) -> bool {
-    uri.strip_prefix("spotify:track:")
-        .is_some_and(|r| !r.is_empty())
-}
-
-/// A track or an episode (it can be added to the queue).
-fn is_playable(uri: &str) -> bool {
-    uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:")
-}
-
-/// A context (album, artist, playlist, show). Playback can start from it.
-fn is_context(uri: &str) -> bool {
-    ["album", "artist", "playlist", "show"].iter().any(|k| {
-        uri.strip_prefix("spotify:")
-            .and_then(|r| r.strip_prefix(k))
-            .is_some_and(|r| r.starts_with(':'))
-    })
 }
 
 #[cfg(test)]
