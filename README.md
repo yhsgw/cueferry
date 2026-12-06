@@ -143,6 +143,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 scripts/test-install.sh   # tests for the install script
 scripts/test-uninstall.sh # tests for the uninstall script
+scripts/test-github-settings.sh # tests for the maintainers' GitHub settings script (a fake `gh`; GitHub is not touched)
 ```
 The tests run in English: `.cargo/config.toml` sets `CUEFERRY_LANG=en` for cargo, so they do not depend on your locale or saved setting.
 
