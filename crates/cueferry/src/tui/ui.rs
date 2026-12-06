@@ -332,7 +332,8 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                 .constraints([Constraint::Length(1), Constraint::Min(0)])
                 .split(area);
             f.render_widget(
-                Paragraph::new(ts!("tui-home-guide")).style(Style::default().fg(Color::DarkGray)),
+                Paragraph::new(fit_guide(ts!("tui-home-guide"), parts[0].width))
+                    .style(Style::default().fg(Color::DarkGray)),
                 parts[0],
             );
             let empty = if app.home_loading() {
@@ -431,6 +432,23 @@ fn render_list(f: &mut Frame, area: Rect, items: Vec<ListItem>, selected: usize,
         .highlight_symbol("> ")
         .highlight_style(Style::default().add_modifier(Modifier::BOLD));
     f.render_stateful_widget(list, area, &mut st);
+}
+
+/// The guide line of the Home tab (`item · item · …`), cut at the end by whole items so that none is left half shown.
+fn fit_guide(guide: &str, width: u16) -> String {
+    let mut out = String::new();
+    for item in guide.split(" · ") {
+        let next = if out.is_empty() {
+            item.to_string()
+        } else {
+            format!("{out} · {item}")
+        };
+        if Span::raw(next.clone()).width() > width as usize {
+            break;
+        }
+        out = next;
+    }
+    out
 }
 
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
@@ -911,6 +929,24 @@ mod tests {
             ready.contains("Album A — Artist") && ready.contains("ミックス"),
             "{ready}"
         );
+    }
+
+    #[test]
+    fn the_home_guide_drops_whole_items_from_the_end() {
+        let g = "m ミックス · t よく聴くアーティスト · d 最近聴いていない · w 新作";
+        assert_eq!(fit_guide(g, 200), g);
+        let w = |s: &str| Span::raw(s.to_string()).width();
+        for width in 0..=60u16 {
+            let out = fit_guide(g, width);
+            assert!(w(&out) <= width as usize, "{width}: {out:?}");
+            // Only whole items remain: the output is a prefix made of complete items.
+            assert!(
+                out.is_empty() || g == out || g.starts_with(&format!("{out} · ")),
+                "{width}: {out:?}"
+            );
+        }
+        assert_eq!(fit_guide(g, 10), "m ミックス");
+        assert_eq!(fit_guide(g, 9), "", "not even the first item fits");
     }
 
     #[test]
