@@ -1,8 +1,6 @@
 blank_issues_enabled: false
+# GitHub adds "Report a security vulnerability" by itself (private vulnerability reporting is on), so no link for it here.
 contact_links:
   - name: Ask a question or share an idea
     url: https://github.com/yhsgw/cueferry/discussions
     about: Questions and open-ended ideas belong in Discussions, not in an issue.
-  - name: Report a security problem (private)
-    url: https://github.com/yhsgw/cueferry/security/advisories/new
-    about: Do not open a public issue for a vulnerability. Never paste tokens or your Client ID.
