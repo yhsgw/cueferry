@@ -128,10 +128,10 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
             vec![("Ctrl-C", ts!("tui-hint-quit"))],
         ];
     }
-    // The launcher comes first, so it stays visible on a narrow screen.
+    // Quit first, then the launcher, so both stay visible on a narrow screen.
     let mut second = vec![
-        ("?", ts!("tui-hint-menu")),
         ("q", ts!("tui-hint-quit")),
+        ("?", ts!("tui-hint-menu")),
         ("/", ts!("tui-hint-search")),
     ];
     if app.can_go_back() {

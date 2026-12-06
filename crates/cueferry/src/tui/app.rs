@@ -607,7 +607,7 @@ impl App {
         }
     }
 
-    /// The actions the launcher offers on the current tab (the ones that work now).
+    /// The actions the launcher offers on the current tab. A row may still do nothing (for example, no track selected), as the key itself would.
     pub fn menu_entries(&self) -> Vec<MenuEntry> {
         let e = |key, label, code| MenuEntry { key, label, code };
         let c = KeyCode::Char;
@@ -670,7 +670,10 @@ impl App {
         self.menu_entries()
             .into_iter()
             .filter(|m| {
-                f.is_empty() || m.label.to_lowercase().contains(&f) || m.key.to_lowercase() == f
+                // The key as shown (after the user's rebinding) is what the user types.
+                f.is_empty()
+                    || m.label.to_lowercase().contains(&f)
+                    || self.keymap.show(m.key).to_lowercase() == f
             })
             .collect()
     }
@@ -2977,5 +2980,15 @@ mod tests {
         }
         assert_eq!(a.handle_key(code(KeyCode::Enter)), Some(Cmd::LoadHome));
         assert_eq!(a.tab, Tab::Home);
+    }
+
+    #[test]
+    fn the_menu_filter_matches_the_key_as_shown_after_rebinding() {
+        let mut a = App::new();
+        a.keymap = super::super::keys::KeyMap::parse("next = m\n").unwrap();
+        open_menu(&mut a);
+        a.handle_key(key('m'));
+        let hits: Vec<_> = a.menu_visible().iter().map(|m| m.key).collect();
+        assert!(hits.contains(&"n"), "{hits:?}");
     }
 }
