@@ -236,11 +236,11 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
     };
     f.render_widget(
         Paragraph::new(Line::from(vec![
+            tab(ts!("tui-tab-home"), Tab::Home),
             tab(ts!("tui-tab-search"), Tab::Search),
             tab(ts!("tui-tab-queue"), Tab::Queue),
             tab(ts!("tui-tab-library"), Tab::Library),
             tab(ts!("tui-tab-devices"), Tab::Devices),
-            tab(ts!("tui-tab-home"), Tab::Home),
         ])),
         area,
     );
@@ -502,7 +502,7 @@ mod tests {
         use crate::tui::app::Playlist;
         let mut a = app();
         a.handle_key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char('3'),
+            crossterm::event::KeyCode::Char('4'),
             crossterm::event::KeyModifiers::NONE,
         ));
         a.on_playlists(vec![
@@ -861,7 +861,7 @@ mod tests {
 
     #[test]
     fn the_tab_bar_has_a_devices_tab() {
-        assert!(render(&app(), 100, 20).contains("4 デバイス"));
+        assert!(render(&app(), 100, 20).contains("5 デバイス"));
     }
 
     #[test]
@@ -1034,7 +1034,7 @@ mod tests {
         assert!(s.contains("Esc"), "{s}");
         assert!(!s.contains("[ ] で種別を切り替え"), "{s}");
         // The Search tab is not affected.
-        a.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        a.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
         assert!(render(&a, 90, 20).contains("[ ] で種別を切り替え"));
     }
 

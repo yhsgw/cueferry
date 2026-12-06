@@ -6,11 +6,11 @@ use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
+    Home,
     Search,
     Queue,
     Library,
     Devices,
-    Home,
 }
 
 /// The kind of search.
@@ -1216,19 +1216,19 @@ impl App {
             }
             KeyCode::Tab => {
                 let next = match self.tab {
+                    Tab::Home => Tab::Search,
                     Tab::Search => Tab::Queue,
                     Tab::Queue => Tab::Library,
                     Tab::Library => Tab::Devices,
                     Tab::Devices => Tab::Home,
-                    Tab::Home => Tab::Search,
                 };
                 self.goto(next)
             }
-            KeyCode::Char('1') => self.goto(Tab::Search),
-            KeyCode::Char('2') => self.goto(Tab::Queue),
-            KeyCode::Char('3') => self.goto(Tab::Library),
-            KeyCode::Char('4') => self.goto(Tab::Devices),
-            KeyCode::Char('5') => self.goto(Tab::Home),
+            KeyCode::Char('1') => self.goto(Tab::Home),
+            KeyCode::Char('2') => self.goto(Tab::Search),
+            KeyCode::Char('3') => self.goto(Tab::Queue),
+            KeyCode::Char('4') => self.goto(Tab::Library),
+            KeyCode::Char('5') => self.goto(Tab::Devices),
             KeyCode::Char('j') | KeyCode::Down => {
                 if self.selected + 1 < self.list_len() {
                     self.selected += 1;
@@ -1686,6 +1686,27 @@ mod tests {
     }
 
     #[test]
+    fn the_number_keys_and_tab_follow_the_tab_order_home_search_queue_library_devices() {
+        let order = [
+            Tab::Home,
+            Tab::Search,
+            Tab::Queue,
+            Tab::Library,
+            Tab::Devices,
+        ];
+        let mut a = App::new();
+        for (i, tab) in order.iter().enumerate() {
+            a.handle_key(key(char::from(b'1' + i as u8)));
+            assert_eq!(a.tab, *tab, "key {}", i + 1);
+        }
+        a.handle_key(key('1'));
+        for tab in order.iter().cycle().skip(1).take(6) {
+            a.handle_key(code(KeyCode::Tab));
+            assert_eq!(a.tab, *tab, "Tab goes to the next one and wraps");
+        }
+    }
+
+    #[test]
     fn quit_keys() {
         let mut a = App::new();
         assert_eq!(a.handle_key(key('q')), Some(Cmd::Quit));
@@ -1894,7 +1915,7 @@ mod tests {
         let mut a = App::new();
         a.set_state(&st);
         a.link = Link::Connected;
-        a.handle_key(key('2'));
+        a.handle_key(key('3'));
         a
     }
 
@@ -1966,9 +1987,9 @@ mod tests {
         assert_eq!(a.tab, Tab::Queue);
         a.handle_key(code(KeyCode::Tab));
         assert_eq!(a.tab, Tab::Library);
-        a.handle_key(key('1'));
-        assert_eq!(a.tab, Tab::Search);
         a.handle_key(key('2'));
+        assert_eq!(a.tab, Tab::Search);
+        a.handle_key(key('3'));
         assert_eq!(a.tab, Tab::Queue);
     }
 
@@ -2015,8 +2036,8 @@ mod tests {
     #[test]
     fn entering_the_library_tab_requests_the_playlists() {
         let mut a = App::new();
-        assert_eq!(a.handle_key(key('3')), Some(Cmd::LoadPlaylists));
-        a.handle_key(key('1'));
+        assert_eq!(a.handle_key(key('4')), Some(Cmd::LoadPlaylists));
+        a.handle_key(key('2'));
         // Even when entering after a full cycle with Tab, a fetch is requested.
         a.handle_key(code(KeyCode::Tab));
         assert_eq!(a.handle_key(code(KeyCode::Tab)), Some(Cmd::LoadPlaylists));
@@ -2025,7 +2046,7 @@ mod tests {
     #[test]
     fn library_selection_and_open() {
         let mut a = App::new();
-        a.handle_key(key('3'));
+        a.handle_key(key('4'));
         a.on_playlists(playlists());
         a.handle_key(key('j'));
         assert_eq!(a.selected, 1);
@@ -2044,7 +2065,7 @@ mod tests {
     #[test]
     fn opened_playlist_items_are_shown_in_the_library_so_play_and_queue_keys_work() {
         let mut a = App::new();
-        a.handle_key(key('3'));
+        a.handle_key(key('4'));
         a.on_playlists(playlists());
         a.handle_key(code(KeyCode::Enter)); // open (token 1)
         a.on_playlist_items(1, "mix", Ok(items()));
@@ -2096,7 +2117,7 @@ mod tests {
     #[test]
     fn enter_opens_readable_playlists_and_plays_the_ones_whose_items_cannot_be_read() {
         let mut a = App::new();
-        a.handle_key(key('3'));
+        a.handle_key(key('4'));
         a.on_playlists(mixed_playlists());
         // Readable: open the contents.
         assert!(matches!(
@@ -2121,7 +2142,7 @@ mod tests {
     #[test]
     fn shift_p_plays_any_playlist_in_the_library() {
         let mut a = App::new();
-        a.handle_key(key('3'));
+        a.handle_key(key('4'));
         a.on_playlists(mixed_playlists());
         assert_eq!(
             a.handle_key(key('P')),
@@ -2135,14 +2156,14 @@ mod tests {
         // Outside the library, or when empty, do nothing.
         let mut b = App::new();
         assert_eq!(b.handle_key(key('P')), None);
-        b.handle_key(key('3'));
+        b.handle_key(key('4'));
         assert_eq!(b.handle_key(key('P')), None);
     }
 
     #[test]
     fn library_enter_with_no_playlists_does_nothing() {
         let mut a = App::new();
-        a.handle_key(key('3'));
+        a.handle_key(key('4'));
         assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
     }
 
@@ -2156,7 +2177,7 @@ mod tests {
         let Some(Cmd::Search { id: search_id, .. }) = a.handle_key(code(KeyCode::Enter)) else {
             panic!()
         };
-        a.handle_key(key('3'));
+        a.handle_key(key('4'));
         a.on_playlists(playlists());
         let Some(Cmd::OpenPlaylist { token, .. }) = a.handle_key(code(KeyCode::Enter)) else {
             panic!()
@@ -2180,7 +2201,7 @@ mod tests {
             {"uri": "spotify:track:2", "name": "q2", "artists": [], "duration_ms": 1},
             {"uri": "spotify:track:3", "name": "q3", "artists": [], "duration_ms": 1}
         ]}));
-        a.handle_key(key('2'));
+        a.handle_key(key('3'));
         a.handle_key(key('j'));
         a.handle_key(key('j'));
         assert_eq!(a.selected, 2);
@@ -2208,7 +2229,7 @@ mod tests {
                 "name": format!("q{i}"), "artists": [], "duration_ms": 1})).collect::<Vec<_>>()})
         };
         a.set_state(&q(5));
-        a.handle_key(key('2'));
+        a.handle_key(key('3'));
         for _ in 0..4 {
             a.handle_key(key('j'));
         }
@@ -2301,7 +2322,7 @@ mod tests {
     #[test]
     fn kind_keys_only_apply_on_the_search_tab() {
         let mut a = App::new();
-        a.handle_key(key('2'));
+        a.handle_key(key('3'));
         assert_eq!(a.handle_key(key(']')), None);
         assert_eq!(a.kind, Kind::Track);
     }
@@ -2656,8 +2677,8 @@ mod tests {
     fn a_list_stays_open_when_the_user_leaves_the_tab_and_comes_back() {
         let mut a = App::new();
         opened_from_library(&mut a);
-        a.handle_key(key('2'));
         a.handle_key(key('3'));
+        a.handle_key(key('4'));
         assert!(a.list_open(), "the tab comes back as it was left");
         assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
         assert_eq!(a.tab, Tab::Library);
@@ -2668,7 +2689,7 @@ mod tests {
     fn pressing_the_key_of_the_tab_you_are_on_closes_its_lists() {
         let mut a = App::new();
         opened_from_library(&mut a);
-        assert_eq!(a.handle_key(key('3')), Some(Cmd::LoadPlaylists));
+        assert_eq!(a.handle_key(key('4')), Some(Cmd::LoadPlaylists));
         assert!(!a.list_open());
     }
 
@@ -2792,8 +2813,8 @@ mod tests {
     fn the_opened_album_survives_a_tab_change_and_a_new_search_replaces_it() {
         let mut a = App::new();
         searched_then_opened_album(&mut a);
+        a.handle_key(key('3'));
         a.handle_key(key('2'));
-        a.handle_key(key('1'));
         assert!(a.list_open(), "leaving the tab does not close it");
         // A new search.
         a.handle_key(key('/'));
@@ -2851,7 +2872,7 @@ mod tests {
     #[test]
     fn the_devices_tab_is_reached_with_4_and_tab_and_loads_the_list() {
         let mut a = App::new();
-        assert_eq!(a.handle_key(key('4')), Some(Cmd::LoadDevices));
+        assert_eq!(a.handle_key(key('5')), Some(Cmd::LoadDevices));
         assert_eq!(a.tab, Tab::Devices);
         // A full cycle: Search -> Queue -> Library -> Devices -> Home -> Search.
         let mut b = App::new();
@@ -2868,7 +2889,7 @@ mod tests {
     #[test]
     fn enter_switches_to_the_selected_device_by_name() {
         let mut a = App::new();
-        a.handle_key(key('4'));
+        a.handle_key(key('5'));
         a.on_devices(devices());
         a.handle_key(key('j'));
         assert_eq!(
@@ -2881,7 +2902,7 @@ mod tests {
     #[test]
     fn the_active_and_restricted_devices_are_not_switched_to() {
         let mut a = App::new();
-        a.handle_key(key('4'));
+        a.handle_key(key('5'));
         a.on_devices(devices());
         // Already the target
         assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
@@ -2896,7 +2917,7 @@ mod tests {
     #[test]
     fn device_list_updates_clamp_the_cursor_and_report_errors() {
         let mut a = App::new();
-        a.handle_key(key('4'));
+        a.handle_key(key('5'));
         a.on_devices(devices());
         a.handle_key(key('j'));
         a.handle_key(key('j'));
@@ -2909,10 +2930,10 @@ mod tests {
         assert!(a.message.as_deref().unwrap().contains("接続できません"));
         // When on another tab, do not move the cursor.
         let mut b = App::new();
-        b.handle_key(key('4'));
+        b.handle_key(key('5'));
         b.on_devices(devices());
         b.handle_key(key('j'));
-        b.handle_key(key('1'));
+        b.handle_key(key('2'));
         b.selected = 0;
         b.on_devices(devices()[..1].to_vec());
         assert_eq!(b.selected, 0);
@@ -2930,7 +2951,7 @@ mod tests {
         let mut a = App::new();
         a.now_ms = 1_000;
         a.set_state(&on_device("cueferry-soloist", "soloist"));
-        a.handle_key(key('4'));
+        a.handle_key(key('5'));
         a.on_devices(devices());
         // Nothing changed: no reload.
         a.now_ms = 5_000;
@@ -2948,7 +2969,7 @@ mod tests {
         let mut a = App::new();
         a.now_ms = 1_000;
         a.set_state(&on_device("cueferry-soloist", "soloist"));
-        a.handle_key(key('4'));
+        a.handle_key(key('5'));
         a.set_state(&on_device("Echo", "remote"));
         // The reply still says the old device is active: keep asking.
         a.on_devices(devices());
@@ -2968,7 +2989,7 @@ mod tests {
         let mut a = App::new();
         a.now_ms = 1_000;
         a.set_state(&on_device("cueferry-soloist", "soloist"));
-        a.handle_key(key('4'));
+        a.handle_key(key('5'));
         a.set_state(&on_device("Other", "remote"));
         let mut loads = 0;
         for i in 0..30 {
@@ -2988,7 +3009,7 @@ mod tests {
         a.set_state(&on_device("cueferry-soloist", "soloist"));
         // The target changes while another tab is shown.
         a.set_state(&on_device("Echo", "remote"));
-        assert_eq!(a.handle_key(key('4')), Some(Cmd::LoadDevices));
+        assert_eq!(a.handle_key(key('5')), Some(Cmd::LoadDevices));
         // Spotify's list still lags: it must be asked again.
         a.on_devices(devices());
         a.now_ms = 3_000;
@@ -3000,15 +3021,15 @@ mod tests {
         let mut a = App::new();
         a.now_ms = 1_000;
         a.set_state(&on_device("cueferry-soloist", "soloist"));
-        a.handle_key(key('4'));
+        a.handle_key(key('5'));
         a.set_state(&on_device("Echo", "remote"));
         a.on_devices(devices());
-        a.handle_key(key('1'));
+        a.handle_key(key('2'));
         a.now_ms = 9_000;
         assert_eq!(a.on_tick(), None);
         // Coming back does not reuse leftover retries from before.
         a.set_state(&on_device("Echo", "remote"));
-        a.handle_key(key('4'));
+        a.handle_key(key('5'));
         a.on_devices(devices());
         assert_eq!(a.devices_retries, DEVICE_RELOAD_RETRIES - 1);
     }
@@ -3020,7 +3041,7 @@ mod tests {
         let mut st = on_device("Echo", "remote");
         st["is_active"] = json!(true);
         a.set_state(&st);
-        a.handle_key(key('4'));
+        a.handle_key(key('5'));
         a.on_devices(devices());
         st["is_active"] = json!(false);
         a.set_state(&st);
@@ -3103,7 +3124,7 @@ mod tests {
         assert_eq!(a.handle_key(key('F')), None);
         assert!(a.message.is_some(), "a reason is shown for a non-track");
         // A track in the queue can be selected too.
-        a.handle_key(key('2'));
+        a.handle_key(key('3'));
         a.selected = 0;
         assert_eq!(
             a.handle_key(key('F')),
@@ -3225,7 +3246,7 @@ mod tests {
     #[test]
     fn the_home_tab_is_reached_with_5_and_tab_and_loads_the_albums() {
         let mut a = App::new();
-        assert_eq!(a.handle_key(key('5')), Some(Cmd::LoadHome));
+        assert_eq!(a.handle_key(key('1')), Some(Cmd::LoadHome));
         assert_eq!(a.tab, Tab::Home);
         let mut b = App::new();
         b.tab = Tab::Devices;
@@ -3315,14 +3336,14 @@ mod tests {
     fn home_is_fetched_again_only_when_it_is_old() {
         let mut a = App::new();
         a.now_ms = 1_000;
-        assert_eq!(a.handle_key(key('5')), Some(Cmd::LoadHome));
+        assert_eq!(a.handle_key(key('1')), Some(Cmd::LoadHome));
         a.on_home(Ok(albums()));
-        a.handle_key(key('1'));
+        a.handle_key(key('2'));
         a.now_ms = 30_000;
-        assert_eq!(a.handle_key(key('5')), None);
-        a.handle_key(key('1'));
+        assert_eq!(a.handle_key(key('1')), None);
+        a.handle_key(key('2'));
         a.now_ms = 62_000;
-        assert_eq!(a.handle_key(key('5')), Some(Cmd::LoadHome));
+        assert_eq!(a.handle_key(key('1')), Some(Cmd::LoadHome));
     }
 
     #[test]
@@ -3333,13 +3354,13 @@ mod tests {
         let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('o')) else {
             panic!("o should open the album");
         };
-        a.handle_key(key('2'));
+        a.handle_key(key('3'));
         a.on_search_result(0, Vec::new());
         let before = a.results.clone();
         a.on_browse_items(token, Browse::Album, "Album One", Ok(items()));
         assert_eq!((a.tab, a.results.clone()), (Tab::Queue, before));
         // The answer is not lost: Home shows it when the user comes back.
-        a.handle_key(key('5'));
+        a.handle_key(key('1'));
         assert!(a.list_open());
     }
     fn open_menu(a: &mut App) {
@@ -3516,15 +3537,15 @@ mod tests {
         let mut a = App::new();
         open_mix_with_albums(&mut a);
         a.handle_key(key('j'));
+        a.handle_key(key('3'));
         a.handle_key(key('2'));
-        a.handle_key(key('1'));
         // The Search tab is the search: no mix tracks, and the kinds apply again.
         assert!(!a.list_open());
         assert!(a.results.is_empty());
         assert_eq!(a.handle_key(key(']')), None);
         assert_ne!(a.message.as_deref(), Some(ts!("tui-kind-not-for-lists")));
         // Home still has the mix open, with the cursor where it was.
-        a.handle_key(key('5'));
+        a.handle_key(key('1'));
         assert!(a.list_open());
         assert_eq!(a.selected, 1);
         assert_eq!(a.shown_items().unwrap(), items().as_slice());
@@ -3584,7 +3605,7 @@ mod tests {
         a.handle_key(key('/'));
         assert_eq!((a.tab, a.mode), (Tab::Search, Mode::Input));
         a.handle_key(code(KeyCode::Esc));
-        a.handle_key(key('3'));
+        a.handle_key(key('4'));
         assert!(a.list_open(), "the Library list is still open");
     }
 
@@ -3634,7 +3655,7 @@ mod tests {
         let Some(Cmd::OpenPlaylist { token, .. }) = a.handle_key(code(KeyCode::Enter)) else {
             panic!("Enter should open the playlist");
         };
-        a.handle_key(key('3'));
+        a.handle_key(key('4'));
         a.on_playlist_items(token, "mix", Ok(items()));
         assert!(!a.list_open());
     }
@@ -3939,18 +3960,18 @@ mod tests {
         a.on_search_result(1, three_tracks());
         a.handle_key(key('j'));
         a.handle_key(key('j'));
+        a.handle_key(key('3'));
         a.handle_key(key('2'));
-        a.handle_key(key('1'));
         assert_eq!(a.selected, 2);
         let mut b = App::new();
         b.on_playlists(playlists());
-        b.handle_key(key('3'));
-        b.handle_key(key('j'));
         b.handle_key(key('4'));
-        b.handle_key(key('3'));
+        b.handle_key(key('j'));
+        b.handle_key(key('5'));
+        b.handle_key(key('4'));
         assert_eq!(b.selected, 1);
         // The queue and the devices follow live state, so their cursor starts at the top.
-        b.handle_key(key('2'));
+        b.handle_key(key('3'));
         assert_eq!(b.selected, 0);
     }
 
@@ -3961,11 +3982,11 @@ mod tests {
         a.on_search_result(1, three_tracks());
         a.handle_key(key('j'));
         a.handle_key(key('j'));
-        a.handle_key(key('2'));
+        a.handle_key(key('3'));
         a.last_search_id += 1;
         let id = a.last_search_id;
         a.on_search_result(id, three_tracks()[..1].to_vec());
-        a.handle_key(key('1'));
+        a.handle_key(key('2'));
         assert_eq!(a.selected, 0);
     }
 

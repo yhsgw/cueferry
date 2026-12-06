@@ -243,11 +243,11 @@ pub fn actions(app: &App) -> Vec<Action> {
             same(2, 70, "c/C", ts!("tui-hint-to-playlist")),
         ),
         act("C", ts!("tui-menu-playlist-selected"), Some(c('C')), None),
-        act("1", ts!("tui-tab-search"), Some(c('1')), None),
-        act("2", ts!("tui-tab-queue"), Some(c('2')), None),
-        act("3", ts!("tui-tab-library"), Some(c('3')), None),
-        act("4", ts!("tui-tab-devices"), Some(c('4')), None),
-        act("5", ts!("tui-tab-home"), Some(c('5')), None),
+        act("1", ts!("tui-tab-home"), Some(c('1')), None),
+        act("2", ts!("tui-tab-search"), Some(c('2')), None),
+        act("3", ts!("tui-tab-queue"), Some(c('3')), None),
+        act("4", ts!("tui-tab-library"), Some(c('4')), None),
+        act("5", ts!("tui-tab-devices"), Some(c('5')), None),
         // Hints for the tabs and the cursor: they are keys, not launcher rows.
         act(
             "Tab",
@@ -328,11 +328,11 @@ mod tests {
     use crate::tui::app::{Item, Mode, Tab};
 
     const TABS: [Tab; 5] = [
+        Tab::Home,
         Tab::Search,
         Tab::Queue,
         Tab::Library,
         Tab::Devices,
-        Tab::Home,
     ];
 
     fn app_on(tab: Tab) -> App {
