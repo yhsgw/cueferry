@@ -52,6 +52,16 @@ pub struct SearchItem {
     pub uri: String,
     /// Artist names (tracks, albums), the owner (playlists), and so on.
     pub detail: Option<String>,
+    /// The album of a track, when the response has it (a search, the history, your top tracks, a playlist).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album: Option<AlbumRef>,
+}
+
+/// The album a track belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AlbumRef {
+    pub name: String,
+    pub uri: String,
 }
 
 /// One page of results. `total` is the overall count.
@@ -83,6 +93,8 @@ pub struct PlaylistEntry {
     pub name: String,
     pub uri: String,
     pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album: Option<AlbumRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -725,6 +737,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
                     name: it.name,
                     uri: it.uri,
                     detail: it.detail,
+                    album: it.album,
                 })
             })
             .collect();
@@ -1010,7 +1023,21 @@ fn parse_item(kind: SearchKind, v: &Value) -> Option<SearchItem> {
         SearchKind::Artist => None,
         SearchKind::Playlist => v["owner"]["display_name"].as_str().map(str::to_string),
     };
-    Some(SearchItem { name, uri, detail })
+    // A track says which album it is on (it may be missing, as in the tracks of an album).
+    let album = (kind == SearchKind::Track)
+        .then(|| {
+            Some(AlbumRef {
+                name: v["album"]["name"].as_str()?.to_string(),
+                uri: v["album"]["uri"].as_str()?.to_string(),
+            })
+        })
+        .flatten();
+    Some(SearchItem {
+        name,
+        uri,
+        detail,
+        album,
+    })
 }
 
 /// Read `{"total": n, "items": [...]}`, keeping the entries `parse` accepts.
@@ -1727,6 +1754,59 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].name, "rise");
         assert_eq!(items[0].detail.as_deref(), Some("Origa"));
+    }
+
+    #[test]
+    fn a_track_keeps_the_album_it_came_with_and_other_kinds_do_not() {
+        let track = json!({"name": "t", "uri": "spotify:track:1", "artists": [],
+            "album": {"name": "Al", "uri": "spotify:album:A1"}});
+        let it = parse_item(SearchKind::Track, &track).unwrap();
+        assert_eq!(
+            it.album,
+            Some(AlbumRef {
+                name: "Al".into(),
+                uri: "spotify:album:A1".into()
+            })
+        );
+        // No album (the tracks of an album do not repeat it) or a broken one: none.
+        let bare = json!({"name": "t", "uri": "spotify:track:1"});
+        assert_eq!(parse_item(SearchKind::Track, &bare).unwrap().album, None);
+        let broken = json!({"name": "t", "uri": "spotify:track:1", "album": {"name": "x"}});
+        assert_eq!(parse_item(SearchKind::Track, &broken).unwrap().album, None);
+        let album = json!({"name": "Al", "uri": "spotify:album:A1", "album": {"name": "n", "uri": "spotify:album:A2"}});
+        assert_eq!(parse_item(SearchKind::Album, &album).unwrap().album, None);
+        // It is sent over IPC only when there is one.
+        let wire = serde_json::to_value(&it).unwrap();
+        assert_eq!(wire["album"]["uri"], "spotify:album:A1");
+        assert!(
+            serde_json::to_value(parse_item(SearchKind::Track, &bare).unwrap())
+                .unwrap()
+                .get("album")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn playlist_entries_keep_the_album_of_each_track() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/playlists/abc123/items"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"total": 1, "items": [
+                    {"item": {"name": "n", "uri": "spotify:track:1", "artists": [],
+                              "album": {"name": "Al", "uri": "spotify:album:A1"}}}
+                ]})),
+            )
+            .mount(&server)
+            .await;
+        let page = client(&server, true)
+            .playlist_items("abc123", 50, 0)
+            .await
+            .unwrap();
+        assert_eq!(
+            page.items[0].album.as_ref().unwrap().uri,
+            "spotify:album:A1"
+        );
     }
 
     #[tokio::test]

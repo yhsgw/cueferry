@@ -204,6 +204,8 @@ pub struct Item {
     pub name: String,
     pub uri: String,
     pub detail: Option<String>,
+    /// The album (name, URI) of a track, when the answer had it. `o` on the track opens it.
+    pub album: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -788,11 +790,62 @@ impl App {
         v
     }
 
+    /// What `o` opens for the selected row: a playlist, an album, an artist, or the album of a track.
+    /// Returns what to open (`None` for a playlist, else the kind of browse, with its ID) and the name.
+    fn open_target(&self) -> Option<((Option<Browse>, String), String)> {
+        let it = self.selected_item()?;
+        let id_of = |uri: &str, prefix: &str| uri.strip_prefix(prefix).map(str::to_string);
+        if let Some(id) = id_of(&it.uri, "spotify:playlist:") {
+            return Some(((None, id), it.name.clone()));
+        }
+        if let Some(id) = id_of(&it.uri, "spotify:album:") {
+            return Some(((Some(Browse::Album), id), it.name.clone()));
+        }
+        if let Some(id) = id_of(&it.uri, "spotify:artist:") {
+            return Some(((Some(Browse::Artist), id), it.name.clone()));
+        }
+        // A track opens the album it is on.
+        let (name, uri) = it.album.as_ref()?;
+        Some((
+            (Some(Browse::Album), id_of(uri, "spotify:album:")?),
+            name.clone(),
+        ))
+    }
+
+    /// Whether the launcher's row for `key` would do something now. A row that would do nothing for the selected row is not offered.
+    fn menu_applies(&self, key: &str) -> bool {
+        let on_items = self.shown_items().is_some();
+        let selected = self.selected_item();
+        match key {
+            "o" if on_items => self.open_target().is_some(),
+            "o" => self
+                .home
+                .get(self.selected)
+                .is_some_and(|i| i.uri.starts_with("spotify:album:")),
+            "a" => selected.is_some_and(|i| is_playable(&i.uri)),
+            "Enter" if on_items => {
+                selected.is_some_and(|i| is_playable(&i.uri) || is_context(&i.uri))
+            }
+            "Enter" => match self.tab {
+                Tab::Home => !self.home.is_empty(),
+                Tab::Library => !self.playlists.is_empty(),
+                Tab::Queue => !self.view.queue.is_empty(),
+                Tab::Devices => !self.devices.is_empty(),
+                Tab::Search => false,
+            },
+            "P" => !self.playlists.is_empty(),
+            "F" | "C" => self.selected_track().is_some_and(|(uri, _)| is_track(&uri)),
+            "f" | "c" => self.playing_uri().is_some(),
+            _ => true,
+        }
+    }
+
     /// The rows that match the filter (a case-insensitive part of the description or the key).
     pub fn menu_visible(&self) -> Vec<MenuEntry> {
         let f = self.menu.filter.to_lowercase();
         self.menu_entries()
             .into_iter()
+            .filter(|m| self.menu_applies(m.key))
             .filter(|m| {
                 // The key as shown (after the user's rebinding) is what the user types.
                 f.is_empty()
@@ -1127,17 +1180,7 @@ impl App {
             KeyCode::Char('[') if self.tab == Tab::Search => self.change_kind_key(false),
             // Open a playlist, an album, or an artist from the list on screen, over it.
             KeyCode::Char('o') if self.shown_items().is_some() => {
-                let it = self.selected_item()?;
-                let name = it.name.clone();
-                let uri = it.uri.clone();
-                let browse = |prefix: &str| uri.strip_prefix(prefix).map(str::to_string);
-                let open = if let Some(id) = browse("spotify:playlist:") {
-                    (None, id)
-                } else if let Some(id) = browse("spotify:album:") {
-                    (Some(Browse::Album), id)
-                } else {
-                    (Some(Browse::Artist), browse("spotify:artist:")?)
-                };
+                let (open, name) = self.open_target()?;
                 let token = self.begin_open();
                 Some(match open {
                     (None, id) => Cmd::OpenPlaylist { token, id, name },
@@ -1411,11 +1454,13 @@ mod tests {
                 name: "rise".into(),
                 uri: "spotify:track:1".into(),
                 detail: Some("Origa".into()),
+                album: None,
             },
             Item {
                 name: "an album".into(),
                 uri: "spotify:album:9".into(),
                 detail: None,
+                album: None,
             },
         ]
     }
@@ -2164,11 +2209,13 @@ mod tests {
                     name: "mix".into(),
                     uri: "spotify:playlist:abc".into(),
                     detail: None,
+                    album: None,
                 },
                 Item {
                     name: "rise".into(),
                     uri: "spotify:track:1".into(),
                     detail: None,
+                    album: None,
                 },
             ],
         );
@@ -2207,16 +2254,19 @@ mod tests {
                     name: "an album".into(),
                     uri: "spotify:album:9".into(),
                     detail: Some("X".into()),
+                    album: None,
                 },
                 Item {
                     name: "an artist".into(),
                     uri: "spotify:artist:7".into(),
                     detail: None,
+                    album: None,
                 },
                 Item {
                     name: "rise".into(),
                     uri: "spotify:track:1".into(),
                     detail: None,
+                    album: None,
                 },
             ],
         );
@@ -2260,6 +2310,7 @@ mod tests {
             name: "one".into(),
             uri: "spotify:track:11".into(),
             detail: None,
+            album: None,
         }];
         a.on_browse_items(token, Browse::Album, "an album", Ok(tracks.clone()));
         assert_eq!(a.shown_items().unwrap(), tracks.as_slice());
@@ -2321,6 +2372,7 @@ mod tests {
             name: "Alb".into(),
             uri: "spotify:album:1".into(),
             detail: None,
+            album: None,
         }];
         a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums.clone()));
         assert_eq!(a.tab, Tab::Library);
@@ -2335,6 +2387,7 @@ mod tests {
             name: "Alb".into(),
             uri: "spotify:album:1".into(),
             detail: None,
+            album: None,
         }];
         a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums));
         assert_eq!(
@@ -2423,6 +2476,7 @@ mod tests {
             name: "one".into(),
             uri: "spotify:track:11".into(),
             detail: None,
+            album: None,
         }];
         a.on_browse_items(token, Browse::Album, "an album", Ok(tracks));
         before
@@ -2463,6 +2517,7 @@ mod tests {
             name: "an artist".into(),
             uri: "spotify:artist:7".into(),
             detail: None,
+            album: None,
         }];
         let step = |a: &mut App, rows: Vec<Item>| {
             a.handle_key(key('o'));
@@ -2473,6 +2528,7 @@ mod tests {
             name: "again".into(),
             uri: "spotify:artist:8".into(),
             detail: None,
+            album: None,
         }];
         let third = items();
         step(&mut a, second.clone());
@@ -2925,11 +2981,13 @@ mod tests {
                 name: "Album One".into(),
                 uri: "spotify:album:A1".into(),
                 detail: Some("Origa".into()),
+                album: None,
             },
             Item {
                 name: "Album Two".into(),
                 uri: "spotify:album:A2".into(),
                 detail: None,
+                album: None,
             },
         ]
     }
@@ -3202,11 +3260,13 @@ mod tests {
                 name: "Al7".into(),
                 uri: "spotify:album:A7".into(),
                 detail: Some("Origa".into()),
+                album: None,
             },
             Item {
                 name: "Al8".into(),
                 uri: "spotify:album:A8".into(),
                 detail: None,
+                album: None,
             },
         ]
     }
@@ -3346,5 +3406,106 @@ mod tests {
         a.handle_key(key('3'));
         a.on_playlist_items(token, "mix", Ok(items()));
         assert!(!a.list_open());
+    }
+
+    fn track_with_album() -> Vec<Item> {
+        vec![
+            Item {
+                name: "song".into(),
+                uri: "spotify:track:1".into(),
+                detail: None,
+                album: Some(("Al7".into(), "spotify:album:A7".into())),
+            },
+            Item {
+                name: "bare".into(),
+                uri: "spotify:track:2".into(),
+                detail: None,
+                album: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn o_on_a_track_opens_its_album_and_does_nothing_without_one() {
+        let mut a = App::new();
+        a.last_search_id = 1;
+        a.on_search_result(1, track_with_album());
+        let Some(Cmd::OpenBrowse { kind, id, name, .. }) = a.handle_key(key('o')) else {
+            panic!("o on a track with an album should open the album");
+        };
+        assert_eq!(
+            (kind, id.as_str(), name.as_str()),
+            (Browse::Album, "A7", "Al7")
+        );
+        a.handle_key(key('j'));
+        assert_eq!(a.handle_key(key('o')), None);
+    }
+
+    #[test]
+    fn five_m_o_opens_the_album_of_the_mix_track_without_g() {
+        let mut a = App::new();
+        a.tab = Tab::Home;
+        a.on_home(Ok(albums()));
+        let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('m')) else {
+            panic!("m should open the mix");
+        };
+        a.on_browse_albums(token, kind, "", Ok(track_with_album()), Some(mix_albums()));
+        let Some(Cmd::OpenBrowse { kind, id, .. }) = a.handle_key(key('o')) else {
+            panic!("o should open the album");
+        };
+        assert_eq!((kind, id.as_str()), (Browse::Album, "A7"));
+    }
+
+    fn visible_keys(a: &App) -> Vec<&'static str> {
+        a.menu_visible().iter().map(|m| m.key).collect()
+    }
+
+    #[test]
+    fn the_menu_hides_actions_that_would_do_nothing_for_the_selected_row() {
+        let mut a = App::new();
+        // No results yet: nothing to open, queue, play, or favorite.
+        let none = visible_keys(&a);
+        for k in ["o", "a", "Enter", "F", "C", "f", "c"] {
+            assert!(!none.contains(&k), "{k} in {none:?}");
+        }
+        assert!(none.contains(&"q") && none.contains(&"/"));
+        a.last_search_id = 1;
+        a.on_search_result(1, track_with_album());
+        let first = visible_keys(&a);
+        for k in ["o", "a", "Enter", "F", "C"] {
+            assert!(first.contains(&k), "{k} in {first:?}");
+        }
+        // The second track has no album: `o` goes away, the rest stay.
+        a.handle_key(key('j'));
+        let second = visible_keys(&a);
+        assert!(
+            !second.contains(&"o") && second.contains(&"a"),
+            "{second:?}"
+        );
+    }
+
+    #[test]
+    fn the_menu_shows_favorite_and_playlist_actions_for_the_playing_track_only_when_one_plays() {
+        let mut a = app_playing();
+        let k = visible_keys(&a);
+        assert!(k.contains(&"f") && k.contains(&"c"), "{k:?}");
+        a.view.track = None;
+        let k = visible_keys(&a);
+        assert!(!k.contains(&"f") && !k.contains(&"c"), "{k:?}");
+    }
+
+    #[test]
+    fn the_menu_on_the_library_and_home_roots_follows_the_rows() {
+        let mut a = App::new();
+        a.tab = Tab::Library;
+        let k = visible_keys(&a);
+        assert!(!k.contains(&"P") && !k.contains(&"Enter"), "{k:?}");
+        a.on_playlists(playlists());
+        let k = visible_keys(&a);
+        assert!(k.contains(&"P") && k.contains(&"Enter"), "{k:?}");
+        a.tab = Tab::Home;
+        assert!(!visible_keys(&a).contains(&"o"));
+        a.on_home(Ok(albums()));
+        assert!(visible_keys(&a).contains(&"o"));
     }
 }

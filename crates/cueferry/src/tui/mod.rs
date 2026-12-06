@@ -86,6 +86,10 @@ fn items_of(v: &Value) -> Vec<Item> {
                         name: i["name"].as_str()?.to_string(),
                         uri: i["uri"].as_str()?.to_string(),
                         detail: i["detail"].as_str().map(str::to_string),
+                        album: match (i["album"]["name"].as_str(), i["album"]["uri"].as_str()) {
+                            (Some(n), Some(u)) => Some((n.to_string(), u.to_string())),
+                            _ => None,
+                        },
                     })
                 })
                 .collect()

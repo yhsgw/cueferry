@@ -693,11 +693,13 @@ mod tests {
                     name: "first".into(),
                     uri: "spotify:track:1".into(),
                     detail: Some("Art".into()),
+                    album: None,
                 },
                 Item {
                     name: "second".into(),
                     uri: "spotify:track:2".into(),
                     detail: None,
+                    album: None,
                 },
             ],
         );
@@ -1115,6 +1117,7 @@ mod tests {
             name: "song".into(),
             uri: "spotify:track:1".into(),
             detail: Some("Origa".into()),
+            album: None,
         }];
         a.on_browse_albums(token, kind, "", Ok(rows), Some(vec![]));
         let s = render(&a, 90, 20);
@@ -1142,6 +1145,7 @@ mod tests {
                 name: "Alb".into(),
                 uri: "spotify:album:1".into(),
                 detail: None,
+                album: None,
             }]),
         );
         assert!(render(&a, 90, 20).contains("Alb"));
