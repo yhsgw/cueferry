@@ -78,7 +78,8 @@ pub(super) fn opt_str<'a>(p: &'a Value, key: &str) -> Result<Option<&'a str>, Ha
 }
 
 pub(super) fn parse_kind(p: &Value) -> Result<SearchKind, HandlerError> {
-    match p["kind"].as_str().unwrap_or("track") {
+    // Absent means `track`; a value that is present but not a string is a mistake, as for any other parameter.
+    match opt_str(p, "kind")?.unwrap_or("track") {
         "track" => Ok(SearchKind::Track),
         "album" => Ok(SearchKind::Album),
         "artist" => Ok(SearchKind::Artist),

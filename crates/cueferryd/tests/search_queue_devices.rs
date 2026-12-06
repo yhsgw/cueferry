@@ -101,6 +101,20 @@ async fn search_requires_a_query() {
 }
 
 #[tokio::test]
+async fn search_rejects_a_kind_that_is_not_a_known_string() {
+    let server = MockServer::start().await;
+    let d = start(&server, true).await;
+    for bad in [json!(null), json!(5), json!(["album"]), json!("podcast")] {
+        let e = Client::new(d.path.clone())
+            .read("search", json!({"q": "x", "kind": bad}))
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(e), ErrorCode::BadRequest, "kind = {bad}");
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn queue_add_goes_through_as_a_mutation() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
