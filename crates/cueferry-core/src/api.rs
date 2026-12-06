@@ -443,12 +443,16 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         })
     }
 
-    /// The recently played tracks (`GET /me/player/recently-played`, `user-read-recently-played`). Newest first.
+    /// The recently played tracks (`GET /me/player/recently-played`, `user-read-recently-played`). Newest first;
+    /// a track played several times in a row is listed once.
     pub async fn recently_played(&self, limit: u32) -> Result<Vec<SearchItem>, ApiError> {
         let l = limit.clamp(1, MAX_PAGE).to_string();
         let url = self.url("me/player/recently-played", &[("limit", &l)])?;
         let reply = self.send(reqwest::Method::GET, url, false).await?;
-        page_of(&reply.body, |e| parse_item(SearchKind::Track, &e["track"])).map(|p| p.items)
+        let mut items = page_of(&reply.body, |e| parse_item(SearchKind::Track, &e["track"]))?.items;
+        // The same track played again and again shows once (only neighbours are merged).
+        items.dedup_by(|a, b| a.uri == b.uri);
+        Ok(items)
     }
 
     /// The albums of the recently played tracks, newest first, each album once (one request,
@@ -1723,6 +1727,30 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].name, "rise");
         assert_eq!(items[0].detail.as_deref(), Some("Origa"));
+    }
+
+    #[tokio::test]
+    async fn recently_played_merges_the_same_track_played_in_a_row() {
+        let server = MockServer::start().await;
+        let e = |n: u32| {
+            json!({"played_at": "t", "track": {"name": format!("T{n}"),
+            "uri": format!("spotify:track:T{n}"), "artists": []}})
+        };
+        Mock::given(method("GET"))
+            .and(path("/me/player/recently-played"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"items": [e(1), e(1), e(1), e(2), e(1), e(1)]})),
+            )
+            .mount(&server)
+            .await;
+        let items = client(&server, true).recently_played(10).await.unwrap();
+        let uris: Vec<&str> = items.iter().map(|i| i.uri.as_str()).collect();
+        // Only neighbours are merged: T1 played again after T2 is a separate entry.
+        assert_eq!(
+            uris,
+            ["spotify:track:T1", "spotify:track:T2", "spotify:track:T1"]
+        );
     }
 
     #[tokio::test]
