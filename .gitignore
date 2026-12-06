@@ -25,6 +25,8 @@ ws.addr
 
 # Soloist (not redistributable; its data directory holds the session)
 soloist
+# ...but not the daemon's source module of that name
+!/crates/cueferryd/src/soloist/
 soloist_release_*
 soloist-data/
 
