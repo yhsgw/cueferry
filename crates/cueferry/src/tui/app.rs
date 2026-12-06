@@ -399,6 +399,9 @@ pub struct App {
     open_tab: Tab,
     pub selected: usize,
     pub last_search_id: u64,
+    /// A search was sent and its answer has not come yet. While it is true, closing a list does not move
+    /// `last_search_id` (there is no pending list to cancel: asking for a list would have superseded the search).
+    search_pending: bool,
     /// The kind of search.
     pub kind: Kind,
     /// The latest search sent (so the same content is not sent twice in a row). Cleared on failure.
@@ -455,6 +458,7 @@ impl App {
             open_tab: Tab::Search,
             selected: 0,
             last_search_id: 0,
+            search_pending: false,
             kind: Kind::Track,
             sent: None,
             edited_ms: None,
@@ -689,8 +693,10 @@ impl App {
     /// Esc and `q` inside a list: close the newest list of this tab.
     fn close_list(&mut self) -> Option<Cmd> {
         self.message = None;
-        // A list that was asked for but has not arrived yet is no longer wanted.
-        self.last_search_id += 1;
+        // A list that was asked for but has not arrived yet is no longer wanted (unless a search is the one in flight).
+        if !self.search_pending {
+            self.last_search_id += 1;
+        }
         self.pop_view();
         None
     }
@@ -737,6 +743,11 @@ impl App {
 
     /// Prepare to ask for a list to open in the current tab. Returns the number that tells the answer apart from older ones.
     fn begin_open(&mut self) -> u64 {
+        // A search still in flight is superseded: its answer will be dropped, so the same term can be sent again.
+        if self.search_pending {
+            self.search_pending = false;
+            self.sent = None;
+        }
         self.last_search_id += 1;
         self.open_tab = self.tab;
         self.last_search_id
@@ -996,6 +1007,7 @@ impl App {
         if id != self.last_search_id {
             return;
         }
+        self.search_pending = false;
         self.results = items;
         // The new results are what the Search tab shows now; lists opened from the older ones are closed.
         self.stacks[0] = Stack::default();
@@ -1014,6 +1026,7 @@ impl App {
         if id != self.last_search_id {
             return;
         }
+        self.search_pending = false;
         self.sent = None;
         self.message = Some(t!("tui-search-failed", e = e));
     }
@@ -1054,6 +1067,7 @@ impl App {
             return None;
         }
         self.last_search_id += 1;
+        self.search_pending = true;
         self.message = Some(ts!("tui-searching").into());
         self.sent = Some((self.kind, query.clone()));
         Some(Cmd::Search {
@@ -1482,7 +1496,9 @@ impl App {
     /// Go to a tab. Pressing the key of the tab you are on shows its own content again (its open lists are closed).
     fn goto(&mut self, t: Tab) -> Option<Cmd> {
         if t == self.tab {
-            self.last_search_id += 1;
+            if !self.search_pending {
+                self.last_search_id += 1;
+            }
             if let Some(i) = stack_index(t) {
                 self.stacks[i] = Stack::default();
             }
@@ -1792,6 +1808,66 @@ mod tests {
         a.message = Some("other".into());
         a.on_home(Ok(vec![]));
         assert_eq!(a.message.as_deref(), Some("other"));
+    }
+
+    /// Type `abc` on the Search tab and press Enter; returns the id of the search that was sent.
+    fn search_abc(a: &mut App) -> u64 {
+        a.handle_key(key('/'));
+        for c in "abc".chars() {
+            a.handle_key(key(c));
+        }
+        let Some(Cmd::Search { id, .. }) = a.handle_key(code(KeyCode::Enter)) else {
+            panic!("Enter should send the search");
+        };
+        id
+    }
+
+    #[test]
+    fn closing_a_list_does_not_discard_a_search_in_flight() {
+        for dismiss in ['q', 'E', '4'] {
+            let mut a = App::new();
+            opened_from_library(&mut a);
+            let id = search_abc(&mut a);
+            a.handle_key(key('4')); // back to the Library, whose list is still open
+            assert!(a.list_open());
+            a.handle_key(if dismiss == 'E' {
+                code(KeyCode::Esc)
+            } else {
+                key(dismiss)
+            });
+            assert!(!a.list_open(), "{dismiss}: the list closed");
+            a.on_search_result(id, items());
+            assert_eq!(a.results, items(), "{dismiss}: the late result is kept");
+            a.handle_key(key('/'));
+            assert_eq!(
+                a.handle_key(code(KeyCode::Enter)),
+                None,
+                "{dismiss}: the same term is not sent again"
+            );
+        }
+    }
+
+    #[test]
+    fn opening_a_list_supersedes_a_search_in_flight_and_the_term_can_be_sent_again() {
+        let mut a = App::new();
+        let id = search_abc(&mut a);
+        a.handle_key(key('4')); // the Library root
+        let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('A')) else {
+            panic!("A should open the saved albums");
+        };
+        a.on_search_result(id, items());
+        assert!(a.results.is_empty(), "the old search is ignored");
+        a.on_browse_items(token, kind, "", Ok(items()));
+        assert!(a.list_open());
+        a.handle_key(key('/'));
+        let Some(Cmd::Search {
+            id: again, query, ..
+        }) = a.handle_key(code(KeyCode::Enter))
+        else {
+            panic!("the term was never shown, so it is sent again");
+        };
+        assert_eq!(query, "abc");
+        assert_ne!(again, id);
     }
 
     #[test]
