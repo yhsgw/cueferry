@@ -894,6 +894,22 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 };
                 Ok(json!(page.map_err(map_api_error)?))
             }
+            "top.rediscover" => {
+                let r = self
+                    .api()?
+                    .top_rediscover(u32_param(p, "limit", 50)?)
+                    .await
+                    .map_err(map_api_error)?;
+                Ok(json!({"items": r.tracks, "albums": r.albums}))
+            }
+            "discover.releases" => {
+                let items = self
+                    .api()?
+                    .new_releases(u32_param(p, "artists", 5)?, u32_param(p, "limit", 30)?)
+                    .await
+                    .map_err(map_api_error)?;
+                Ok(json!({"items": items}))
+            }
             "top.mix" => {
                 let mix = self
                     .api()?

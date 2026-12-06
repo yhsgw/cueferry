@@ -166,7 +166,7 @@ fn help_rows(app: &App) -> [Vec<(&'static str, &'static str)>; 2] {
             Tab::Home => second.extend([
                 ("Enter", ts!("tui-hint-play")),
                 ("o", ts!("tui-hint-open-album")),
-                ("m/t", ts!("tui-hint-mix-top")),
+                ("m/t/d/w", ts!("tui-hint-discover")),
             ]),
         }
     }

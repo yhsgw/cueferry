@@ -77,8 +77,12 @@ async fn subscription_task(socket: PathBuf, tx: mpsc::Sender<Msg>) {
 
 /// Turn a list (an `items` array) into display items. Elements without a name or URI are skipped.
 fn items_of(v: &Value) -> Vec<Item> {
-    v["items"]
-        .as_array()
+    items_in(&v["items"])
+}
+
+/// The rows of a JSON array of items.
+fn items_in(rows: &Value) -> Vec<Item> {
+    rows.as_array()
         .map(|a| {
             a.iter()
                 .filter_map(|i| {
@@ -247,25 +251,25 @@ fn spawn_open_browse(
             app::Browse::Recent => "history.recent",
             app::Browse::TopMix => "top.mix",
             app::Browse::TopArtists => "top.artists",
+            app::Browse::Rediscover => "top.rediscover",
+            app::Browse::NewReleases => "discover.releases",
         };
-        let mut albums = None;
         let r = Client::new(socket)
             .read(method, json!({"id": id, "limit": 50}))
             .await
             .map(|v| {
-                if kind == app::Browse::TopMix {
-                    albums = Some(items_of(&json!({"items": v["albums"]})));
-                }
-                (items_of(&v), v["total"].as_u64())
+                // Some answers (the mix) also carry the same rows grouped by album.
+                let albums = v["albums"].is_array().then(|| items_in(&v["albums"]));
+                (items_of(&v), v["total"].as_u64(), albums)
             })
             .map_err(|e| e.to_string());
         // A list longer than one page shows how many of how many (the first 50 only).
-        let (r, name) = match r {
-            Ok((items, total)) => {
+        let (r, name, albums) = match r {
+            Ok((items, total, albums)) => {
                 let name = browse_title(&name, items.len(), total);
-                (Ok(items), name)
+                (Ok(items), name, albums)
             }
-            Err(e) => (Err(e), name),
+            Err(e) => (Err(e), name, None),
         };
         let _ = tx
             .send(Msg::BrowseItems(token, kind, name, r, albums))

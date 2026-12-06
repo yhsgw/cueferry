@@ -64,6 +64,8 @@ pub const DEBOUNCE_MS: u64 = 400;
 const DEVICE_RELOAD_MS: u64 = 500;
 /// How long the Home list is kept before it is fetched again (milliseconds).
 const HOME_TTL_MS: u64 = 60_000;
+/// How long a Home discovery list (mix, top artists, ...) is kept before it is asked for again (milliseconds).
+const DISCOVERY_TTL_MS: u64 = 300_000;
 const DEVICE_RELOAD_RETRIES: u8 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +118,20 @@ pub enum Browse {
     TopMix,
     /// Your top artists (no ID).
     TopArtists,
+    /// Long-term favorites you have not played lately (no ID).
+    Rediscover,
+    /// What your top artists released lately (no ID).
+    NewReleases,
+}
+
+impl Browse {
+    /// The lists on Home that cost Spotify requests and are kept for a few minutes.
+    fn is_discovery(self) -> bool {
+        matches!(
+            self,
+            Browse::TopMix | Browse::TopArtists | Browse::Rediscover | Browse::NewReleases
+        )
+    }
 }
 
 /// A request to `cueferryd` that comes from a key press.
@@ -319,6 +335,17 @@ impl ListView {
     }
 }
 
+/// A Home discovery list asked for lately, kept so that asking again soon does not spend Spotify requests.
+#[derive(Debug, Clone)]
+struct Discovered {
+    kind: Browse,
+    /// When it arrived (`now_ms`).
+    at_ms: u64,
+    items: Vec<Item>,
+    /// The same rows grouped by album, if it has them.
+    albums: Option<Vec<Item>>,
+}
+
 /// The lists opened in one tab, oldest first. Esc closes the newest.
 #[derive(Debug, Clone, Default)]
 struct Stack {
@@ -356,6 +383,8 @@ pub struct App {
     pub results: Vec<Item>,
     /// The lists opened in the Search, Library, and Home tabs. Each tab keeps its own, so leaving and coming back finds them as they were.
     stacks: [Stack; 3],
+    /// The Home discovery lists asked for lately: what, when (`now_ms`), the rows, and the rows by album.
+    discovery: Vec<Discovered>,
     /// The tab the latest opened list was asked for (the answer is shown there even if the user has moved on).
     open_tab: Tab,
     pub selected: usize,
@@ -405,6 +434,7 @@ impl App {
             input: String::new(),
             results: Vec::new(),
             stacks: Default::default(),
+            discovery: Vec::new(),
             open_tab: Tab::Search,
             selected: 0,
             last_search_id: 0,
@@ -540,7 +570,22 @@ impl App {
             Browse::Recent => ts!("tui-opened-recent").to_string(),
             Browse::TopMix => ts!("tui-opened-top-mix").to_string(),
             Browse::TopArtists => ts!("tui-opened-top-artists").to_string(),
+            Browse::Rediscover => ts!("tui-opened-rediscover").to_string(),
+            Browse::NewReleases => ts!("tui-opened-new-releases").to_string(),
         };
+        // Keep a discovery list that arrived (and is still wanted), so asking again soon does not spend requests.
+        if kind.is_discovery()
+            && token == self.last_search_id
+            && let Ok(items) = &r
+        {
+            self.discovery.retain(|d| d.kind != kind);
+            self.discovery.push(Discovered {
+                kind,
+                at_ms: self.now_ms,
+                items: items.clone(),
+                albums: albums.clone(),
+            });
+        }
         self.on_opened(token, message, r, albums);
     }
 
@@ -567,6 +612,17 @@ impl App {
             }
             Err(e) => self.message = Some(t!("tui-error", e = e)),
         }
+    }
+
+    /// The title of a Home discovery list.
+    fn browse_title(&self, kind: Browse) -> String {
+        match kind {
+            Browse::TopMix => ts!("tui-opened-top-mix"),
+            Browse::TopArtists => ts!("tui-opened-top-artists"),
+            Browse::Rediscover => ts!("tui-opened-rediscover"),
+            _ => ts!("tui-opened-new-releases"),
+        }
+        .to_string()
     }
 
     /// Open a list in `origin`'s tab, over what it shows. If the user is on that tab, the cursor goes to the top of the new list.
@@ -775,6 +831,8 @@ impl App {
                     e("o", ts!("tui-hint-open-album"), c('o')),
                     e("m", ts!("tui-hint-mix"), c('m')),
                     e("t", ts!("tui-hint-top-artists"), c('t')),
+                    e("d", ts!("tui-hint-rediscover"), c('d')),
+                    e("w", ts!("tui-hint-new-releases"), c('w')),
                 ]),
             }
         }
@@ -1296,14 +1354,40 @@ impl App {
                 Some(Cmd::Play(Some(it.uri.clone())))
             }
             // Your own mix and your top artists, opened in the results list (Esc comes back here).
-            KeyCode::Char(c @ ('m' | 't')) if self.tab == Tab::Home && !self.list_open() => {
+            KeyCode::Char(c @ ('m' | 't' | 'd' | 'w'))
+                if self.tab == Tab::Home && !self.list_open() =>
+            {
+                let kind = match c {
+                    'm' => Browse::TopMix,
+                    't' => Browse::TopArtists,
+                    'd' => Browse::Rediscover,
+                    _ => Browse::NewReleases,
+                };
+                // Asked for a few minutes ago: show that again instead of asking Spotify.
+                if let Some(Discovered { items, albums, .. }) = self
+                    .discovery
+                    .iter()
+                    .find(|d| {
+                        d.kind == kind && self.now_ms.saturating_sub(d.at_ms) <= DISCOVERY_TTL_MS
+                    })
+                    .cloned()
+                {
+                    let title = self.browse_title(kind);
+                    self.message = Some(title.clone());
+                    self.push_view(
+                        Tab::Home,
+                        ListView {
+                            title,
+                            items,
+                            albums,
+                            by_album: false,
+                        },
+                    );
+                    return None;
+                }
                 Some(Cmd::OpenBrowse {
                     token: self.begin_open(),
-                    kind: if c == 'm' {
-                        Browse::TopMix
-                    } else {
-                        Browse::TopArtists
-                    },
+                    kind,
                     id: String::new(),
                     name: String::new(),
                 })
@@ -3627,5 +3711,79 @@ mod tests {
         a.last_search_id = 1;
         a.on_search_result(1, three_tracks());
         assert!(visible_keys(&a).contains(&"P"));
+    }
+
+    fn open_home_list(a: &mut App, k: char) -> (u64, Browse) {
+        a.tab = Tab::Home;
+        a.on_home(Ok(albums()));
+        let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key(k)) else {
+            panic!("{k} should ask for a list");
+        };
+        (token, kind)
+    }
+
+    #[test]
+    fn home_d_and_w_ask_for_forgotten_favorites_and_new_releases() {
+        let mut a = App::new();
+        let (_, kind) = open_home_list(&mut a, 'd');
+        assert_eq!(kind, Browse::Rediscover);
+        let mut b = App::new();
+        let (_, kind) = open_home_list(&mut b, 'w');
+        assert_eq!(kind, Browse::NewReleases);
+        // Only on the Home root.
+        let mut c = App::new();
+        assert_eq!(c.handle_key(key('d')), None);
+        assert_eq!(c.handle_key(key('w')), None);
+    }
+
+    #[test]
+    fn a_discovery_list_is_kept_for_a_few_minutes_so_the_quota_is_not_spent_again() {
+        let mut a = App::new();
+        a.now_ms = 1_000;
+        let (token, kind) = open_home_list(&mut a, 'w');
+        a.on_browse_items(token, kind, "", Ok(items()));
+        a.handle_key(code(KeyCode::Esc));
+        // Soon after: shown again at once, nothing is asked.
+        a.now_ms = 60_000;
+        assert_eq!(a.handle_key(key('w')), None);
+        assert_eq!(a.shown_items().unwrap(), items().as_slice());
+        a.handle_key(code(KeyCode::Esc));
+        // Much later: asked again.
+        a.now_ms = 1_000 + 301_000;
+        assert!(matches!(
+            a.handle_key(key('w')),
+            Some(Cmd::OpenBrowse { .. })
+        ));
+    }
+
+    #[test]
+    fn a_failed_discovery_is_not_kept_and_each_kind_has_its_own_cache() {
+        let mut a = App::new();
+        let (token, kind) = open_home_list(&mut a, 'd');
+        a.on_browse_items(token, kind, "", Err("boom".into()));
+        assert!(!a.list_open());
+        assert!(matches!(
+            a.handle_key(key('d')),
+            Some(Cmd::OpenBrowse { .. })
+        ));
+        let mut b = App::new();
+        let (token, kind) = open_home_list(&mut b, 'm');
+        b.on_browse_items(token, kind, "", Ok(items()));
+        b.handle_key(code(KeyCode::Esc));
+        assert!(matches!(
+            b.handle_key(key('t')),
+            Some(Cmd::OpenBrowse { .. })
+        ));
+    }
+
+    #[test]
+    fn the_cached_mix_keeps_its_album_grouping() {
+        let mut a = App::new();
+        let (token, kind) = open_home_list(&mut a, 'm');
+        a.on_browse_albums(token, kind, "", Ok(items()), Some(mix_albums()));
+        a.handle_key(code(KeyCode::Esc));
+        assert_eq!(a.handle_key(key('m')), None);
+        assert_eq!(a.handle_key(key('g')), None);
+        assert_eq!(a.shown_items().unwrap(), mix_albums().as_slice());
     }
 }

@@ -389,6 +389,16 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         limit: u32,
         offset: u32,
     ) -> Result<Page<SearchItem>, ApiError> {
+        let body = self.artist_albums_body(artist_id, limit, offset).await?;
+        page_of(&body, |v| parse_item(SearchKind::Album, v))
+    }
+
+    async fn artist_albums_body(
+        &self,
+        artist_id: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Value, ApiError> {
         check_id(artist_id)?;
         let (l, o) = (limit.clamp(1, MAX_PAGE).to_string(), offset.to_string());
         let url = self.url(
@@ -399,8 +409,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
                 ("offset", &o),
             ],
         )?;
-        let reply = self.send(reqwest::Method::GET, url, false).await?;
-        page_of(&reply.body, |v| parse_item(SearchKind::Album, v))
+        Ok(self.send(reqwest::Method::GET, url, false).await?.body)
     }
 
     /// The tracks of an album (`GET /albums/{id}/tracks`).
@@ -516,6 +525,12 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         limit: u32,
         kind: SearchKind,
     ) -> Result<Page<SearchItem>, ApiError> {
+        let body = self.top_body(what, range, limit).await?;
+        page_of(&body, |v| parse_item(kind, v))
+    }
+
+    /// One request for your top items (`what` is `tracks` or `artists`); the range is checked before anything is sent.
+    async fn top_body(&self, what: &str, range: &str, limit: u32) -> Result<Value, ApiError> {
         if !matches!(range, "short_term" | "medium_term" | "long_term") {
             return Err(ApiError::InvalidInput);
         }
@@ -524,8 +539,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
             &format!("me/top/{what}"),
             &[("time_range", range), ("limit", &l)],
         )?;
-        let reply = self.send(reqwest::Method::GET, url, false).await?;
-        page_of(&reply.body, |v| parse_item(kind, v))
+        Ok(self.send(reqwest::Method::GET, url, false).await?.body)
     }
 
     /// A mix made from your own listening: your recent (short term) and medium term top tracks, taken
@@ -559,15 +573,77 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         Ok(Mix { tracks, albums })
     }
 
+    /// Your long-term favorites you have not been playing lately: the long term top tracks that are in neither the
+    /// short term nor the medium term top tracks, in long term order. Three requests.
+    pub async fn top_rediscover(&self, limit: u32) -> Result<Mix, ApiError> {
+        let recent = self.top_tracks_with_albums("short_term").await?;
+        let steady = self.top_tracks_with_albums("medium_term").await?;
+        let long = self.top_tracks_with_albums("long_term").await?;
+        let max = limit.clamp(1, MAX_PAGE) as usize;
+        let mut tracks: Vec<SearchItem> = Vec::new();
+        let mut albums: Vec<SearchItem> = Vec::new();
+        for (t, album) in long {
+            if tracks.len() >= max {
+                break;
+            }
+            if recent.iter().chain(&steady).any(|(r, _)| r.uri == t.uri) {
+                continue;
+            }
+            tracks.push(t);
+            if let Some(a) = album
+                && albums.iter().all(|x| x.uri != a.uri)
+            {
+                albums.push(a);
+            }
+        }
+        Ok(Mix { tracks, albums })
+    }
+
+    /// What your top artists released lately: the albums and singles of your `artists` top artists (medium term),
+    /// newest first, each once, at most `limit`. One request for the artists and one for each of them.
+    /// The date is added after the artist names (`Artists · 2026-10-02`).
+    pub async fn new_releases(
+        &self,
+        artists: u32,
+        limit: u32,
+    ) -> Result<Vec<SearchItem>, ApiError> {
+        let top = self.top_artists("medium_term", artists).await?;
+        let mut found: Vec<(String, SearchItem)> = Vec::new();
+        for artist in &top.items {
+            let Some(id) = artist.uri.strip_prefix("spotify:artist:") else {
+                continue;
+            };
+            let body = self.artist_albums_body(id, 10, 0).await?;
+            for v in body["items"].as_array().into_iter().flatten() {
+                let Some(mut item) = parse_item(SearchKind::Album, v) else {
+                    continue;
+                };
+                if found.iter().any(|(_, x)| x.uri == item.uri) {
+                    continue;
+                }
+                let date = v["release_date"].as_str().unwrap_or("").to_string();
+                if !date.is_empty() {
+                    item.detail = Some(match item.detail.take() {
+                        Some(names) => format!("{names} · {date}"),
+                        None => date.clone(),
+                    });
+                }
+                found.push((date, item));
+            }
+        }
+        // Dates are `YYYY`, `YYYY-MM`, or `YYYY-MM-DD`: newest first by text.
+        found.sort_by(|a, b| b.0.cmp(&a.0));
+        found.truncate(limit.clamp(1, 100) as usize);
+        Ok(found.into_iter().map(|(_, i)| i).collect())
+    }
+
     /// The top tracks of one range, each with its album (taken from the same response).
     async fn top_tracks_with_albums(
         &self,
         range: &str,
     ) -> Result<Vec<(SearchItem, Option<SearchItem>)>, ApiError> {
-        let l = MAX_PAGE.to_string();
-        let url = self.url("me/top/tracks", &[("time_range", range), ("limit", &l)])?;
-        let reply = self.send(reqwest::Method::GET, url, false).await?;
-        let items = reply.body["items"]
+        let body = self.top_body("tracks", range, MAX_PAGE).await?;
+        let items = body["items"]
             .as_array()
             .ok_or_else(|| ApiError::BadResponse(ts!("api-missing-items").into()))?;
         Ok(items
@@ -2046,6 +2122,116 @@ mod tests {
         assert_eq!(mix.albums[0].detail.as_deref(), Some("Origa"));
         // Only the two top-track requests were made.
         assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    }
+
+    fn album_track(n: u32, album: u32) -> serde_json::Value {
+        json!({"name": format!("T{n}"), "uri": format!("spotify:track:T{n}"), "artists": [],
+               "album": {"name": format!("Al{album}"), "uri": format!("spotify:album:A{album}"),
+                         "artists": []}})
+    }
+
+    async fn mount_top(server: &MockServer, range: &str, items: Vec<serde_json::Value>) {
+        Mock::given(method("GET"))
+            .and(path("/me/top/tracks"))
+            .and(query_param("time_range", range))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": items})))
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn rediscover_keeps_the_long_term_favorites_missing_from_recent_listening() {
+        let server = MockServer::start().await;
+        mount_top(
+            &server,
+            "short_term",
+            vec![album_track(1, 1), album_track(2, 1)],
+        )
+        .await;
+        mount_top(
+            &server,
+            "medium_term",
+            vec![album_track(2, 1), album_track(3, 2)],
+        )
+        .await;
+        mount_top(
+            &server,
+            "long_term",
+            vec![
+                album_track(1, 1),
+                album_track(4, 5),
+                album_track(3, 2),
+                album_track(5, 5),
+                album_track(6, 6),
+            ],
+        )
+        .await;
+        let r = client(&server, true).top_rediscover(10).await.unwrap();
+        let uris: Vec<&str> = r.tracks.iter().map(|t| t.uri.as_str()).collect();
+        // Long-term order; T1 and T3 are in recent or medium listening, so they go.
+        assert_eq!(
+            uris,
+            ["spotify:track:T4", "spotify:track:T5", "spotify:track:T6"]
+        );
+        let albums: Vec<&str> = r.albums.iter().map(|a| a.uri.as_str()).collect();
+        assert_eq!(albums, ["spotify:album:A5", "spotify:album:A6"]);
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+        assert_eq!(
+            client(&server, true)
+                .top_rediscover(2)
+                .await
+                .unwrap()
+                .tracks
+                .len(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn new_releases_come_from_the_top_artists_newest_first_without_repeats() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me/top/artists"))
+            .and(query_param("time_range", "medium_term"))
+            .and(query_param("limit", "2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": [
+                {"name": "A", "uri": "spotify:artist:AR1"},
+                {"name": "B", "uri": "spotify:artist:AR2"}]})))
+            .mount(&server)
+            .await;
+        let album = |n: &str, date: &str| {
+            json!({"name": format!("Al {n}"), "uri": format!("spotify:album:{n}"),
+                   "release_date": date, "artists": [{"name": "A"}]})
+        };
+        for (artist, albums) in [
+            (
+                "AR1",
+                vec![album("x", "2025-03-01"), album("y", "2026-10-02")],
+            ),
+            ("AR2", vec![album("z", "2026-05"), album("y", "2026-10-02")]),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(format!("/artists/{artist}/albums")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": albums})))
+                .mount(&server)
+                .await;
+        }
+        let items = client(&server, true).new_releases(2, 30).await.unwrap();
+        let uris: Vec<&str> = items.iter().map(|i| i.uri.as_str()).collect();
+        assert_eq!(
+            uris,
+            ["spotify:album:y", "spotify:album:z", "spotify:album:x"]
+        );
+        assert_eq!(items[0].detail.as_deref(), Some("A · 2026-10-02"));
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+        assert_eq!(
+            client(&server, true)
+                .new_releases(2, 2)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
     }
 
     #[tokio::test]
