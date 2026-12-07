@@ -16,6 +16,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 struct Env {
     _base: tempfile::TempDir,
+    /// Soloist's own state hub (a test publishes Soloist events here).
+    soloist: Arc<Hub>,
     path: PathBuf,
     /// The Hub for screens (after merging).
     out: Arc<Hub>,
@@ -31,21 +33,35 @@ impl Drop for Env {
 
 /// `soloist_active`: whether Soloist (this PC) is active. `baseline`: the number of always-present subscribers.
 async fn start(server: &MockServer, soloist_active: bool, baseline: usize) -> Env {
+    start_with_slow(server, soloist_active, baseline, Duration::from_millis(50)).await
+}
+
+/// `slow`: the poll interval while Soloist is the target (the fast one is 50 ms).
+async fn start_with_slow(
+    server: &MockServer,
+    soloist_active: bool,
+    baseline: usize,
+    slow: Duration,
+) -> Env {
     let (mgr, api) = common::logged_in(server);
     let soloist_hub = Arc::new(Hub::new(
         1,
         json!({"is_active": soloist_active, "device_name": "cueferry-soloist", "connected": true}),
         16,
     ));
+    let soloist_hub_for_env = soloist_hub.clone();
     let out = Arc::new(Hub::new(1, json!({}), 16));
     let (tx, rx) = tokio::sync::watch::channel(None);
-    let mux = spawn_mux(soloist_hub.clone(), rx, out.clone());
+    let (active_tx, active_rx) = tokio::sync::watch::channel(false);
+    let mux = spawn_mux(soloist_hub.clone(), rx, out.clone(), active_tx);
     let (handle, poller) = spawn_poller(
         api.clone(),
         tx,
         out.clone(),
         Arc::new(std::sync::atomic::AtomicUsize::new(baseline)),
         Duration::from_millis(50),
+        slow,
+        active_rx,
     );
     let handler = Arc::new(
         DaemonHandler::new(mgr)
@@ -60,6 +76,7 @@ async fn start(server: &MockServer, soloist_active: bool, baseline: usize) -> En
     let (base, path, server_task) = common::serve_on_socket(handler, hub);
     Env {
         _base: base,
+        soloist: soloist_hub_for_env,
         path,
         out,
         tasks: vec![mux, poller, server_task],
@@ -744,4 +761,73 @@ async fn a_server_error_on_the_target_lookup_still_falls_back_to_soloist() {
     let mut c = Client::new(d.path.clone());
     let e = c.mutate("playback.pause", json!({})).await.unwrap_err();
     assert_ne!(code_of(e), ErrorCode::RateLimited);
+}
+
+const SLOW: Duration = Duration::from_secs(30);
+
+#[tokio::test]
+async fn while_soloist_is_the_target_the_player_is_polled_slowly() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    let d = start_with_slow(&server, true, 0, SLOW).await;
+    let _tui = d.out.subscribe();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let n = hits(&server, "GET", "/me/player").await;
+    assert!(
+        n <= 1,
+        "Soloist pushes its own state; polling must be slow: {n}"
+    );
+}
+
+#[tokio::test]
+async fn when_soloist_stops_being_the_target_the_player_is_fetched_at_once_and_polling_speeds_up() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    let d = start_with_slow(&server, true, 0, SLOW).await;
+    let _tui = d.out.subscribe();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let base = hits(&server, "GET", "/me/player").await;
+    assert!(base <= 1, "slow while Soloist is the target: {base}");
+    // Another device takes over: Soloist reports it is no longer active.
+    d.soloist
+        .publish(json!({"is_active": false, "device_name": "cueferry-soloist", "connected": true}));
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let n = hits(&server, "GET", "/me/player").await;
+    assert!(
+        n >= 4,
+        "an activity change wakes the poller and the fast interval returns: {n}"
+    );
+    assert_eq!(d.out.snapshot().2["device_name"], "Room");
+}
+
+#[tokio::test]
+async fn when_soloist_becomes_the_target_again_polling_slows_down_again() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    let d = start_with_slow(&server, false, 0, SLOW).await;
+    let _tui = d.out.subscribe();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    d.soloist
+        .publish(json!({"is_active": true, "device_name": "cueferry-soloist", "connected": true}));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let before = hits(&server, "GET", "/me/player").await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let after = hits(&server, "GET", "/me/player").await;
+    assert!(after - before <= 1, "slow again: {before} -> {after}");
+}
+
+#[tokio::test]
+async fn a_change_of_the_target_does_not_poll_when_nobody_watches() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    let d = start_with_slow(&server, true, 0, SLOW).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    d.soloist
+        .publish(json!({"is_active": false, "device_name": "cueferry-soloist", "connected": true}));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        hits(&server, "GET", "/me/player").await,
+        0,
+        "no subscriber, no polling"
+    );
 }

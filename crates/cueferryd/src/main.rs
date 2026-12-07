@@ -180,7 +180,13 @@ async fn run() -> Result<(), String> {
     let hub = Arc::new(Hub::new(generation, serde_json::json!({}), 64));
     let backend = cueferryd::soloist::spawn(soloist_data_dir()?, soloist_hub.clone());
     let (remote_tx, remote_rx) = tokio::sync::watch::channel(None);
-    let _mux = cueferryd::remote::spawn_mux(soloist_hub.clone(), remote_rx, hub.clone());
+    let (soloist_active_tx, soloist_active_rx) = tokio::sync::watch::channel(false);
+    let _mux = cueferryd::remote::spawn_mux(
+        soloist_hub.clone(),
+        remote_rx,
+        hub.clone(),
+        soloist_active_tx,
+    );
     // The number of always-present subscribers (MPRIS). Set to 1 only when MPRIS could be started.
     let baseline = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (remote_handle, _poller) = cueferryd::remote::spawn_poller(
@@ -189,6 +195,8 @@ async fn run() -> Result<(), String> {
         hub.clone(),
         baseline.clone(),
         cueferryd::remote::POLL_INTERVAL,
+        cueferryd::remote::SOLOIST_POLL_INTERVAL,
+        soloist_active_rx,
     );
     let mut handler = DaemonHandler::new(tokens)
         .with_required_scopes(SCOPES.iter().map(|s| s.to_string()).collect())
