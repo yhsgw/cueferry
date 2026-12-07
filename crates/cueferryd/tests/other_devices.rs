@@ -673,3 +673,75 @@ async fn a_429_on_the_queue_still_shows_the_player_and_then_waits() {
     assert_eq!(hits(&server, "GET", "/me/player/queue").await, 1);
     let _ = &mut sub;
 }
+
+/// When `GET /me/player` is rate limited the target cannot be told. The operation must say so, not fall back to
+/// Soloist, and nothing may be sent to Spotify's mutating endpoints.
+#[tokio::test]
+async fn a_429_on_the_target_lookup_refuses_every_player_operation() {
+    for retry_after in [Some("30"), None] {
+        let server = MockServer::start().await;
+        let mut r = ResponseTemplate::new(429);
+        if let Some(s) = retry_after {
+            r = r.insert_header("Retry-After", s);
+        }
+        Mock::given(method("GET"))
+            .and(path("/me/player"))
+            .respond_with(r)
+            .mount(&server)
+            .await;
+        // Nobody subscribes, so only the operation itself looks up the target.
+        let d = start(&server, false, 99).await;
+        let mut c = Client::new(d.path.clone());
+        let ops: Vec<(&str, Value)> = vec![
+            ("playback.play", json!({})),
+            ("playback.play", json!({"uri": "spotify:track:abc123"})),
+            (
+                "playback.play_tracks",
+                json!({"uris": ["spotify:track:abc123"]}),
+            ),
+            ("playback.pause", json!({})),
+            ("playback.next", json!({})),
+            ("playback.prev", json!({})),
+            ("playback.seek", json!({"position_ms": 1000})),
+            ("playback.volume", json!({"volume": 10})),
+            ("playback.volume", json!({"delta": 5})),
+            ("playback.shuffle", json!({"enabled": true})),
+            ("playback.repeat", json!({"mode": "off"})),
+            (
+                "playback.skip_to",
+                json!({"index": 1, "uri": "spotify:track:q1"}),
+            ),
+        ];
+        for (m, params) in ops {
+            let e = c.mutate(m, params.clone()).await.unwrap_err();
+            assert_eq!(
+                code_of(e),
+                ErrorCode::RateLimited,
+                "{m} {params} must report the rate limit, not fall back to Soloist"
+            );
+        }
+        let sent = server.received_requests().await.unwrap();
+        assert!(
+            sent.iter().all(|r| r.method.as_str() == "GET"),
+            "no mutating request may be sent: {:?}",
+            sent.iter()
+                .map(|r| r.url.path().to_string())
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+/// Any other failure of the lookup keeps the documented fallback to Soloist.
+#[tokio::test]
+async fn a_server_error_on_the_target_lookup_still_falls_back_to_soloist() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/me/player"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let d = start(&server, false, 99).await;
+    let mut c = Client::new(d.path.clone());
+    let e = c.mutate("playback.pause", json!({})).await.unwrap_err();
+    assert_ne!(code_of(e), ErrorCode::RateLimited);
+}
