@@ -328,7 +328,7 @@ mod tests {
 
     fn player() -> Value {
         json!({
-            "device": {"id": "d1", "name": "Echo", "type": "Speaker", "is_active": true,
+            "device": {"id": "d1", "name": "Room", "type": "Speaker", "is_active": true,
                        "volume_percent": 24},
             "repeat_state": "context", "shuffle_state": true,
             "progress_ms": 61_000, "is_playing": true, "timestamp": 1,
@@ -387,7 +387,7 @@ mod tests {
         let q = queue_view(&json!({"queue": [{"uri": "spotify:track:3X", "name": "n",
             "album": {"name": "A", "images": [{"width": 300, "url": IMG_300}]}}]}));
         assert!(q[0].get("cover_url").is_none(), "{q}");
-        let idle = remote_view(&json!({"device": {"name": "Echo"}, "item": null}), 1);
+        let idle = remote_view(&json!({"device": {"name": "Room"}, "item": null}), 1);
         assert!(idle["track"].is_null());
     }
 
@@ -416,7 +416,7 @@ mod tests {
     #[test]
     fn the_remote_view_has_the_same_shape_as_the_soloist_state() {
         let v = remote_view(&player(), 5_000);
-        assert_eq!(v["device_name"], "Echo");
+        assert_eq!(v["device_name"], "Room");
         assert_eq!(v["status"], "playing");
         assert_eq!(v["track"]["name"], "rise");
         assert_eq!(v["track"]["artists"], json!(["Origa", "B"]));
@@ -468,7 +468,7 @@ mod tests {
         assert_eq!(m["device_name"], "cueferry-soloist");
         assert_eq!(m["control"], "soloist");
         let m = merge(&inactive, Some(&r));
-        assert_eq!(m["device_name"], "Echo");
+        assert_eq!(m["device_name"], "Room");
         assert_eq!(m["control"], "remote");
         // If no other device is active, the state of Soloist (inactive).
         let m = merge(&inactive, None);
@@ -510,7 +510,7 @@ mod tests {
         tx.send(Some(remote_view(&player(), 1))).unwrap();
         soloist.publish(json!({"is_active": false, "device_name": "S"}));
         wait(Box::new(|s| {
-            s["device_name"] == "Echo" && s["control"] == "remote"
+            s["device_name"] == "Room" && s["control"] == "remote"
         }))
         .await;
         // The other device is gone -> Soloist.

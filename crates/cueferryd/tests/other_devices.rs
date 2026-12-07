@@ -1,4 +1,4 @@
-//! Integration tests: operations on and the state of other devices (such as an Echo) (a fake Spotify).
+//! Integration tests: operations on and the state of other devices (such as a speaker) (a fake Spotify).
 
 mod common;
 
@@ -75,7 +75,7 @@ fn code_of(e: ClientError) -> ErrorCode {
 
 fn echo_player() -> Value {
     json!({
-        "device": {"id": "d1", "name": "Echo", "type": "Speaker", "is_active": true,
+        "device": {"id": "d1", "name": "Room", "type": "Speaker", "is_active": true,
                    "volume_percent": 24},
         "repeat_state": "off", "shuffle_state": false, "progress_ms": 61_000,
         "is_playing": true,
@@ -258,7 +258,7 @@ async fn switching_the_device_shows_the_new_device_state_at_once() {
     Mock::given(method("GET"))
         .and(path("/me/player/devices"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"devices": [
-            {"id": "d1", "name": "Echo", "type": "Speaker", "is_active": false,
+            {"id": "d1", "name": "Room", "type": "Speaker", "is_active": false,
              "is_restricted": false, "volume_percent": 24}]})))
         .mount(&server)
         .await;
@@ -271,11 +271,11 @@ async fn switching_the_device_shows_the_new_device_state_at_once() {
     // Even with no subscribers (beyond baseline), fetch right after a switch.
     let env = start(&server, false, 0).await;
     Client::new(env.path.clone())
-        .mutate("device.use", json!({"name": "Echo"}))
+        .mutate("device.use", json!({"name": "Room"}))
         .await
         .unwrap();
     let s = wait_state(&env.out, |s| s["control"] == "remote").await;
-    assert_eq!(s["device_name"], "Echo");
+    assert_eq!(s["device_name"], "Room");
     assert_eq!(s["track"]["name"], "rise");
     assert_eq!(s["volume"], 24);
 }
@@ -294,7 +294,7 @@ async fn the_remote_state_is_polled_only_while_someone_is_watching() {
     // When a subscriber (such as the TUI) appears, start fetching.
     let _sub = env.out.subscribe();
     let s = wait_state(&env.out, |s| s["control"] == "remote").await;
-    assert_eq!(s["device_name"], "Echo");
+    assert_eq!(s["device_name"], "Room");
     assert!(hits(&server, "GET", "/me/player").await >= 1);
 }
 
@@ -468,7 +468,7 @@ async fn permanent_subscribers_such_as_mpris_do_not_trigger_polling() {
 #[tokio::test]
 async fn a_volume_delta_is_applied_to_the_target_devices_actual_volume() {
     let server = MockServer::start().await;
-    // The Echo's real volume is 24. Do not rely on the stale value on screen (such as Soloist's 100).
+    // The remote device's real volume is 24. Do not rely on the stale value on screen (such as Soloist's 100).
     mount_player(&server, Some(echo_player())).await;
     for v in ["29", "0"] {
         Mock::given(method("PUT"))
