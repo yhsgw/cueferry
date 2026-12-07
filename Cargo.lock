@@ -709,7 +709,7 @@ dependencies = [
 
 [[package]]
 name = "cueferry"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -731,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "cueferry-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "cueferry-i18n",
@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "cueferry-i18n"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "cueferry-proto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cueferry-i18n",
  "serde",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "cueferryd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "cueferry-core",
