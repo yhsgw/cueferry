@@ -2,7 +2,7 @@
 //!
 //! `Handler::handle` below is the one place that lists every method name; each arm either is short or calls a
 //! handler method. The handlers live in `daemon/playback.rs` (playback and device switching), `daemon/library.rs`
-//! (playlists, library, browsing, discovery) and the parameter checks in `daemon/params.rs`.
+//! (playlists, library, browsing) and the parameter checks in `daemon/params.rs`.
 
 use crate::hub::Hub;
 use crate::login::{LoginController, LoginStartError, LoginState};
@@ -35,7 +35,27 @@ pub struct DaemonHandler<S: TokenStore> {
     required_scopes: Vec<String>,
     /// Serializes `playback.skip_to`, so two of them (or a check and its skips) never interleave.
     skip_lock: tokio::sync::Mutex<()>,
+    /// Fetches a cover image (replaced in tests). One fetch at a time, and the last cover is kept.
+    cover_fetch: Option<CoverFetcher>,
+    cover: tokio::sync::Mutex<Option<(String, cueferry_core::cover::CoverImage)>>,
 }
+
+/// Fetches and prepares the cover at a URL.
+pub type CoverFetcher = Arc<
+    dyn Fn(
+            String,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<
+                            cueferry_core::cover::CoverImage,
+                            cueferry_core::cover::CoverError,
+                        >,
+                    > + Send,
+            >,
+        > + Send
+        + Sync,
+>;
 
 /// What is needed to route operations to other devices (the Web API).
 pub struct RemoteRoute {
@@ -70,6 +90,8 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             remote: None,
             required_scopes: Vec::new(),
             skip_lock: tokio::sync::Mutex::new(()),
+            cover_fetch: None,
+            cover: tokio::sync::Mutex::new(None),
             version_cache: crate::soloist_info::VersionCache::new(std::time::Duration::from_secs(
                 60,
             )),
@@ -105,6 +127,11 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     /// Enable routing of operations when another device (such as an Echo) is active.
     pub fn with_remote(mut self, r: RemoteRoute) -> Self {
         self.remote = Some(r);
+        self
+    }
+    /// Replace how covers are fetched (for tests: the real one goes to Spotify's image CDN).
+    pub fn with_cover_fetcher(mut self, f: CoverFetcher) -> Self {
+        self.cover_fetch = Some(f);
         self
     }
     pub fn with_backend(mut self, backend: SoloistHandle) -> Self {
@@ -330,9 +357,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             "history.albums" => self.history_albums(p).await,
             "top.artists" => self.top_items(p, true).await,
             "top.tracks" => self.top_items(p, false).await,
-            "top.rediscover" => self.top_rediscover(p).await,
-            "discover.releases" => self.discover_releases(p).await,
-            "top.mix" => self.top_mix(p).await,
+            "cover.current" => self.cover_current().await,
             "library.save" => self.library_save(p).await,
             "library.remove" => self.library_remove(p).await,
             "library.contains" => self.library_contains(p).await,

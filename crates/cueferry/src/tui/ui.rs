@@ -1,7 +1,12 @@
 //! TUI drawing. It only reads the state (`App`) and does not change it.
 
-use super::actions::mode_hint_rows;
-use super::app::{App, Kind, Link, Mode, Tab};
+use super::actions::mode_hints;
+use super::app::{App, Kind, Link, Mode, SearchState, Tab};
+use super::cover::{COVER_COLS, COVER_ROWS};
+use crate::diagnosis::Blocker;
+
+/// Spotify's name, shown next to its cover art and metadata (a terminal cannot show the logo).
+const ATTRIBUTION: &str = "Spotify";
 use cueferry_i18n::{t, ts};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -18,11 +23,11 @@ pub fn draw(f: &mut Frame, app: &App) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(6), // Now Playing
-            Constraint::Length(1), // tabs
-            Constraint::Min(1),    // body
+            Constraint::Length(player_height(f.area().height)), // the player
+            Constraint::Length(1),                              // tabs
+            Constraint::Min(1),                                 // body
             Constraint::Length(1), // status line (message, input field)
-            Constraint::Length(2), // key hints (nano style)
+            Constraint::Length(1), // key hints (one row of context)
         ])
         .split(f.area());
     draw_now_playing(f, app, rows[0]);
@@ -47,7 +52,7 @@ pub fn draw(f: &mut Frame, app: &App) {
 fn draw_language(f: &mut Frame, app: &App) {
     let full = f.area();
     let avail = Rect {
-        height: full.height.saturating_sub(3),
+        height: full.height.saturating_sub(2),
         ..full
     };
     if avail.height == 0 || avail.width == 0 {
@@ -176,14 +181,15 @@ fn draw_picker(f: &mut Frame, app: &App, area: Rect) {
 }
 
 /// One line. The key name is reversed and the description is shown normally. Items that do not fit are dropped.
+/// If the first two (quit and the menu) do not both fit with their descriptions, the keys alone are shown instead, so that
+/// a narrow screen still tells how to get out and how to open the menu.
 fn help_line(items: &[(String, &str)], width: u16) -> Line<'static> {
+    let reversed = Style::default().add_modifier(Modifier::REVERSED);
     let mut spans: Vec<Span> = Vec::new();
     let mut used = 0usize;
+    let mut shown = 0usize;
     for (key, label) in items {
-        let k = Span::styled(
-            key.to_string(),
-            Style::default().add_modifier(Modifier::REVERSED),
-        );
+        let k = Span::styled(key.to_string(), reversed);
         let l = Span::raw(format!(" {label}  "));
         let w = k.width() + l.width();
         // The trailing margin need not fit.
@@ -191,40 +197,108 @@ fn help_line(items: &[(String, &str)], width: u16) -> Line<'static> {
             break;
         }
         used += w;
+        shown += 1;
         spans.push(k);
         spans.push(l);
+    }
+    if shown >= items.len().min(2) {
+        return Line::from(spans);
+    }
+    // Keys only, as many as fit.
+    let mut spans: Vec<Span> = Vec::new();
+    let mut used = 0usize;
+    for (key, _) in items {
+        let k = Span::styled(key.to_string(), reversed);
+        let gap = usize::from(!spans.is_empty());
+        if used + gap + k.width() > width as usize {
+            break;
+        }
+        used += gap + k.width();
+        if gap == 1 {
+            spans.push(Span::raw(" "));
+        }
+        spans.push(k);
     }
     Line::from(spans)
 }
 
 fn draw_help(f: &mut Frame, app: &App, area: Rect) {
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1); 2])
-        .split(area);
-    for (line, rect) in mode_hint_rows(app).iter().zip(rows.iter()) {
-        // Show the keys the user rebound.
-        let line: Vec<(String, &str)> =
-            line.iter().map(|(k, d)| (app.keymap.show(k), *d)).collect();
-        f.render_widget(Paragraph::new(help_line(&line, rect.width)), *rect);
+    // Show the keys the user rebound.
+    let line: Vec<(String, &str)> = mode_hints(app)
+        .iter()
+        .map(|(k, d)| (app.keymap.show(k), *d))
+        .collect();
+    f.render_widget(Paragraph::new(help_line(&line, area.width)), area);
+}
+
+/// What is wrong and the next step, for the setup guide.
+fn guide_text(b: Blocker) -> (String, String) {
+    let (what, next) = match b {
+        Blocker::DaemonDown => (
+            ts!("tui-guide-daemon-down"),
+            ts!("tui-guide-daemon-down-next"),
+        ),
+        Blocker::ClientIdUnset => (ts!("tui-guide-client-id"), ts!("tui-guide-client-id-next")),
+        Blocker::NotLoggedIn => (ts!("tui-guide-login"), ts!("tui-guide-login-next")),
+        Blocker::LoginUnverifiable => (
+            ts!("tui-guide-login-unverifiable"),
+            ts!("tui-guide-login-unverifiable-next"),
+        ),
+        Blocker::ScopesMissing => (ts!("tui-guide-scopes"), ts!("tui-guide-scopes-next")),
+        Blocker::SoloistExpired => (
+            ts!("tui-guide-soloist-expired"),
+            ts!("tui-guide-soloist-expired-next"),
+        ),
+        Blocker::SoloistCrashed => (
+            ts!("tui-guide-soloist-crashed"),
+            ts!("tui-guide-soloist-crashed-next"),
+        ),
+        Blocker::BackendDisconnected => (ts!("tui-guide-backend"), ts!("tui-guide-backend-next")),
+    };
+    (what.to_string(), next.to_string())
+}
+
+/// How many lines the player gets: title, artists and album, progress, and where it plays. A short screen gives lines back to the list.
+fn player_height(screen_height: u16) -> u16 {
+    match screen_height {
+        18.. => 4,
+        12..=17 => 3,
+        _ => 2,
     }
 }
 
 fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(" Now Playing ");
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    if inner.height == 0 || inner.width == 0 {
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
+    // With a cover, its cells are left empty (the picture is drawn there by the terminal after the frame) and the text
+    // starts after them. The word Spotify is written at the end of the title row: where the cover and the metadata come from.
+    let cover = app.cover_shown().is_some() && area.height >= COVER_ROWS;
+    let area = if cover {
+        let shift = COVER_COLS + 1;
+        Rect {
+            x: area.x + shift.min(area.width),
+            width: area.width.saturating_sub(shift),
+            ..area
+        }
+    } else {
+        area
+    };
+    if area.width == 0 {
         return;
     }
     let lines = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1); 4])
-        .split(inner);
+        .constraints(vec![Constraint::Length(1); area.height as usize])
+        .split(area);
     let v = &app.view;
+    let contrast = app.high_contrast;
+    // One accent. The high-contrast look uses white and no dim text.
+    let accent = if contrast { Color::White } else { Color::Cyan };
+    // Something blocks playback: say what and the next step, instead of a stale track.
+    let guide = app.blocker.map(guide_text);
     let (title, sub) = match &v.track {
+        _ if guide.is_some() => guide.clone().unwrap_or_default(),
         Some(t) => {
             let mut s = t.artists.join(", ");
             if let Some(a) = &t.album {
@@ -242,14 +316,35 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
         }
         None => (ts!("tui-not-playing").to_string(), String::new()),
     };
-    f.render_widget(
-        Paragraph::new(Span::styled(
-            title,
-            Style::default().add_modifier(Modifier::BOLD),
-        )),
-        lines[0],
-    );
-    f.render_widget(Paragraph::new(sub), lines[1]);
+    let title_style = if guide.is_some() {
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(accent).add_modifier(Modifier::BOLD)
+    };
+    let sub_style = if contrast || guide.is_some() {
+        Style::default()
+    } else {
+        Style::default().add_modifier(Modifier::DIM)
+    };
+    let title_area = if cover && lines[0].width > ATTRIBUTION.len() as u16 + 2 {
+        let parts = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([
+                Constraint::Min(0),
+                Constraint::Length(ATTRIBUTION.len() as u16),
+            ])
+            .split(lines[0]);
+        f.render_widget(
+            Paragraph::new(Span::styled(ATTRIBUTION, sub_style)),
+            parts[1],
+        );
+        parts[0]
+    } else {
+        lines[0]
+    };
+    f.render_widget(Paragraph::new(Span::styled(title, title_style)), title_area);
 
     let pos = app.position_now();
     let dur = v.track.as_ref().map_or(0, |t| t.duration_ms);
@@ -258,14 +353,40 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
     } else {
         (pos as f64 / dur as f64).clamp(0.0, 1.0)
     };
-    f.render_widget(
-        Gauge::default()
-            .ratio(ratio)
-            .label(format!("{} / {}", mmss(pos), mmss(dur)))
-            .gauge_style(Style::default().fg(Color::Green)),
-        lines[2],
-    );
+    let gauge = |f: &mut Frame, rect: Rect| {
+        let style = if contrast {
+            Style::default().fg(Color::Black).bg(Color::White)
+        } else {
+            Style::default().fg(accent)
+        };
+        f.render_widget(
+            Gauge::default()
+                .ratio(ratio)
+                .label(format!("{} / {}", mmss(pos), mmss(dur)))
+                .gauge_style(style),
+            rect,
+        );
+    };
+    if lines.len() < 2 {
+        return;
+    }
+    // With two lines the guide keeps both of them; otherwise the second line is the progress.
+    if lines.len() == 2 && guide.is_none() {
+        gauge(f, lines[1]);
+        return;
+    }
+    f.render_widget(Paragraph::new(Span::styled(sub, sub_style)), lines[1]);
+    if lines.len() > 2 {
+        gauge(f, lines[2]);
+    }
+    if lines.len() > 3 {
+        f.render_widget(Paragraph::new(player_status(app)), lines[3]);
+    }
+}
 
+/// Where it plays and the playback options: `▶ Playing on Kitchen  Volume 40%  Shuffle: on  Repeat: off`.
+fn player_status(app: &App) -> String {
+    let v = &app.view;
     let icon = match v.status.as_str() {
         "playing" => "▶",
         "paused" => "⏸",
@@ -277,31 +398,34 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
         "track" => ts!("tui-repeat-track"),
         _ => ts!("tui-repeat-off"),
     };
-    let active = if v.is_active {
-        ""
+    let device = if v.device_name.is_empty() {
+        "-"
     } else {
-        ts!("tui-device-inactive")
+        &v.device_name
     };
-    f.render_widget(
-        Paragraph::new(t!(
-            "tui-status-line",
-            icon = icon,
-            volume = v.volume,
-            shuffle = if v.shuffle {
-                ts!("cmd-on")
-            } else {
-                ts!("cmd-off")
-            },
-            repeat = repeat,
-            device_name = if v.device_name.is_empty() {
-                "-"
-            } else {
-                &v.device_name
-            },
-            active = active
-        )),
-        lines[3],
-    );
+    // Only a playing track "plays on" a device; a paused or stopped one is not said to.
+    let place = match v.status.as_str() {
+        "playing" => t!("tui-playing-on", device = device),
+        "paused" => t!("tui-paused-on", device = device),
+        _ => t!("tui-output-on", device = device),
+    };
+    t!(
+        "tui-status-line",
+        icon = icon,
+        place = place,
+        active = if v.is_active {
+            ""
+        } else {
+            ts!("tui-device-inactive")
+        },
+        volume = v.volume,
+        shuffle = if v.shuffle {
+            ts!("cmd-on")
+        } else {
+            ts!("cmd-off")
+        },
+        repeat = repeat
+    )
 }
 
 /// The tabs (indexes into `labels`) that fit in `width`. Whole tabs are dropped, from the end, but never the active one.
@@ -345,10 +469,15 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
         Tab::Search => {
             let parts = Layout::default()
                 .direction(Direction::Vertical)
-                .constraints([Constraint::Length(1), Constraint::Min(0)])
+                .constraints([
+                    Constraint::Length(1),
+                    Constraint::Length(1),
+                    Constraint::Min(0),
+                ])
                 .split(area);
-            draw_kinds(f, app, parts[0]);
-            let area = parts[1];
+            draw_search_field(f, app, parts[0]);
+            draw_kinds(f, app, parts[1]);
+            let area = parts[2];
             let items: Vec<ListItem> = app
                 .results
                 .iter()
@@ -361,7 +490,15 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                     ListItem::new(s)
                 })
                 .collect();
-            render_list(f, area, items, app.selected, ts!("tui-press-to-search"));
+            let empty = match app.search_state() {
+                SearchState::Idle => ts!("tui-press-to-search").to_string(),
+                SearchState::Loading => ts!("tui-searching").to_string(),
+                SearchState::Empty => {
+                    t!("tui-search-empty", query = app.sent_query().unwrap_or(""))
+                }
+                SearchState::Failed => ts!("tui-search-retry").to_string(),
+            };
+            render_list(f, area, items, app.selected, &empty);
         }
         Tab::Devices => {
             let items: Vec<ListItem> = app
@@ -415,16 +552,6 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                     ListItem::new(s)
                 })
                 .collect();
-            // One line that says what the tab can do (no request), then the albums.
-            let parts = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Length(1), Constraint::Min(0)])
-                .split(area);
-            f.render_widget(
-                Paragraph::new(fit_guide(ts!("tui-home-guide"), parts[0].width))
-                    .style(Style::default().fg(Color::DarkGray)),
-                parts[0],
-            );
             let empty = if app.home_loading() {
                 ts!("tui-home-loading")
             } else if app.home_failed() {
@@ -432,7 +559,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             } else {
                 ts!("tui-home-empty")
             };
-            render_list(f, parts[1], items, app.selected, empty);
+            render_list(f, area, items, app.selected, empty);
         }
         Tab::Library => {
             let items: Vec<ListItem> = app
@@ -461,24 +588,16 @@ fn draw_list_view(f: &mut Frame, app: &App, view: &crate::tui::app::ListView, ar
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(0)])
         .split(area);
-    let mut spans = vec![
+    let spans = vec![
         Span::styled(
             format!(" {} ", view.title),
             Style::default().add_modifier(Modifier::REVERSED),
         ),
         Span::styled(ts!("tui-list-hint"), Style::default().fg(Color::DarkGray)),
     ];
-    if view.albums.is_some() {
-        let hint = if view.by_album {
-            ts!("tui-list-group-tracks")
-        } else {
-            ts!("tui-list-group-albums")
-        };
-        spans.push(Span::styled(hint, Style::default().fg(Color::DarkGray)));
-    }
     f.render_widget(Paragraph::new(Line::from(spans)), parts[0]);
     let items: Vec<ListItem> = view
-        .shown()
+        .items
         .iter()
         .map(|it| {
             let mut s = it.name.clone();
@@ -493,6 +612,30 @@ fn draw_list_view(f: &mut Frame, app: &App, view: &crate::tui::app::ListView, ar
 }
 
 /// The row for choosing the kind of search. The selected one is shown reversed.
+/// The search field, above the kinds and the results: `/ text`, and in typing mode a reversed cell for the caret.
+fn draw_search_field(f: &mut Frame, app: &App, area: Rect) {
+    let mut spans = vec![Span::styled(
+        "/ ",
+        Style::default().add_modifier(Modifier::DIM),
+    )];
+    if app.mode == Mode::Input {
+        let caret = app.caret();
+        let chars: Vec<char> = app.input.chars().collect();
+        let before: String = chars[..caret].iter().collect();
+        let at: String = chars.get(caret).map_or(" ".to_string(), |c| c.to_string());
+        let after: String = chars.iter().skip(caret + 1).collect();
+        spans.push(Span::raw(before));
+        spans.push(Span::styled(
+            at,
+            Style::default().add_modifier(Modifier::REVERSED),
+        ));
+        spans.push(Span::raw(after));
+    } else {
+        spans.push(Span::raw(app.input.clone()));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
 fn draw_kinds(f: &mut Frame, app: &App, area: Rect) {
     let mut spans: Vec<Span> = Vec::new();
     for k in Kind::ALL {
@@ -523,35 +666,11 @@ fn render_list(f: &mut Frame, area: Rect, items: Vec<ListItem>, selected: usize,
     f.render_stateful_widget(list, area, &mut st);
 }
 
-/// The guide line of the Home tab (`item · item · …`), cut at the end by whole items so that none is left half shown.
-fn fit_guide(guide: &str, width: u16) -> String {
-    let mut out = String::new();
-    for item in guide.split(" · ") {
-        let next = if out.is_empty() {
-            item.to_string()
-        } else {
-            format!("{out} · {item}")
-        };
-        if Span::raw(next.clone()).width() > width as usize {
-            break;
-        }
-        out = next;
-    }
-    out
-}
-
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     // Told before the choice is made: the saved language will not apply while `CUEFERRY_LANG` is set.
     if app.mode == Mode::Language && app.lang_env_set {
         f.render_widget(
             Paragraph::new(ts!("tui-language-env-note")).style(Style::default().fg(Color::Yellow)),
-            area,
-        );
-        return;
-    }
-    if app.mode == Mode::Input {
-        f.render_widget(
-            Paragraph::new(format!("/{}█   [{}]", app.input, app.kind.label())),
             area,
         );
         return;

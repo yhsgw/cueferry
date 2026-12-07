@@ -89,7 +89,7 @@ fn the_search_tab_shows_the_kinds_and_marks_the_selected_one() {
     term.draw(|f| draw(f, &a)).unwrap();
     let buf = term.backend().buffer().clone();
     // In the kind row (the start of the body), only the selected "Albums" is reversed.
-    let y = 7;
+    let y = 6;
     let marked: String = (0..100)
         .filter(|x| buf[(*x, y)].modifier.contains(Modifier::REVERSED))
         .map(|x| buf[(x, y)].symbol().to_string())
@@ -100,7 +100,6 @@ fn the_search_tab_shows_the_kinds_and_marks_the_selected_one() {
 #[test]
 fn now_playing_shows_track_progress_and_options() {
     let s = render(&app(), 90, 20);
-    assert!(s.contains("Now Playing"), "{s}");
     assert!(s.contains("rise"));
     assert!(s.contains("Origa, B — OST"));
     assert!(s.contains("1:00 / 3:20"), "{s}");
@@ -108,7 +107,7 @@ fn now_playing_shows_track_progress_and_options() {
     assert!(s.contains("Volume 40%"));
     assert!(s.contains("Shuffle: on"));
     assert!(s.contains("Repeat: context"));
-    assert!(s.contains("[cueferry-soloist]"));
+    assert!(s.contains("Playing on cueferry-soloist"), "{s}");
 }
 
 #[test]
@@ -202,7 +201,7 @@ fn input_mode_shows_the_typed_query() {
     let mut a = app();
     a.mode = Mode::Input;
     a.input = "origa".into();
-    assert!(render(&a, 90, 20).contains("/origa"));
+    assert!(render(&a, 90, 20).contains("/ origa"));
 }
 
 #[test]
@@ -232,25 +231,42 @@ fn last_rows(s: &str, n: usize) -> String {
 }
 
 #[test]
-fn the_key_help_fills_the_bottom_two_rows_in_normal_mode() {
+fn the_key_help_is_one_row_of_context_in_normal_mode() {
     let s = render(&app(), 120, 20);
-    let help = last_rows(&s, 2);
-    for want in [
-        "space Play/Pause",
+    let help = last_rows(&s, 1);
+    for want in ["space Play/Pause", "q Quit", "? Menu", "/ Search"] {
+        assert!(help.contains(want), "{want}\n{s}");
+    }
+    // The transport keys are in the launcher, not in the bar.
+    for gone in [
         "n Next",
         "+/- Volume",
         "←/→ Seek",
-        "q Quit",
-        "/ Search",
+        "s Shuffle",
+        "L Language",
     ] {
-        assert!(help.contains(want), "{want}\n{s}");
+        assert!(!help.contains(gone), "{gone}\n{s}");
     }
+    // The status line sits directly above the one hint row (nothing is between them).
+    let rows: Vec<&str> = s.lines().collect();
+    assert!(!rows[rows.len() - 2].contains("q Quit"), "{s}");
+}
+
+#[test]
+fn the_key_help_survives_a_very_narrow_screen_as_keys_only() {
+    for w in [10u16, 14, 16, 20, 30] {
+        let help = last_rows(&render(&app(), w, 20), 1);
+        assert!(help.contains('q') && help.contains('?'), "{w}: {help:?}");
+    }
+    // Too narrow for the words: the keys alone, still both.
+    let help = last_rows(&render(&app(), 8, 20), 1);
+    assert!(help.contains("q ?"), "{help:?}");
 }
 
 #[test]
 fn the_key_help_depends_on_the_tab() {
     let mut a = app();
-    let search = last_rows(&render(&a, 140, 20), 2);
+    let search = last_rows(&render(&a, 140, 20), 1);
     assert!(
         search.contains("[ ] Kind") && search.contains("a Queue"),
         "{search}"
@@ -258,7 +274,7 @@ fn the_key_help_depends_on_the_tab() {
     // On the Search tab, `P` plays from the cursor; it is the Library's plain `P Play` that differs.
     assert!(search.contains("P Play from here"), "{search}");
     a.tab = Tab::Library;
-    let lib = last_rows(&render(&a, 140, 20), 2);
+    let lib = last_rows(&render(&a, 140, 20), 1);
     assert!(
         lib.contains("P Play")
             && !lib.contains("P Play from here")
@@ -270,7 +286,7 @@ fn the_key_help_depends_on_the_tab() {
         "{lib}"
     );
     a.tab = Tab::Queue;
-    let q = last_rows(&render(&a, 140, 20), 2);
+    let q = last_rows(&render(&a, 140, 20), 1);
     assert!(!q.contains("a Queue") && !q.contains("P Play"), "{q}");
     assert!(q.contains("q Quit"), "{q}");
 }
@@ -281,7 +297,7 @@ fn the_key_help_in_input_mode_lists_the_input_keys() {
     a.mode = Mode::Input;
     a.input = "x".into();
     let s = render(&a, 120, 20);
-    let help = last_rows(&s, 2);
+    let help = last_rows(&s, 1);
     for want in [
         "Enter Confirm",
         "Esc Cancel",
@@ -293,8 +309,8 @@ fn the_key_help_in_input_mode_lists_the_input_keys() {
     }
     assert!(!help.contains("space Play/Pause"), "{help}");
     assert!(
-        s.contains("/x"),
-        "the input field stays above the hints: {s}"
+        s.contains("/ x"),
+        "the input field stays above the results: {s}"
     );
 }
 
@@ -323,7 +339,7 @@ fn narrow_terminals_drop_the_lowest_priority_keys_and_keep_quit() {
     for w in [20u16, 30, 40, 60] {
         let s = render(&a, w, 20);
         assert!(
-            last_rows(&s, 2).contains("q Quit"),
+            last_rows(&s, 1).contains("q Quit"),
             "quit disappeared at width {w}\n{s}"
         );
         for l in s.lines() {
@@ -415,27 +431,22 @@ fn dev(name: &str, active: bool, restricted: bool) -> crate::tui::app::Device {
 }
 
 #[test]
-fn home_shows_the_guide_line_in_every_state() {
+fn home_shows_loading_empty_failed_and_ready_states() {
     let mut a = app();
     a.start_on_home();
     let loading = render(&a, 100, 20);
     assert!(loading.contains("Loading"), "{loading}");
-    assert!(
-        loading.contains("Mix") && loading.contains("New releases"),
-        "{loading}"
-    );
     a.on_home(Ok(vec![]));
     let empty = render(&a, 100, 20);
-    assert!(empty.contains("No play history yet"), "{empty}");
+    assert!(empty.contains("Nothing played yet"), "{empty}");
     assert!(!empty.contains("Loading"), "{empty}");
-    assert!(empty.contains("Mix"), "{empty}");
+    assert!(!empty.contains("Mix"), "{empty}");
     let mut f = app();
     f.start_on_home();
     f.on_home(Err("boom".into()));
     let failed = render(&f, 100, 20);
     assert!(failed.contains("Press 1 to retry"), "{failed}");
-    assert!(!failed.contains("No play history yet"), "{failed}");
-    assert!(failed.contains("Mix"), "{failed}");
+    assert!(!failed.contains("Nothing played yet"), "{failed}");
     assert!(!failed.contains("Loading"), "{failed}");
     let mut r = app();
     r.start_on_home();
@@ -446,33 +457,11 @@ fn home_shows_the_guide_line_in_every_state() {
         album: None,
     }]));
     let ready = render(&r, 100, 20);
-    assert!(
-        ready.contains("Album A — Artist") && ready.contains("Mix"),
-        "{ready}"
-    );
+    assert!(ready.contains("Album A — Artist"), "{ready}");
 }
 
 #[test]
-fn the_home_guide_drops_whole_items_from_the_end() {
-    // Full-width text on purpose: widths are counted in columns, not in characters.
-    let g = "m ミックス · t よく聴くアーティスト · d 最近聴いていない · w 新作";
-    assert_eq!(fit_guide(g, 200), g);
-    let w = |s: &str| Span::raw(s.to_string()).width();
-    for width in 0..=60u16 {
-        let out = fit_guide(g, width);
-        assert!(w(&out) <= width as usize, "{width}: {out:?}");
-        // Only whole items remain: the output is a prefix made of complete items.
-        assert!(
-            out.is_empty() || g == out || g.starts_with(&format!("{out} · ")),
-            "{width}: {out:?}"
-        );
-    }
-    assert_eq!(fit_guide(g, 10), "m ミックス");
-    assert_eq!(fit_guide(g, 9), "", "not even the first item fits");
-}
-
-#[test]
-fn the_home_guide_is_cut_on_a_narrow_screen_without_panicking() {
+fn home_does_not_panic_on_a_narrow_screen() {
     let mut a = app();
     a.start_on_home();
     for w in [10u16, 20, 30, 40] {
@@ -549,7 +538,7 @@ fn the_devices_tab_lists_devices_marks_the_active_one_and_the_locked_ones() {
         "{s}"
     );
     assert!(line("Locked").contains("[restricted]"), "{s}");
-    assert!(last_rows(&s, 2).contains("Enter Play here"), "{s}");
+    assert!(last_rows(&s, 1).contains("Enter Play here"), "{s}");
     // When empty
     a.on_devices(vec![]);
     assert!(render(&a, 100, 20).contains("No devices"));
@@ -576,7 +565,7 @@ fn now_playing_shows_the_device_that_is_playing() {
     a.set_state(&st);
     a.link = Link::Connected;
     let s = render(&a, 100, 20);
-    assert!(s.contains("[Echo]"), "{s}");
+    assert!(s.contains("Playing on Echo"), "{s}");
     assert!(!s.contains("(inactive)"), "{s}");
 }
 #[test]
@@ -638,7 +627,7 @@ fn the_picker_lists_writable_playlists_with_the_track_and_the_selection() {
         "a mark on the selected row\n{s}"
     );
     assert!(!line("my mix").contains('>'), "{s}");
-    let help = last_rows(&s, 2);
+    let help = last_rows(&s, 1);
     assert!(help.contains("Enter") && help.contains("Esc"), "{help}");
     // Even on a small terminal, do not panic.
     for (w, h) in [(1, 1), (10, 3), (20, 5), (30, 8)] {
@@ -649,7 +638,7 @@ fn the_picker_lists_writable_playlists_with_the_track_and_the_selection() {
 #[test]
 fn the_key_help_offers_esc_to_go_back_only_after_opening_from_the_library() {
     let mut a = app();
-    let before = last_rows(&render(&a, 160, 20), 2);
+    let before = last_rows(&render(&a, 160, 20), 1);
     assert!(!before.contains("Esc"), "{before}");
     a.tab = Tab::Library;
     a.handle_key(crossterm::event::KeyEvent::new(
@@ -658,29 +647,40 @@ fn the_key_help_offers_esc_to_go_back_only_after_opening_from_the_library() {
     ));
     let token = a.last_search_id;
     a.on_browse_items(token, crate::tui::app::Browse::SavedAlbums, "", Ok(vec![]));
-    let after = last_rows(&render(&a, 160, 20), 2);
+    let after = last_rows(&render(&a, 160, 20), 1);
     assert!(after.contains("Esc Back"), "{after}");
 }
 
 #[test]
-fn the_key_help_mentions_favorites_and_playlists() {
-    let a = app();
-    let help = last_rows(&render(&a, 160, 20), 2);
+fn favorites_and_playlists_are_in_the_launcher_not_in_the_key_help() {
+    let mut a = app();
+    let help = last_rows(&render(&a, 160, 20), 1);
     assert!(
-        help.contains("f/F Favorite") && help.contains("c/C To playlist"),
+        !help.contains("Favorite") && !help.contains("To playlist"),
         "{help}"
     );
+    a.handle_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
+    for c in "favor".chars() {
+        a.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    let s = render(&a, 100, 24);
+    assert!(s.contains("Favorite"), "{s}");
 }
 
 #[test]
-fn a_list_opened_in_home_shows_its_title_and_the_group_hint() {
+fn a_list_opened_in_home_shows_its_title_and_the_hint() {
     let mut a = app();
     a.tab = Tab::Home;
-    a.on_home(Ok(vec![]));
+    a.on_home(Ok(vec![Item {
+        name: "Album A".into(),
+        uri: "spotify:album:A1".into(),
+        detail: None,
+        album: None,
+    }]));
     let Some(Cmd::OpenBrowse { token, kind, .. }) =
-        a.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE))
+        a.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE))
     else {
-        panic!("m should open the mix");
+        panic!("o should open the album");
     };
     let rows = vec![Item {
         name: "song".into(),
@@ -688,11 +688,11 @@ fn a_list_opened_in_home_shows_its_title_and_the_group_hint() {
         detail: Some("Origa".into()),
         album: None,
     }];
-    a.on_browse_albums(token, kind, "", Ok(rows), Some(vec![]));
+    a.on_browse_items(token, kind, "Album A", Ok(rows));
     let s = render(&a, 90, 20);
-    assert!(s.contains("Your mix"), "{s}");
+    assert!(s.contains("Album A"), "{s}");
     assert!(s.contains("song — Origa"), "{s}");
-    assert!(s.contains("v: group by album"), "{s}");
+    assert!(!s.contains("group by album"), "{s}");
     assert!(s.contains("Esc"), "{s}");
     assert!(!s.contains("[ ] switches the kind"), "{s}");
     // The Search tab is not affected.
@@ -723,22 +723,12 @@ fn a_list_in_the_library_is_drawn_and_tiny_screens_do_not_panic() {
     }
 }
 
-/// The code relies on the shape of a few messages in every language: the home guide is `key label` items joined by " · "
-/// (cut by whole items), and each tab label starts with its number key.
+/// The code relies on the shape of a few messages in every language: each tab label starts with its number key.
 #[test]
 fn every_language_keeps_the_shape_the_tui_relies_on() {
-    use cueferry_i18n::{Lang, t_in};
+    use cueferry_i18n::Lang;
     let w = |s: &str| Span::raw(s.to_string()).width();
     for lang in Lang::all() {
-        let guide = t_in!(lang, "tui-home-guide");
-        let keys: Vec<&str> = guide
-            .split(" · ")
-            .map(|item| item.split(' ').next().unwrap())
-            .collect();
-        assert_eq!(keys, ["m", "t", "d", "w"], "{}: {guide}", lang.code());
-        // The first item always fits on a normal 80-column screen, and a wide screen shows the whole guide.
-        assert_eq!(fit_guide(&guide, 200), guide, "{}", lang.code());
-        assert!(!fit_guide(&guide, 80).is_empty(), "{}", lang.code());
         for (n, key) in [
             ("1", "tui-tab-home"),
             ("2", "tui-tab-search"),
@@ -848,4 +838,355 @@ async fn the_status_line_tells_that_cueferry_lang_wins_only_when_it_is_set() {
         assert!(render(&a, 100, 24).contains("CUEFERRY_LANG"));
     })
     .await;
+}
+
+// ---- The setup guide ----
+
+use crate::diagnosis::Blocker;
+
+fn blocked(b: Blocker) -> App {
+    let mut a = App::new();
+    a.blocker = Some(b);
+    a
+}
+
+#[test]
+fn each_blocker_shows_what_is_wrong_and_the_next_step() {
+    let cases = [
+        (Blocker::DaemonDown, "systemctl --user start cueferryd"),
+        (Blocker::ClientIdUnset, "client_id.txt"),
+        (Blocker::NotLoggedIn, "cueferry login"),
+        (Blocker::LoginUnverifiable, "keyring"),
+        (Blocker::ScopesMissing, "cueferry login"),
+        (Blocker::SoloistExpired, "new Soloist"),
+        (Blocker::SoloistCrashed, "journalctl"),
+        (Blocker::BackendDisconnected, "cueferry doctor"),
+    ];
+    let mut seen = Vec::new();
+    for (b, step) in cases {
+        let s = render(&blocked(b), 100, 20);
+        assert!(s.contains(step), "{b:?}: {s}");
+        assert!(s.contains("Next:"), "{b:?}: {s}");
+        assert!(!seen.contains(&s), "{b:?} looks like another blocker");
+        seen.push(s);
+    }
+}
+
+#[test]
+fn the_guide_replaces_a_stale_track_and_goes_away_with_the_blocker() {
+    let mut a = app();
+    a.blocker = Some(Blocker::NotLoggedIn);
+    let s = render(&a, 100, 20);
+    assert!(s.contains("cueferry login"), "{s}");
+    assert!(
+        !s.contains("rise"),
+        "the old track is not shown next to the guide:\n{s}"
+    );
+    a.blocker = None;
+    let s = render(&a, 100, 20);
+    assert!(s.contains("rise") && !s.contains("Next:"), "{s}");
+}
+
+#[test]
+fn the_guide_does_not_panic_on_tiny_terminals() {
+    let a = blocked(Blocker::ClientIdUnset);
+    for (w, h) in [(1, 1), (10, 3), (20, 5), (5, 40), (200, 2), (40, 8)] {
+        let _ = render(&a, w, h);
+    }
+}
+
+#[tokio::test]
+async fn the_guide_is_shown_in_japanese_and_stays_within_the_width() {
+    with_lang(Lang::JA, async {
+        for b in [
+            Blocker::DaemonDown,
+            Blocker::ClientIdUnset,
+            Blocker::NotLoggedIn,
+        ] {
+            let s = render(&blocked(b), 40, 12);
+            assert!(!s.contains("Next:"), "{b:?} is not translated:\n{s}");
+            for line in s.lines() {
+                assert!(Span::raw(line.to_string()).width() <= 40, "{line}");
+            }
+        }
+    })
+    .await;
+}
+
+// ---- The player area ----
+
+fn row_of(s: &str, needle: &str) -> Option<usize> {
+    s.lines().position(|l| l.contains(needle))
+}
+
+#[test]
+fn the_player_is_four_lines_on_a_tall_screen_three_on_a_medium_one_two_on_a_short_one() {
+    for (h, tabs_row) in [(24u16, 4usize), (18, 4), (17, 3), (12, 3), (11, 2), (6, 2)] {
+        let s = render(&app(), 100, h);
+        assert_eq!(row_of(&s, "1 Home"), Some(tabs_row), "H={h}:\n{s}");
+    }
+}
+
+#[test]
+fn the_player_has_no_box_and_the_list_gets_the_rows() {
+    let s = render(&app(), 100, 24);
+    assert!(!s.contains("Now Playing"), "{s}");
+    // The body (below the tabs) is 24 - 4 - 1 - 1 - 1 = 17 rows.
+    let tabs = row_of(&s, "1 Home").unwrap();
+    assert_eq!(24 - tabs - 1 - 1 - 1, 17);
+}
+
+#[test]
+fn the_title_is_first_then_artists_and_album_then_progress_then_where_it_plays() {
+    let s = render(&app(), 100, 24);
+    let rows: Vec<&str> = s.lines().collect();
+    assert!(rows[0].contains("rise"), "{s}");
+    assert!(rows[1].contains("Origa, B — OST"), "{s}");
+    assert!(rows[2].contains("1:00 / 3:20"), "{s}");
+    assert!(rows[3].contains("Playing on cueferry-soloist"), "{s}");
+    assert!(
+        rows[3].contains("Volume 40%") && rows[3].contains("Shuffle: on"),
+        "{s}"
+    );
+}
+
+#[test]
+fn the_wording_of_the_device_line_follows_the_state() {
+    let mut st = state();
+    st["status"] = json!("paused");
+    let mut a = App::new();
+    a.set_state(&st);
+    a.link = Link::Connected;
+    assert!(render(&a, 100, 24).contains("Paused on cueferry-soloist"));
+    st["status"] = json!("stopped");
+    a.set_state(&st);
+    let s = render(&a, 100, 24);
+    assert!(
+        s.contains("Device: cueferry-soloist") && !s.contains("Playing on"),
+        "{s}"
+    );
+    st["device_name"] = json!("");
+    a.set_state(&st);
+    assert!(render(&a, 100, 24).contains("Device: -"));
+}
+
+#[test]
+fn a_medium_screen_keeps_progress_and_drops_the_device_line() {
+    let s = render(&app(), 100, 14);
+    assert!(
+        s.contains("1:00 / 3:20") && !s.contains("Playing on"),
+        "{s}"
+    );
+}
+
+#[test]
+fn a_short_screen_keeps_the_title_and_the_progress() {
+    let s = render(&app(), 100, 10);
+    let rows: Vec<&str> = s.lines().collect();
+    assert!(
+        rows[0].contains("rise") && rows[1].contains("1:00 / 3:20"),
+        "{s}"
+    );
+}
+
+#[test]
+fn the_guide_keeps_both_of_its_lines_even_on_a_short_screen() {
+    let s = render(&blocked(Blocker::NotLoggedIn), 100, 10);
+    let rows: Vec<&str> = s.lines().collect();
+    assert!(
+        rows[0].contains("not logged in") || rows[0].contains("not"),
+        "{s}"
+    );
+    assert!(rows[1].contains("cueferry login"), "{s}");
+}
+
+fn style_at(app: &App, w: u16, h: u16, x: u16, y: u16) -> ratatui::style::Style {
+    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+    term.draw(|f| draw(f, app)).unwrap();
+    term.backend().buffer()[(x, y)].style()
+}
+
+#[test]
+fn the_title_has_the_accent_the_second_line_is_dim_and_high_contrast_turns_both_off() {
+    use ratatui::style::{Color, Modifier};
+    let mut a = app();
+    let title = style_at(&a, 100, 24, 0, 0);
+    assert_eq!(title.fg, Some(Color::Cyan));
+    assert!(title.add_modifier.contains(Modifier::BOLD));
+    let sub = style_at(&a, 100, 24, 0, 1);
+    assert!(sub.add_modifier.contains(Modifier::DIM), "{sub:?}");
+    a.high_contrast = true;
+    let title = style_at(&a, 100, 24, 0, 0);
+    assert_eq!(title.fg, Some(Color::White));
+    let sub = style_at(&a, 100, 24, 0, 1);
+    assert!(!sub.add_modifier.contains(Modifier::DIM), "{sub:?}");
+    // The filled part of the progress bar is black on white.
+    let bar = style_at(&a, 100, 24, 0, 2);
+    assert_eq!((bar.fg, bar.bg), (Some(Color::Black), Some(Color::White)));
+}
+
+// ---- The search field in the Search tab ----
+
+#[test]
+fn the_field_is_above_the_kinds_and_the_results_and_not_in_the_status_line() {
+    let mut a = app();
+    a.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    for c in "abc".chars() {
+        a.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    let s = render(&a, 100, 24);
+    let field = row_of(&s, "/ abc").expect(&s);
+    let kinds = row_of(&s, "Tracks").expect(&s);
+    assert_eq!(kinds, field + 1, "{s}");
+    let rows: Vec<&str> = s.lines().collect();
+    assert!(
+        !rows[rows.len() - 2].contains("abc"),
+        "the status line is for messages:\n{s}"
+    );
+}
+
+#[test]
+fn the_caret_is_a_reversed_cell_at_its_place() {
+    use ratatui::style::Modifier;
+    let mut a = app();
+    a.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    for c in "abc".chars() {
+        a.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    a.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+    let s = render(&a, 100, 24);
+    let y = row_of(&s, "/ abc").unwrap() as u16;
+    let reversed: String = (0..100)
+        .filter(|x| {
+            style_at(&a, 100, 24, *x, y)
+                .add_modifier
+                .contains(Modifier::REVERSED)
+        })
+        .map(|x| {
+            s.lines()
+                .nth(y as usize)
+                .unwrap()
+                .chars()
+                .nth(x as usize)
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(reversed, "c", "{s}");
+}
+
+#[test]
+fn the_empty_area_says_what_is_going_on() {
+    let mut a = app();
+    a.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    a.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    a.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(render(&a, 100, 24).contains("Searching"), "loading");
+    let id = a.last_search_id;
+    a.on_search_result(id, vec![]);
+    let s = render(&a, 100, 24);
+    assert!(s.contains("No results for \"x\""), "{s}");
+    a.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+    a.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    a.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let id = a.last_search_id;
+    a.on_search_error(id, "boom".into());
+    let s = render(&a, 100, 24);
+    assert!(
+        s.contains("Search failed") && s.contains("Enter to retry"),
+        "{s}"
+    );
+}
+
+#[test]
+fn the_idle_hint_is_shown_before_any_search() {
+    let s = render(&app(), 100, 24);
+    assert!(s.contains("Press `/` to search"), "{s}");
+}
+
+// ---- The cover ----
+
+const COVER_URL: &str = "https://i.scdn.co/image/ab67616d00001e02aaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn app_with_cover() -> App {
+    let mut a = App::new();
+    let mut st = state();
+    st["track"]["cover_url"] = json!(COVER_URL);
+    a.set_state(&st);
+    a.link = Link::Connected;
+    a.now_ms = 11_000;
+    a.cover_enabled = true;
+    a.term_size = (100, 24);
+    a.on_cover_tick();
+    a.on_cover(Some(crate::tui::cover::Cover {
+        url: COVER_URL.into(),
+        width: 2,
+        height: 2,
+        rgb: vec![0; 12],
+    }));
+    a
+}
+
+#[test]
+fn the_cover_area_is_left_empty_for_the_picture_and_the_text_moves_right() {
+    let a = app_with_cover();
+    assert!(a.cover_shown().is_some());
+    let s = render(&a, 100, 24);
+    let rows: Vec<Vec<char>> = s.lines().take(4).map(|l| l.chars().collect()).collect();
+    for (y, row) in rows.iter().enumerate() {
+        let left: String = row.iter().take(8).collect();
+        assert_eq!(
+            left.trim(),
+            "",
+            "row {y}: the cover cells stay blank: {left:?}"
+        );
+    }
+    let title: String = rows[0].iter().collect();
+    assert_eq!(title.find("rise"), Some(9), "{title:?}");
+    // The text of the other lines moves the same way.
+    assert!(
+        rows[1]
+            .iter()
+            .collect::<String>()
+            .contains("Origa, B — OST")
+    );
+    assert!(rows[3].iter().collect::<String>().contains("Playing on"));
+}
+
+#[test]
+fn the_attribution_is_written_on_the_title_row_while_the_cover_is_shown() {
+    let a = app_with_cover();
+    let s = render(&a, 100, 24);
+    let first = s.lines().next().unwrap();
+    assert!(first.trim_end().ends_with("Spotify"), "{first:?}");
+    let without = render(&app(), 100, 24);
+    assert!(
+        !without.lines().next().unwrap().contains("Spotify"),
+        "{without}"
+    );
+}
+
+#[test]
+fn the_footer_offers_open_in_spotify_only_while_the_cover_is_shown() {
+    let with = render(&app_with_cover(), 140, 24);
+    assert!(last_rows(&with, 1).contains("O Open in Spotify"), "{with}");
+    let without = render(&app(), 140, 24);
+    assert!(
+        !last_rows(&without, 1).contains("Open in Spotify"),
+        "{without}"
+    );
+}
+
+#[test]
+fn without_a_cover_the_text_starts_at_the_edge_as_before() {
+    let s = render(&app(), 100, 24);
+    assert!(s.lines().next().unwrap().starts_with("rise"), "{s}");
+}
+
+#[test]
+fn a_small_terminal_has_no_cover_area() {
+    let mut a = app_with_cover();
+    a.term_size = (59, 24);
+    assert!(a.cover_shown().is_none());
+    let s = render(&a, 59, 24);
+    assert!(s.lines().next().unwrap().starts_with("rise"), "{s}");
 }

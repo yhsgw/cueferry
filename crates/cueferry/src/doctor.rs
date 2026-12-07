@@ -18,11 +18,7 @@ pub(crate) fn doctor_report(
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    let problem = logged_in != Some(true)
-        || !backend
-        || level == "expired"
-        || supervisor == Some("expired")
-        || !missing.is_empty();
+    let problem = crate::diagnosis::status_blocker(&v).is_some();
     if json {
         let _ = writeln!(out, "{v}");
         return i32::from(problem);

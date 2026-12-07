@@ -18,6 +18,7 @@ tokio-tungstenite = "0.30.0"
 # (`zbus::blocking`) panics when it calls `block_on` inside the tokio runtime (features are unified).
 # `blocking_zbus_works_inside_the_tokio_runtime` in tests/mpris.rs detects this.
 zbus = "5.19.0"
+base64 = "0.23.1"
 
 [dev-dependencies]
 tempfile = "3.27.0"

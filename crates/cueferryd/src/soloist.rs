@@ -24,6 +24,9 @@ pub struct TrackInfo {
     pub artists: Vec<String>,
     pub album: Option<String>,
     pub duration_ms: u64,
+    /// The album cover on Spotify's CDN, for the track that is playing only (not the queue).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -47,7 +50,31 @@ pub struct PlaybackState {
     pub queue: Vec<TrackInfo>,
 }
 
+/// The cover to show: the first valid one in the order large, default, xlarge, small, anything else.
+/// (Soloist gives no pixel sizes; `large` is the 300 px image in its documentation.)
+fn pick_cover(covers: &Value) -> Option<String> {
+    let rank = |size: &str| match size {
+        "large" => 0,
+        "default" => 1,
+        "xlarge" => 2,
+        "small" => 3,
+        _ => 4,
+    };
+    covers
+        .as_array()?
+        .iter()
+        .filter_map(|c| Some((rank(c["size"].as_str().unwrap_or("")), c["url"].as_str()?)))
+        .filter(|(_, url)| cueferry_proto::uri::valid_cover_url(url))
+        .min_by_key(|(r, _)| *r)
+        .map(|(_, url)| url.to_string())
+}
+
 fn parse_track(item: &Value) -> Option<TrackInfo> {
+    parse_track_with(item, true)
+}
+
+/// `with_cover` is for the track that is playing; the queue does not carry covers.
+fn parse_track_with(item: &Value, with_cover: bool) -> Option<TrackInfo> {
     let d = &item["decorations"];
     let artists = d["creators"]
         .as_array()
@@ -66,6 +93,11 @@ fn parse_track(item: &Value) -> Option<TrackInfo> {
             .as_str()
             .map(str::to_string),
         duration_ms: d["playback"]["duration_ms"].as_u64().unwrap_or(0),
+        cover_url: if with_cover {
+            pick_cover(&d["visual_identity"]["cover"])
+        } else {
+            None
+        },
     })
 }
 
@@ -125,7 +157,11 @@ impl PlaybackState {
             Some("queue_changed") => {
                 self.queue = ev["upcoming"]
                     .as_array()
-                    .map(|a| a.iter().filter_map(|q| parse_track(&q["item"])).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|q| parse_track_with(&q["item"], false))
+                            .collect()
+                    })
                     .unwrap_or_default();
             }
             _ => {}

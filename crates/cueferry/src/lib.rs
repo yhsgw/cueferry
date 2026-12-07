@@ -4,6 +4,7 @@
 //! go to standard output as JSON. The exit code is `cueferry_proto::ErrorCode::exit_code` (0 success, 1 usage error).
 
 mod config_check;
+pub(crate) mod diagnosis;
 mod doctor;
 mod help;
 mod login;

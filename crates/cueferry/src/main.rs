@@ -10,27 +10,6 @@ fn socket_path() -> Option<PathBuf> {
     Some(PathBuf::from(base).join("cueferry/cueferryd.sock"))
 }
 
-/// Open the browser with `xdg-open`. It does not wait for it to exit (so the CLI does not stall even if the browser keeps running in the foreground).
-/// The URL is passed as an argument (it may be visible in the process list; `xdg-open` has no other way to receive it).
-fn open_browser(url: &str) -> bool {
-    match std::process::Command::new("xdg-open")
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        Ok(mut child) => {
-            // Reap it on another thread so no zombie is left.
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-            true
-        }
-        Err(_) => false,
-    }
-}
-
 #[tokio::main]
 async fn main() {
     let Some(socket) = socket_path() else {
@@ -41,7 +20,7 @@ async fn main() {
     let code = cueferry::run(
         args,
         &socket,
-        Box::new(open_browser),
+        Box::new(cueferry::tui::open_browser),
         &mut std::io::stdout(),
         &mut std::io::stderr(),
     )

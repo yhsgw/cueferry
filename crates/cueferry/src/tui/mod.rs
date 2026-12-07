@@ -4,6 +4,7 @@
 
 pub mod actions;
 pub mod app;
+pub mod cover;
 pub mod keys;
 pub mod ui;
 
@@ -25,19 +26,22 @@ enum Msg {
     Search(u64, Result<Vec<Item>, String>),
     Playlists(Result<Vec<Playlist>, String>),
     PlaylistItems(u64, String, Result<Vec<Item>, String>),
-    /// An opened list: the rows, and the same rows grouped by album if the answer has them (the mix).
-    BrowseItems(
-        u64,
-        app::Browse,
-        String,
-        Result<Vec<Item>, String>,
-        Option<Vec<Item>>,
-    ),
+    /// An opened list (an album, an artist, or a list of yours): the token, the kind, the title, and the rows.
+    BrowseItems(u64, app::Browse, String, Result<Vec<Item>, String>),
     Devices(Result<Vec<Device>, String>),
     /// The recently played albums for the Home tab.
     Home(Result<Vec<Item>, String>),
     /// The answer to whether a track is a favorite (the track URI, whether it is a favorite).
     Liked(String, bool),
+    /// What blocks playback, if the diagnosis found something.
+    Diagnosis(Option<crate::diagnosis::Blocker>),
+    /// The cover of the playing track, if it could be had.
+    Cover(Option<cover::Cover>),
+}
+
+/// `CUEFERRY_CONTRAST=high` asks for the high-contrast look. Anything else is the normal look.
+fn high_contrast(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("high"))
 }
 
 fn now_ms() -> u64 {
@@ -161,6 +165,57 @@ fn spawn_load_home(socket: &Path, tx: mpsc::Sender<Msg>) {
     });
 }
 
+/// Fetch the cover of the playing track from the daemon (a read; the daemon decides the URL).
+fn spawn_load_cover(socket: &Path, tx: mpsc::Sender<Msg>) {
+    let socket = socket.to_path_buf();
+    tokio::spawn(async move {
+        let cover = Client::new(socket)
+            .read("cover.current", json!({}))
+            .await
+            .ok()
+            .and_then(|v| cover::Cover::from_reply(&v));
+        let _ = tx.send(Msg::Cover(cover)).await;
+    });
+}
+
+/// Open a page in the browser with `xdg-open`, without waiting for it. `false` if it cannot be started.
+pub fn open_browser(url: &str) -> bool {
+    match std::process::Command::new("xdg-open")
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(mut child) => {
+            // Reap it on another thread so no zombie is left.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Find out what blocks playback: ask the daemon for its status (the same answer `cueferry doctor` uses) and look at the settings.
+fn spawn_diagnose(socket: &Path, tx: mpsc::Sender<Msg>) {
+    let socket = socket.to_path_buf();
+    tokio::spawn(async move {
+        let status = Client::new(socket)
+            .read("system.status", json!({}))
+            .await
+            .ok();
+        let settings = cueferry_proto::config::inspect_with(&cueferry_proto::config::process_env);
+        let _ = tx
+            .send(Msg::Diagnosis(crate::diagnosis::diagnose(
+                status.as_ref(),
+                &settings,
+            )))
+            .await;
+    });
+}
+
 /// Check whether a track is a favorite (a read). If it fails, nothing is shown, so it is dropped quietly.
 fn spawn_check_liked(socket: &Path, uri: String, tx: mpsc::Sender<Msg>) {
     let socket = socket.to_path_buf();
@@ -250,31 +305,22 @@ fn spawn_open_browse(
             app::Browse::SavedAlbums => "library.albums",
             app::Browse::FollowedArtists => "library.artists",
             app::Browse::Recent => "history.recent",
-            app::Browse::TopMix => "top.mix",
             app::Browse::TopArtists => "top.artists",
-            app::Browse::Rediscover => "top.rediscover",
-            app::Browse::NewReleases => "discover.releases",
         };
         let r = Client::new(socket)
             .read(method, json!({"id": id, "limit": 50}))
             .await
-            .map(|v| {
-                // Some answers (the mix) also carry the same rows grouped by album.
-                let albums = v["albums"].is_array().then(|| items_in(&v["albums"]));
-                (items_of(&v), v["total"].as_u64(), albums)
-            })
+            .map(|v| (items_of(&v), v["total"].as_u64()))
             .map_err(|e| e.to_string());
         // A list longer than one page shows how many of how many (the first 50 only).
-        let (r, name, albums) = match r {
-            Ok((items, total, albums)) => {
+        let (r, name) = match r {
+            Ok((items, total)) => {
                 let name = browse_title(&name, items.len(), total);
-                (Ok(items), name, albums)
+                (Ok(items), name)
             }
-            Err(e) => (Err(e), name, None),
+            Err(e) => (Err(e), name),
         };
-        let _ = tx
-            .send(Msg::BrowseItems(token, kind, name, r, albums))
-            .await;
+        let _ = tx.send(Msg::BrowseItems(token, kind, name, r)).await;
     });
 }
 
@@ -317,6 +363,14 @@ fn dispatch(
         Cmd::LoadPlaylists => spawn_load_playlists(socket, tx.clone()),
         Cmd::LoadDevices => spawn_load_devices(socket, tx.clone()),
         Cmd::LoadHome => spawn_load_home(socket, tx.clone()),
+        Cmd::Diagnose => spawn_diagnose(socket, tx.clone()),
+        Cmd::LoadCover => spawn_load_cover(socket, tx.clone()),
+        Cmd::OpenUrl(url) => {
+            // `xdg-open` returns at once; if it cannot be started the user is told.
+            if !open_browser(&url) {
+                app.message = Some(ts!("tui-open-failed").into());
+            }
+        }
         Cmd::CheckLiked(uri) => spawn_check_liked(socket, uri, tx.clone()),
         Cmd::OpenPlaylist { token, id, name } => {
             spawn_open_playlist(socket, token, id, name, tx.clone())
@@ -391,6 +445,9 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             | Cmd::LoadPlaylists
             | Cmd::LoadDevices
             | Cmd::LoadHome
+            | Cmd::Diagnose
+            | Cmd::LoadCover
+            | Cmd::OpenUrl(_)
             | Cmd::UseDevice(_)
             | Cmd::OpenPlaylist { .. }
             | Cmd::OpenBrowse { .. } => {
@@ -456,9 +513,21 @@ async fn toggle_favorite(client: &mut Client, uri: &str) -> Result<bool, String>
 }
 
 /// Restore the terminal (always run, even on a panic or an early exit).
+/// Write raw bytes (escape sequences) to the terminal through the draw loop's own output, and flush.
+fn write_to_terminal(terminal: &mut ratatui::DefaultTerminal, bytes: &str) {
+    use std::io::Write as _;
+    if bytes.is_empty() {
+        return;
+    }
+    let out = terminal.backend_mut();
+    let _ = out.write_all(bytes.as_bytes());
+    let _ = out.flush();
+}
+
 struct TerminalGuard;
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
+        let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
         ratatui::restore();
     }
 }
@@ -479,6 +548,8 @@ fn load_keymap() -> Result<Option<keys::KeyMap>, String> {
 pub async fn run(socket: &Path) -> i32 {
     let mut terminal = ratatui::init();
     let _guard = TerminalGuard;
+    // A paste arrives as one event, not as typed keys (a failure only means a terminal without it).
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
     let (tx, mut rx) = mpsc::channel::<Msg>(64);
     let sub = tokio::spawn(subscription_task(socket.to_path_buf(), tx.clone()));
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>(32);
@@ -488,6 +559,9 @@ pub async fn run(socket: &Path) -> i32 {
     let mut app = App::new();
     // Read once: the same rule as the startup detection (set and not blank).
     app.lang_env_set = std::env::var("CUEFERRY_LANG").is_ok_and(|v| !v.trim().is_empty());
+    app.high_contrast = high_contrast(std::env::var("CUEFERRY_CONTRAST").ok().as_deref());
+    app.cover_enabled = cover::supports_kitty(&|k| std::env::var(k).ok());
+    let mut painter = cover::Painter::default();
     app.start_on_home();
     match load_keymap() {
         Ok(Some(m)) => app.keymap = m,
@@ -497,8 +571,16 @@ pub async fn run(socket: &Path) -> i32 {
 
     let code = loop {
         app.now_ms = now_ms();
+        if let Ok(size) = terminal.size() {
+            app.term_size = (size.width, size.height);
+        }
         if terminal.draw(|f| ui::draw(f, &app)).is_err() {
             break 1;
+        }
+        // The picture is written after the frame (never as part of it), and only when something changed.
+        if app.cover_enabled {
+            let bytes = painter.sync(app.cover_shown(), app.term_size);
+            write_to_terminal(&mut terminal, &bytes);
         }
         tokio::select! {
             ev = events.next() => match ev {
@@ -511,6 +593,11 @@ pub async fn run(socket: &Path) -> i32 {
                         break 0;
                     }
                 }
+                Some(Ok(Event::Paste(text))) => {
+                    app.now_ms = now_ms();
+                    app.on_paste(&text);
+                }
+                Some(Ok(Event::Resize(..))) => painter.invalidate(),
                 Some(Ok(_)) => {}
                 Some(Err(_)) | None => break 1,
             },
@@ -529,9 +616,9 @@ pub async fn run(socket: &Path) -> i32 {
                 Msg::Devices(Ok(l)) => app.on_devices(l),
                 Msg::Devices(Err(e)) => app.on_devices_error(e),
                 Msg::PlaylistItems(token, name, r) => app.on_playlist_items(token, &name, r),
-                Msg::BrowseItems(token, kind, name, r, albums) => {
-                    app.on_browse_albums(token, kind, &name, r, albums)
-                }
+                Msg::BrowseItems(token, kind, name, r) => app.on_browse_items(token, kind, &name, r),
+                Msg::Diagnosis(b) => app.on_diagnosis(b),
+                Msg::Cover(c) => app.on_cover(c),
                 Msg::Liked(uri, saved) => app.on_liked(&uri, saved),
                 Msg::Search(id, Ok(items)) => app.on_search_result(id, items),
                 Msg::Search(id, Err(e)) => app.on_search_error(id, e),
@@ -543,7 +630,16 @@ pub async fn run(socket: &Path) -> i32 {
         if let Some(cmd) = app.on_tick() {
             dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
         }
+        if let Some(cmd) = app.on_guide_tick() {
+            dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
+        }
+        if let Some(cmd) = app.on_cover_tick() {
+            dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
+        }
     };
+    // No picture may stay behind in the terminal.
+    let bytes = painter.clear();
+    write_to_terminal(&mut terminal, &bytes);
     sub.abort();
     worker.abort();
     code
@@ -551,6 +647,12 @@ pub async fn run(socket: &Path) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_high_asks_for_the_high_contrast_look() {
+        assert!(high_contrast(Some("high")) && high_contrast(Some(" HIGH ")));
+        assert!(!high_contrast(None) && !high_contrast(Some("")) && !high_contrast(Some("1")));
+    }
+
     #[test]
     fn a_browse_title_shows_how_much_of_a_long_list_is_visible() {
         assert_eq!(super::browse_title("Box", 50, Some(120)), "Box (50/120)");

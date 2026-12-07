@@ -29,6 +29,25 @@ pub fn valid_context_uri(uri: &str) -> bool {
     )
 }
 
+/// An album cover on Spotify's image CDN: exactly `https://i.scdn.co/image/<id>` (the id is letters and digits).
+/// Nothing else is ever fetched for a cover, so a URL from a track's data cannot make the daemon visit another host.
+pub fn valid_cover_url(url: &str) -> bool {
+    const PREFIX: &str = "https://i.scdn.co/image/";
+    url.strip_prefix(PREFIX).is_some_and(|id| {
+        (8..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+/// The page of a track on Spotify's web player, for "open in Spotify". `None` unless it is a valid track URI.
+pub fn track_web_url(uri: &str) -> Option<String> {
+    valid_track_uri(uri).then(|| {
+        format!(
+            "https://open.spotify.com/track/{}",
+            &uri["spotify:track:".len()..]
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,6 +105,53 @@ mod tests {
             "spotify:album:../x",
         ] {
             assert!(!valid_context_uri(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_cover_url_is_one_image_on_the_spotify_cdn_and_nothing_else() {
+        assert!(valid_cover_url(
+            "https://i.scdn.co/image/ab67616d00001e02a1b2c3d4e5f60718293a4b5c"
+        ));
+        for bad in [
+            "",
+            "http://i.scdn.co/image/ab67616d00001e02",
+            "https://i.scdn.co/image/",
+            "https://i.scdn.co/image/short",
+            "https://i.scdn.co/image/ab67616d00001e02/extra",
+            "https://i.scdn.co/image/ab67616d00001e02?x=1",
+            "https://i.scdn.co/image/ab67616d00001e02#f",
+            "https://i.scdn.co:444/image/ab67616d00001e02",
+            "https://user@i.scdn.co/image/ab67616d00001e02",
+            "https://i.scdn.co.evil.com/image/ab67616d00001e02",
+            "https://evil.com/https://i.scdn.co/image/ab67616d00001e02",
+            "https://mosaic.scdn.co/image/ab67616d00001e02",
+            "https://i.scdn.co/image/ab67616d00001e02 ",
+            "https://i.scdn.co/image/ab67616d00001e02\n",
+            "https://i.scdn.co/image/..%2f..%2fab67616d00001e02",
+        ] {
+            assert!(!valid_cover_url(bad), "{bad:?}");
+        }
+        assert!(!valid_cover_url(&format!(
+            "https://i.scdn.co/image/{}",
+            "a".repeat(129)
+        )));
+    }
+
+    #[test]
+    fn the_web_page_of_a_track_is_built_only_from_a_valid_track_uri() {
+        assert_eq!(
+            track_web_url("spotify:track:0ETFjACtuP2ADo6LFhL6HN").as_deref(),
+            Some("https://open.spotify.com/track/0ETFjACtuP2ADo6LFhL6HN")
+        );
+        for bad in [
+            "",
+            "spotify:episode:abc123",
+            "spotify:track:",
+            "spotify:track:a b",
+            "https://x/y",
+        ] {
+            assert_eq!(track_web_url(bad), None, "{bad:?}");
         }
     }
 }

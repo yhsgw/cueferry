@@ -34,8 +34,8 @@ pub const ACTIONS: &[(&str, char)] = &[
 /// Keys that are fixed in the TUI (tab numbers, movement, and so on). They cannot be bound to an action.
 const RESERVED: &[char] = &[
     '1', '2', '3', '4', '5', '?', '=', 'j', 'k', 'P', // tabs, movement, bulk play
-    'm', 't', 'd', 'w', 'v', 'g', 'G', 'A', 'R',
-    'H', // Home, Library, list commands, first/last row
+    't', 'g', 'G', 'A', 'R', 'H', // Library lists, first/last row
+    'O', // open the playing track in Spotify
 ];
 
 /// The key map. The default (empty) map leaves every key as it is.
@@ -168,9 +168,16 @@ mod tests {
     #[test]
     fn keys_used_by_a_tab_or_list_are_fixed() {
         // Binding an action to one of these would make the Home / Library / list command unreachable.
-        for k in ['m', 't', 'd', 'w', 'g', 'G', 'v', 'A', 'R', 'H'] {
+        for k in ['t', 'g', 'G', 'A', 'R', 'H', 'O'] {
             let err = KeyMap::parse(&format!("next = {k}")).unwrap_err();
             assert!(err.contains("fixed key"), "{k}: {err}");
+        }
+    }
+
+    #[test]
+    fn keys_of_the_removed_home_lists_can_be_bound_now() {
+        for k in ['m', 'd', 'w', 'v'] {
+            assert!(KeyMap::parse(&format!("next = {k}")).is_ok(), "{k}");
         }
     }
 

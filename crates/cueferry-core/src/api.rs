@@ -7,7 +7,7 @@
 //!
 //! This file holds the shared request path, the types and search/browse; the endpoint groups are `impl` blocks of
 //! `ApiClient` in `api/player.rs` (Player and devices), `api/library.rs` (playlists and saved tracks) and
-//! `api/discovery.rs` (history, top items, mixes, new releases).
+//! `api/discovery.rs` (history, top items).
 
 use crate::auth::{TokenError, TokenManager};
 use crate::store::TokenStore;
@@ -78,13 +78,6 @@ pub struct AlbumRef {
 pub struct Page<T> {
     pub total: u32,
     pub items: Vec<T>,
-}
-
-/// A mix made from your own listening: its tracks, and the albums of those tracks (in order of first appearance).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Mix {
-    pub tracks: Vec<SearchItem>,
-    pub albums: Vec<SearchItem>,
 }
 
 /// One page of followed artists. `after` is the cursor for the next page (`None` at the end).

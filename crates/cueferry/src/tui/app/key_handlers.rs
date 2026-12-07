@@ -163,6 +163,7 @@ impl App {
             }
             KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.input.clear();
+                self.input_cursor = 0;
                 self.edited_ms = Some(self.now_ms);
                 None
             }
@@ -179,14 +180,45 @@ impl App {
                 self.selected = self.selected.saturating_sub(1);
                 None
             }
+            KeyCode::Left => {
+                self.input_cursor = self.caret().saturating_sub(1);
+                None
+            }
+            KeyCode::Right => {
+                self.input_cursor = (self.caret() + 1).min(self.input.chars().count());
+                None
+            }
+            KeyCode::Home => {
+                self.input_cursor = 0;
+                None
+            }
+            KeyCode::End => {
+                self.input_cursor = self.input.chars().count();
+                None
+            }
             KeyCode::Backspace => {
-                self.input.pop();
-                self.edited_ms = Some(self.now_ms);
+                let caret = self.caret();
+                if caret > 0 {
+                    let from = self.byte_at(caret - 1);
+                    let to = self.byte_at(caret);
+                    self.input.replace_range(from..to, "");
+                    self.input_cursor = caret - 1;
+                    self.edited_ms = Some(self.now_ms);
+                }
+                None
+            }
+            KeyCode::Delete => {
+                let caret = self.caret();
+                if caret < self.input.chars().count() {
+                    let from = self.byte_at(caret);
+                    let to = self.byte_at(caret + 1);
+                    self.input.replace_range(from..to, "");
+                    self.edited_ms = Some(self.now_ms);
+                }
                 None
             }
             KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.input.push(c);
-                self.edited_ms = Some(self.now_ms);
+                self.insert_at_caret(c.encode_utf8(&mut [0; 4]));
                 None
             }
             _ => None,
@@ -267,12 +299,31 @@ impl App {
                 // Fetch the list again each time it opens (to reflect changes made elsewhere).
                 Some(Cmd::LoadPlaylists)
             }
+            // Open the playing track's page on Spotify (the link back that goes with the cover and the metadata).
+            KeyCode::Char('O') => {
+                let url = self
+                    .view
+                    .track
+                    .as_ref()
+                    .and_then(|t| cueferry_proto::uri::track_web_url(&t.uri));
+                match url {
+                    Some(url) => {
+                        self.message = Some(ts!("tui-opening-spotify").into());
+                        Some(Cmd::OpenUrl(url))
+                    }
+                    None => {
+                        self.message = Some(ts!("tui-open-nothing").into());
+                        None
+                    }
+                }
+            }
             KeyCode::Char('/') => {
                 self.switch_to(Tab::Search);
                 // Searching shows the search: lists opened over the results are closed (so the same term can be searched again).
                 self.stacks[0] = Stack::default();
                 self.selected = 0;
                 self.mode = Mode::Input;
+                self.input_cursor = self.input.chars().count();
                 // The previous term stays, so it can be edited (Ctrl-U clears it).
                 self.edited_ms = None;
                 None
@@ -324,13 +375,14 @@ impl App {
                 self.selected = self.list_len().saturating_sub(1);
                 None
             }
-            // In the library, play the playlist (one whose contents cannot be read can still be played).
-            KeyCode::Char(c @ ('A' | 'R' | 'H'))
+            // In the library, open your saved albums, followed artists, history, or top artists in the Library tab.
+            KeyCode::Char(c @ ('A' | 'R' | 'H' | 't'))
                 if self.tab == Tab::Library && !self.list_open() =>
             {
                 let kind = match c {
                     'A' => Browse::SavedAlbums,
                     'R' => Browse::FollowedArtists,
+                    't' => Browse::TopArtists,
                     _ => Browse::Recent,
                 };
                 Some(Cmd::OpenBrowse {
@@ -368,6 +420,14 @@ impl App {
                 let p = self.playlists.get(self.selected)?;
                 Some(Cmd::Play(Some(format!("spotify:playlist:{}", p.id))))
             }
+            // After a failed search, Enter on the Search tab sends it again.
+            KeyCode::Enter
+                if self.tab == Tab::Search
+                    && !self.list_open()
+                    && self.search_state() == SearchState::Failed =>
+            {
+                self.submit_search()
+            }
             KeyCode::Enter if self.tab == Tab::Devices => {
                 let d = self.devices.get(self.selected)?;
                 if d.is_active {
@@ -400,52 +460,6 @@ impl App {
             KeyCode::Enter if self.tab == Tab::Home && !self.list_open() => {
                 let it = self.home.get(self.selected)?;
                 Some(Cmd::Play(Some(it.uri.clone())))
-            }
-            // Your own mix and your top artists, opened in the results list (Esc comes back here).
-            KeyCode::Char(c @ ('m' | 't' | 'd' | 'w'))
-                if self.tab == Tab::Home && !self.list_open() =>
-            {
-                let kind = match c {
-                    'm' => Browse::TopMix,
-                    't' => Browse::TopArtists,
-                    'd' => Browse::Rediscover,
-                    _ => Browse::NewReleases,
-                };
-                // Asked for a few minutes ago: show that again instead of asking Spotify.
-                if let Some(Discovered {
-                    title,
-                    items,
-                    albums,
-                    ..
-                }) = self
-                    .discovery
-                    .iter()
-                    .find(|d| {
-                        d.kind == kind && self.now_ms.saturating_sub(d.at_ms) <= DISCOVERY_TTL_MS
-                    })
-                    .cloned()
-                {
-                    // The same as a fresh answer: this also cancels a request that is still on its way.
-                    self.begin_open();
-                    self.message = Some(title.clone());
-                    self.push_view(
-                        Tab::Home,
-                        ListView {
-                            title,
-                            items,
-                            albums,
-                            by_album: false,
-                            other_cursor: 0,
-                        },
-                    );
-                    return None;
-                }
-                Some(Cmd::OpenBrowse {
-                    token: self.begin_open(),
-                    kind,
-                    id: String::new(),
-                    name: String::new(),
-                })
             }
             // Open the tracks of the selected album in the results list (Esc comes back here).
             KeyCode::Char('o') if self.tab == Tab::Home && !self.list_open() => {
@@ -491,17 +505,6 @@ impl App {
                     self.message = Some(ts!("tui-only-tracks-queue").into());
                     None
                 }
-            }
-            // `v` switches a mix between tracks and albums (the view).
-            KeyCode::Char('v') if self.list_view().is_some_and(|v| v.albums.is_some()) => {
-                let here = self.selected;
-                // Each view keeps its own row.
-                let there = self.list_view_mut().map(|v| {
-                    v.by_album = !v.by_album;
-                    std::mem::replace(&mut v.other_cursor, here)
-                });
-                self.selected = there.unwrap_or(0).min(self.list_len().saturating_sub(1));
-                None
             }
             // Close the newest list of this tab.
             KeyCode::Esc => self.close_list(),

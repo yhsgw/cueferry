@@ -1,5 +1,7 @@
 //! TUI state and key handling. Independent of the terminal (unit-testable).
 
+use super::cover::{Cover, MIN_HEIGHT, MIN_WIDTH};
+use crate::diagnosis::Blocker;
 use crate::view::View;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use cueferry_i18n::{t, ts};
@@ -110,12 +112,12 @@ pub const VOLUME_STEP: i8 = 1;
 
 /// The wait (milliseconds) from when typing stops until a search is sent.
 pub const DEBOUNCE_MS: u64 = 400;
+/// How long to wait before asking again why playback is blocked (milliseconds).
+const DIAGNOSE_EVERY_MS: u64 = 5_000;
 /// Wait before fetching the device list again after the playback target changes, and how many extra tries a stale list gets.
 const DEVICE_RELOAD_MS: u64 = 500;
 /// How long the Home list is kept before it is fetched again (milliseconds).
 const HOME_TTL_MS: u64 = 60_000;
-/// How long a Home discovery list (mix, top artists, ...) is kept before it is asked for again (milliseconds).
-const DISCOVERY_TTL_MS: u64 = 300_000;
 const DEVICE_RELOAD_RETRIES: u8 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +148,15 @@ pub struct Menu {
     pub selected: usize,
 }
 
+/// What the Search tab has to say when it has no results to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchState {
+    Idle,
+    Loading,
+    Empty,
+    Failed,
+}
+
 /// The state of the connection to `cueferryd`. While it is down, the display is shown as stale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Link {
@@ -166,24 +177,8 @@ pub enum Browse {
     FollowedArtists,
     /// The recently played tracks (no ID).
     Recent,
-    /// A mix made from your top tracks (no ID).
-    TopMix,
     /// Your top artists (no ID).
     TopArtists,
-    /// Long-term favorites you have not played lately (no ID).
-    Rediscover,
-    /// What your top artists released lately (no ID).
-    NewReleases,
-}
-
-impl Browse {
-    /// The lists on Home that cost Spotify requests and are kept for a few minutes.
-    fn is_discovery(self) -> bool {
-        matches!(
-            self,
-            Browse::TopMix | Browse::TopArtists | Browse::Rediscover | Browse::NewReleases
-        )
-    }
 }
 
 /// A request to `cueferryd` that comes from a key press.
@@ -231,6 +226,12 @@ pub enum Cmd {
     LoadDevices,
     /// On entering the Home tab, fetch the recently played albums.
     LoadHome,
+    /// Find out what blocks playback (the setup guide).
+    Diagnose,
+    /// Fetch the cover of the playing track. The daemon decides which one; an answer that is not the current track's is dropped.
+    LoadCover,
+    /// Open this page in the browser (Spotify's web player).
+    OpenUrl(String),
     /// Switch the playback target to the device given by name.
     UseDevice(String),
     /// Open a playlist's contents.
@@ -278,39 +279,11 @@ pub struct Item {
     pub album: Option<(String, String)>,
 }
 
-/// A list opened from a tab (a playlist, an album, a mix, ...). It is shown in that tab, over the tab's own content.
+/// A list opened from a tab (a playlist, an album, top artists, ...). It is shown in that tab, over the tab's own content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListView {
     pub title: String,
     pub items: Vec<Item>,
-    /// The same content grouped by album (a mix only). `g` switches between the two.
-    pub albums: Option<Vec<Item>>,
-    pub by_album: bool,
-    /// The cursor of the view that is not shown (tracks or albums), so `g` comes back to the same row.
-    other_cursor: usize,
-}
-
-impl ListView {
-    /// The rows being shown.
-    pub fn shown(&self) -> &[Item] {
-        match (&self.albums, self.by_album) {
-            (Some(a), true) => a,
-            _ => &self.items,
-        }
-    }
-}
-
-/// A Home discovery list asked for lately, kept so that asking again soon does not spend Spotify requests.
-#[derive(Debug, Clone)]
-struct Discovered {
-    kind: Browse,
-    /// When it arrived (`now_ms`).
-    at_ms: u64,
-    /// The title the list was shown with.
-    title: String,
-    items: Vec<Item>,
-    /// The same rows grouped by album, if it has them.
-    albums: Option<Vec<Item>>,
 }
 
 /// One opened list, with the cursor of what is below it (the tab's own content, or the list it was opened from).
@@ -353,11 +326,13 @@ pub struct App {
     pub tab: Tab,
     pub mode: Mode,
     pub input: String,
+    /// The caret in `input`, in characters (clamped to the length when used).
+    input_cursor: usize,
+    /// The last search failed (Enter sends it again).
+    search_failed: bool,
     pub results: Vec<Item>,
     /// The lists opened in the Search, Library, and Home tabs. Each tab keeps its own, so leaving and coming back finds them as they were.
     stacks: [Stack; 3],
-    /// The Home discovery lists asked for lately: what, when (`now_ms`), the rows, and the rows by album.
-    discovery: Vec<Discovered>,
     /// The tab the latest opened list was asked for (the answer is shown there even if the user has moved on).
     open_tab: Tab,
     pub selected: usize,
@@ -395,6 +370,21 @@ pub struct App {
     liked: Option<(String, bool)>,
     /// The URI of the track last asked about for favorite status (so the same track is not asked again).
     liked_asked: Option<String>,
+    /// What blocks playback, if something does (the setup guide). Set by `on_diagnosis`, dropped when things work again.
+    pub blocker: Option<Blocker>,
+    /// The high-contrast look (`CUEFERRY_CONTRAST=high`): no dim text, black on white for the progress bar.
+    pub high_contrast: bool,
+    /// This terminal shows Kitty graphics (decided once at start).
+    pub cover_enabled: bool,
+    /// The size of the terminal (columns, rows), kept up to date by the draw loop.
+    pub term_size: (u16, u16),
+    /// The cover that was fetched last, and the URL it was last asked for (a failure is not asked again for the same track).
+    cover: Option<Cover>,
+    cover_asked: Option<String>,
+    /// A diagnosis is in flight.
+    diagnosing: bool,
+    /// When the last diagnosis was asked for (`now_ms`).
+    diagnosed_ms: Option<u64>,
     /// The latest result or error to display.
     pub message: Option<String>,
     pub now_ms: u64,
@@ -419,9 +409,10 @@ impl App {
             tab: Tab::Search,
             mode: Mode::Normal,
             input: String::new(),
+            input_cursor: 0,
+            search_failed: false,
             results: Vec::new(),
             stacks: Default::default(),
-            discovery: Vec::new(),
             open_tab: Tab::Search,
             selected: 0,
             last_search_id: 0,
@@ -443,6 +434,14 @@ impl App {
             picker: None,
             liked: None,
             liked_asked: None,
+            blocker: None,
+            high_contrast: false,
+            cover_enabled: false,
+            term_size: (0, 0),
+            cover: None,
+            cover_asked: None,
+            diagnosing: false,
+            diagnosed_ms: None,
             message: None,
             now_ms: 0,
             keymap: super::keys::KeyMap::default(),
@@ -572,10 +571,10 @@ impl App {
     /// A result whose `token` is not the latest (another search or action came later) is discarded.
     pub fn on_playlist_items(&mut self, token: u64, name: &str, r: Result<Vec<Item>, String>) {
         let message = t!("tui-opened-playlist", name = name);
-        self.on_opened(token, message, r, None);
+        self.on_opened(token, message, r);
     }
 
-    /// The answer to opening an album or an artist (the same handling as a playlist).
+    /// The answer to opening an album, an artist, or a list of yours (the same handling as a playlist).
     pub fn on_browse_items(
         &mut self,
         token: u64,
@@ -583,53 +582,18 @@ impl App {
         name: &str,
         r: Result<Vec<Item>, String>,
     ) {
-        self.on_browse_albums(token, kind, name, r, None);
-    }
-
-    /// Like `on_browse_items`, with the same content grouped by album (the mix).
-    pub fn on_browse_albums(
-        &mut self,
-        token: u64,
-        kind: Browse,
-        name: &str,
-        r: Result<Vec<Item>, String>,
-        albums: Option<Vec<Item>>,
-    ) {
         let message = match kind {
             Browse::Album => t!("tui-opened-album", name = name),
             Browse::Artist => t!("tui-opened-artist", name = name),
             Browse::SavedAlbums => ts!("tui-opened-saved-albums").to_string(),
             Browse::FollowedArtists => ts!("tui-opened-followed-artists").to_string(),
             Browse::Recent => ts!("tui-opened-recent").to_string(),
-            Browse::TopMix => ts!("tui-opened-top-mix").to_string(),
             Browse::TopArtists => ts!("tui-opened-top-artists").to_string(),
-            Browse::Rediscover => ts!("tui-opened-rediscover").to_string(),
-            Browse::NewReleases => ts!("tui-opened-new-releases").to_string(),
         };
-        // Keep a discovery list that arrived (and is still wanted), so asking again soon does not spend requests.
-        if kind.is_discovery()
-            && token == self.last_search_id
-            && let Ok(items) = &r
-        {
-            self.discovery.retain(|d| d.kind != kind);
-            self.discovery.push(Discovered {
-                kind,
-                at_ms: self.now_ms,
-                title: message.clone(),
-                items: items.clone(),
-                albums: albums.clone(),
-            });
-        }
-        self.on_opened(token, message, r, albums);
+        self.on_opened(token, message, r);
     }
 
-    fn on_opened(
-        &mut self,
-        token: u64,
-        message: String,
-        r: Result<Vec<Item>, String>,
-        albums: Option<Vec<Item>>,
-    ) {
+    fn on_opened(&mut self, token: u64, message: String, r: Result<Vec<Item>, String>) {
         if token != self.last_search_id {
             return;
         }
@@ -639,9 +603,6 @@ impl App {
                 let view = ListView {
                     title: message,
                     items,
-                    albums,
-                    by_album: false,
-                    other_cursor: 0,
                 };
                 self.push_view(self.open_tab, view);
             }
@@ -703,17 +664,10 @@ impl App {
             .map(|l| &l.view)
     }
 
-    fn list_view_mut(&mut self) -> Option<&mut ListView> {
-        self.stacks[stack_index(self.tab)?]
-            .levels
-            .last_mut()
-            .map(|l| &mut l.view)
-    }
-
     /// The rows of the item list on screen: an opened list, or the search results. `None` on tabs that show something else.
     fn shown_items(&self) -> Option<&[Item]> {
         match self.list_view() {
-            Some(v) => Some(v.shown()),
+            Some(v) => Some(&v.items),
             None if self.tab == Tab::Search => Some(&self.results),
             None => None,
         }
@@ -856,6 +810,11 @@ impl App {
         let on_items = self.shown_items().is_some();
         let selected = self.selected_item();
         match key {
+            "O" => self
+                .view
+                .track
+                .as_ref()
+                .is_some_and(|t| cueferry_proto::uri::track_web_url(&t.uri).is_some()),
             "o" if on_items => self.open_target().is_some(),
             "o" => self
                 .home
@@ -903,17 +862,15 @@ impl App {
             return;
         }
         self.search_pending = false;
+        self.search_failed = false;
         self.results = items;
         // The new results are what the Search tab shows now; lists opened from the older ones are closed.
         self.stacks[0] = Stack::default();
         if self.tab == Tab::Search {
             self.selected = 0;
         }
-        self.message = if self.results.is_empty() {
-            Some(ts!("tui-no-results").into())
-        } else {
-            None
-        };
+        // An empty answer is said in the list area (`SearchState::Empty`), not twice.
+        self.message = None;
     }
 
     /// Receive a search failure. A failure of an old search is ignored. A failed search can be redone with Enter.
@@ -922,8 +879,80 @@ impl App {
             return;
         }
         self.search_pending = false;
+        self.search_failed = true;
         self.sent = None;
         self.message = Some(t!("tui-search-failed", e = e));
+    }
+
+    /// The URL of the cover of the track that is playing, if it has one.
+    fn cover_url(&self) -> Option<&str> {
+        self.view.track.as_ref()?.cover_url.as_deref()
+    }
+
+    /// The terminal is big enough to give the cover room.
+    fn cover_room(&self) -> bool {
+        self.term_size.0 >= MIN_WIDTH && self.term_size.1 >= MIN_HEIGHT
+    }
+
+    /// Ask for the cover of the playing track, once per track, when it can be shown. It is asked again for the same
+    /// track only if the terminal was too small before (nothing was asked then).
+    pub fn on_cover_tick(&mut self) -> Option<Cmd> {
+        if !self.cover_enabled
+            || self.link != Link::Connected
+            || self.blocker.is_some()
+            || !self.cover_room()
+        {
+            return None;
+        }
+        let url = self.cover_url()?.to_string();
+        if self.cover_asked.as_deref() == Some(url.as_str()) {
+            return None;
+        }
+        self.cover_asked = Some(url);
+        Some(Cmd::LoadCover)
+    }
+
+    /// The answer to `Cmd::LoadCover`. A cover that is not the current track's (the track changed meanwhile) is
+    /// dropped; a failure leaves the player without a cover.
+    pub fn on_cover(&mut self, cover: Option<Cover>) {
+        if let Some(c) = cover
+            && Some(c.url.as_str()) == self.cover_url()
+        {
+            self.cover = Some(c);
+        }
+    }
+
+    /// The cover to draw now, or `None` (not enabled, no room, the setup guide or the language picker is on screen,
+    /// or what was fetched is not the cover of the track that is playing).
+    pub fn cover_shown(&self) -> Option<&Cover> {
+        if !self.cover_enabled
+            || self.link != Link::Connected
+            || self.blocker.is_some()
+            || self.mode == Mode::Language
+            || !self.cover_room()
+        {
+            return None;
+        }
+        self.cover
+            .as_ref()
+            .filter(|c| Some(c.url.as_str()) == self.cover_url())
+    }
+
+    /// Receive the passing of time for the setup guide: ask why playback is blocked, at most once in a while and one at a time.
+    /// It is separate from `on_tick` so that the other timers do not depend on it.
+    pub fn on_guide_tick(&mut self) -> Option<Cmd> {
+        if !self.playback_blocked() {
+            self.blocker = None;
+        } else if !self.diagnosing
+            && self
+                .diagnosed_ms
+                .is_none_or(|at| self.now_ms.saturating_sub(at) >= DIAGNOSE_EVERY_MS)
+        {
+            self.diagnosing = true;
+            self.diagnosed_ms = Some(self.now_ms);
+            return Some(Cmd::Diagnose);
+        }
+        None
     }
 
     /// Receive the passing of time. When typing has paused for `DEBOUNCE_MS`, send the search.
@@ -954,6 +983,82 @@ impl App {
         self.submit_search()
     }
 
+    /// The screen cannot play: the daemon does not answer, or Soloist is not connected. Only then is the cause looked up.
+    fn playback_blocked(&self) -> bool {
+        self.link == Link::Disconnected || !self.view.backend_connected
+    }
+
+    /// The answer to `Cmd::Diagnose`. An answer that arrives after things recovered is dropped.
+    pub fn on_diagnosis(&mut self, blocker: Option<Blocker>) {
+        self.diagnosing = false;
+        self.blocker = if self.playback_blocked() {
+            blocker
+        } else {
+            None
+        };
+    }
+
+    pub fn search_state(&self) -> SearchState {
+        if self.search_failed {
+            SearchState::Failed
+        } else if self.search_pending {
+            SearchState::Loading
+        } else if self.sent.is_some() && self.results.is_empty() {
+            SearchState::Empty
+        } else {
+            SearchState::Idle
+        }
+    }
+
+    /// The term of the last search that was sent (for "No results for ...").
+    pub fn sent_query(&self) -> Option<&str> {
+        self.sent.as_ref().map(|(_, q)| q.as_str())
+    }
+
+    /// The caret, in characters, never past the end.
+    pub fn caret(&self) -> usize {
+        self.input_cursor.min(self.input.chars().count())
+    }
+
+    pub(super) fn byte_at(&self, chars: usize) -> usize {
+        self.input
+            .char_indices()
+            .nth(chars)
+            .map_or(self.input.len(), |(i, _)| i)
+    }
+
+    /// Insert text at the caret and move the caret after it.
+    pub(super) fn insert_at_caret(&mut self, text: &str) {
+        let at = self.byte_at(self.caret());
+        self.input.insert_str(at, text);
+        self.input_cursor = self.caret() + text.chars().count();
+        self.edited_ms = Some(self.now_ms);
+    }
+
+    /// A paste (bracketed paste) into the search field. Line breaks become spaces; outside the field it is ignored.
+    pub fn on_paste(&mut self, text: &str) {
+        if self.mode != Mode::Input {
+            return;
+        }
+        let one_line: String = text
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let one_line = one_line.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Keep a space that separates the paste from what is around it.
+        let lead = text.starts_with(char::is_whitespace) && !one_line.is_empty();
+        let trail = text.ends_with(char::is_whitespace) && !one_line.is_empty();
+        let mut out = String::new();
+        if lead {
+            out.push(' ');
+        }
+        out.push_str(&one_line);
+        if trail {
+            out.push(' ');
+        }
+        self.insert_at_caret(&out);
+    }
+
     /// Search with the current term and kind. If it is empty or the same as the last one, do not send.
     fn submit_search(&mut self) -> Option<Cmd> {
         self.edited_ms = None;
@@ -963,6 +1068,7 @@ impl App {
         }
         self.last_search_id += 1;
         self.search_pending = true;
+        self.search_failed = false;
         self.message = Some(ts!("tui-searching").into());
         self.sent = Some((self.kind, query.clone()));
         Some(Cmd::Search {
@@ -994,7 +1100,7 @@ impl App {
 
     fn list_len(&self) -> usize {
         if let Some(v) = self.list_view() {
-            return v.shown().len();
+            return v.items.len();
         }
         match self.tab {
             Tab::Search => self.results.len(),

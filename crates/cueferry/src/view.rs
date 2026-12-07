@@ -11,6 +11,8 @@ pub struct Track {
     pub artists: Vec<String>,
     pub album: Option<String>,
     pub duration_ms: u64,
+    /// The album cover on Spotify's CDN (the playing track only; the daemon leaves it out of the queue).
+    pub cover_url: Option<String>,
 }
 
 /// A copy for display of `cueferryd`'s state (the JSON that arrives by subscription).
@@ -47,6 +49,10 @@ fn track_of(v: &Value) -> Option<Track> {
             .unwrap_or_default(),
         album: v["album"].as_str().map(str::to_string),
         duration_ms: v["duration_ms"].as_u64().unwrap_or(0),
+        cover_url: v["cover_url"]
+            .as_str()
+            .filter(|u| cueferry_proto::uri::valid_cover_url(u))
+            .map(str::to_string),
     })
 }
 

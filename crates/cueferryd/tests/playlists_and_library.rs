@@ -506,3 +506,19 @@ async fn error_messages_follow_the_callers_language() {
         "{message}"
     );
 }
+
+#[tokio::test]
+async fn the_removed_discovery_methods_are_unknown() {
+    let server = MockServer::start().await;
+    let d = start(&server).await;
+    let mut c = Client::new(d.path.clone());
+    for m in ["top.mix", "top.rediscover", "discover.releases"] {
+        let (code, _) = code_of(c.read(m, json!({})).await.unwrap_err());
+        assert_eq!(code, ErrorCode::UnknownMethod, "{m}");
+    }
+    // The ones that stay are known (they fail only because the fake Spotify has no route).
+    for m in ["top.artists", "top.tracks", "history.albums"] {
+        let (code, _) = code_of(c.read(m, json!({})).await.unwrap_err());
+        assert_ne!(code, ErrorCode::UnknownMethod, "{m}");
+    }
+}
