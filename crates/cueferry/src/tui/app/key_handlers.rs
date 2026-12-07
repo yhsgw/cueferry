@@ -299,6 +299,24 @@ impl App {
                 // Fetch the list again each time it opens (to reflect changes made elsewhere).
                 Some(Cmd::LoadPlaylists)
             }
+            // Open the playing track's page on Spotify (the link back that goes with the cover and the metadata).
+            KeyCode::Char('O') => {
+                let url = self
+                    .view
+                    .track
+                    .as_ref()
+                    .and_then(|t| cueferry_proto::uri::track_web_url(&t.uri));
+                match url {
+                    Some(url) => {
+                        self.message = Some(ts!("tui-opening-spotify").into());
+                        Some(Cmd::OpenUrl(url))
+                    }
+                    None => {
+                        self.message = Some(ts!("tui-open-nothing").into());
+                        None
+                    }
+                }
+            }
             KeyCode::Char('/') => {
                 self.switch_to(Tab::Search);
                 // Searching shows the search: lists opened over the results are closed (so the same term can be searched again).

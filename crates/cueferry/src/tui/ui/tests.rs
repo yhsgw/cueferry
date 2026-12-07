@@ -1102,3 +1102,91 @@ fn the_idle_hint_is_shown_before_any_search() {
     let s = render(&app(), 100, 24);
     assert!(s.contains("Press `/` to search"), "{s}");
 }
+
+// ---- The cover ----
+
+const COVER_URL: &str = "https://i.scdn.co/image/ab67616d00001e02aaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn app_with_cover() -> App {
+    let mut a = App::new();
+    let mut st = state();
+    st["track"]["cover_url"] = json!(COVER_URL);
+    a.set_state(&st);
+    a.link = Link::Connected;
+    a.now_ms = 11_000;
+    a.cover_enabled = true;
+    a.term_size = (100, 24);
+    a.on_cover_tick();
+    a.on_cover(Some(crate::tui::cover::Cover {
+        url: COVER_URL.into(),
+        width: 2,
+        height: 2,
+        rgb: vec![0; 12],
+    }));
+    a
+}
+
+#[test]
+fn the_cover_area_is_left_empty_for_the_picture_and_the_text_moves_right() {
+    let a = app_with_cover();
+    assert!(a.cover_shown().is_some());
+    let s = render(&a, 100, 24);
+    let rows: Vec<Vec<char>> = s.lines().take(4).map(|l| l.chars().collect()).collect();
+    for (y, row) in rows.iter().enumerate() {
+        let left: String = row.iter().take(8).collect();
+        assert_eq!(
+            left.trim(),
+            "",
+            "row {y}: the cover cells stay blank: {left:?}"
+        );
+    }
+    let title: String = rows[0].iter().collect();
+    assert_eq!(title.find("rise"), Some(9), "{title:?}");
+    // The text of the other lines moves the same way.
+    assert!(
+        rows[1]
+            .iter()
+            .collect::<String>()
+            .contains("Origa, B — OST")
+    );
+    assert!(rows[3].iter().collect::<String>().contains("Playing on"));
+}
+
+#[test]
+fn the_attribution_is_written_on_the_title_row_while_the_cover_is_shown() {
+    let a = app_with_cover();
+    let s = render(&a, 100, 24);
+    let first = s.lines().next().unwrap();
+    assert!(first.trim_end().ends_with("Spotify"), "{first:?}");
+    let without = render(&app(), 100, 24);
+    assert!(
+        !without.lines().next().unwrap().contains("Spotify"),
+        "{without}"
+    );
+}
+
+#[test]
+fn the_footer_offers_open_in_spotify_only_while_the_cover_is_shown() {
+    let with = render(&app_with_cover(), 140, 24);
+    assert!(last_rows(&with, 1).contains("O Open in Spotify"), "{with}");
+    let without = render(&app(), 140, 24);
+    assert!(
+        !last_rows(&without, 1).contains("Open in Spotify"),
+        "{without}"
+    );
+}
+
+#[test]
+fn without_a_cover_the_text_starts_at_the_edge_as_before() {
+    let s = render(&app(), 100, 24);
+    assert!(s.lines().next().unwrap().starts_with("rise"), "{s}");
+}
+
+#[test]
+fn a_small_terminal_has_no_cover_area() {
+    let mut a = app_with_cover();
+    a.term_size = (59, 24);
+    assert!(a.cover_shown().is_none());
+    let s = render(&a, 59, 24);
+    assert!(s.lines().next().unwrap().starts_with("rise"), "{s}");
+}

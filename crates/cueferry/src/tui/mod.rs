@@ -4,6 +4,7 @@
 
 pub mod actions;
 pub mod app;
+pub mod cover;
 pub mod keys;
 pub mod ui;
 
@@ -34,6 +35,8 @@ enum Msg {
     Liked(String, bool),
     /// What blocks playback, if the diagnosis found something.
     Diagnosis(Option<crate::diagnosis::Blocker>),
+    /// The cover of the playing track, if it could be had.
+    Cover(Option<cover::Cover>),
 }
 
 /// `CUEFERRY_CONTRAST=high` asks for the high-contrast look. Anything else is the normal look.
@@ -160,6 +163,39 @@ fn spawn_load_home(socket: &Path, tx: mpsc::Sender<Msg>) {
             .map_err(|e| e.to_string());
         let _ = tx.send(Msg::Home(r)).await;
     });
+}
+
+/// Fetch the cover of the playing track from the daemon (a read; the daemon decides the URL).
+fn spawn_load_cover(socket: &Path, tx: mpsc::Sender<Msg>) {
+    let socket = socket.to_path_buf();
+    tokio::spawn(async move {
+        let cover = Client::new(socket)
+            .read("cover.current", json!({}))
+            .await
+            .ok()
+            .and_then(|v| cover::Cover::from_reply(&v));
+        let _ = tx.send(Msg::Cover(cover)).await;
+    });
+}
+
+/// Open a page in the browser with `xdg-open`, without waiting for it. `false` if it cannot be started.
+pub fn open_browser(url: &str) -> bool {
+    match std::process::Command::new("xdg-open")
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(mut child) => {
+            // Reap it on another thread so no zombie is left.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 /// Find out what blocks playback: ask the daemon for its status (the same answer `cueferry doctor` uses) and look at the settings.
@@ -328,6 +364,13 @@ fn dispatch(
         Cmd::LoadDevices => spawn_load_devices(socket, tx.clone()),
         Cmd::LoadHome => spawn_load_home(socket, tx.clone()),
         Cmd::Diagnose => spawn_diagnose(socket, tx.clone()),
+        Cmd::LoadCover => spawn_load_cover(socket, tx.clone()),
+        Cmd::OpenUrl(url) => {
+            // `xdg-open` returns at once; if it cannot be started the user is told.
+            if !open_browser(&url) {
+                app.message = Some(ts!("tui-open-failed").into());
+            }
+        }
         Cmd::CheckLiked(uri) => spawn_check_liked(socket, uri, tx.clone()),
         Cmd::OpenPlaylist { token, id, name } => {
             spawn_open_playlist(socket, token, id, name, tx.clone())
@@ -403,6 +446,8 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             | Cmd::LoadDevices
             | Cmd::LoadHome
             | Cmd::Diagnose
+            | Cmd::LoadCover
+            | Cmd::OpenUrl(_)
             | Cmd::UseDevice(_)
             | Cmd::OpenPlaylist { .. }
             | Cmd::OpenBrowse { .. } => {
@@ -468,6 +513,17 @@ async fn toggle_favorite(client: &mut Client, uri: &str) -> Result<bool, String>
 }
 
 /// Restore the terminal (always run, even on a panic or an early exit).
+/// Write raw bytes (escape sequences) to the terminal through the draw loop's own output, and flush.
+fn write_to_terminal(terminal: &mut ratatui::DefaultTerminal, bytes: &str) {
+    use std::io::Write as _;
+    if bytes.is_empty() {
+        return;
+    }
+    let out = terminal.backend_mut();
+    let _ = out.write_all(bytes.as_bytes());
+    let _ = out.flush();
+}
+
 struct TerminalGuard;
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
@@ -504,6 +560,8 @@ pub async fn run(socket: &Path) -> i32 {
     // Read once: the same rule as the startup detection (set and not blank).
     app.lang_env_set = std::env::var("CUEFERRY_LANG").is_ok_and(|v| !v.trim().is_empty());
     app.high_contrast = high_contrast(std::env::var("CUEFERRY_CONTRAST").ok().as_deref());
+    app.cover_enabled = cover::supports_kitty(&|k| std::env::var(k).ok());
+    let mut painter = cover::Painter::default();
     app.start_on_home();
     match load_keymap() {
         Ok(Some(m)) => app.keymap = m,
@@ -513,8 +571,16 @@ pub async fn run(socket: &Path) -> i32 {
 
     let code = loop {
         app.now_ms = now_ms();
+        if let Ok(size) = terminal.size() {
+            app.term_size = (size.width, size.height);
+        }
         if terminal.draw(|f| ui::draw(f, &app)).is_err() {
             break 1;
+        }
+        // The picture is written after the frame (never as part of it), and only when something changed.
+        if app.cover_enabled {
+            let bytes = painter.sync(app.cover_shown(), app.term_size);
+            write_to_terminal(&mut terminal, &bytes);
         }
         tokio::select! {
             ev = events.next() => match ev {
@@ -531,6 +597,7 @@ pub async fn run(socket: &Path) -> i32 {
                     app.now_ms = now_ms();
                     app.on_paste(&text);
                 }
+                Some(Ok(Event::Resize(..))) => painter.invalidate(),
                 Some(Ok(_)) => {}
                 Some(Err(_)) | None => break 1,
             },
@@ -551,6 +618,7 @@ pub async fn run(socket: &Path) -> i32 {
                 Msg::PlaylistItems(token, name, r) => app.on_playlist_items(token, &name, r),
                 Msg::BrowseItems(token, kind, name, r) => app.on_browse_items(token, kind, &name, r),
                 Msg::Diagnosis(b) => app.on_diagnosis(b),
+                Msg::Cover(c) => app.on_cover(c),
                 Msg::Liked(uri, saved) => app.on_liked(&uri, saved),
                 Msg::Search(id, Ok(items)) => app.on_search_result(id, items),
                 Msg::Search(id, Err(e)) => app.on_search_error(id, e),
@@ -565,7 +633,13 @@ pub async fn run(socket: &Path) -> i32 {
         if let Some(cmd) = app.on_guide_tick() {
             dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
         }
+        if let Some(cmd) = app.on_cover_tick() {
+            dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
+        }
     };
+    // No picture may stay behind in the terminal.
+    let bytes = painter.clear();
+    write_to_terminal(&mut terminal, &bytes);
     sub.abort();
     worker.abort();
     code

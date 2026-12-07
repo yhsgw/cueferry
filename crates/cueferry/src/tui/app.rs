@@ -1,5 +1,6 @@
 //! TUI state and key handling. Independent of the terminal (unit-testable).
 
+use super::cover::{Cover, MIN_HEIGHT, MIN_WIDTH};
 use crate::diagnosis::Blocker;
 use crate::view::View;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -227,6 +228,10 @@ pub enum Cmd {
     LoadHome,
     /// Find out what blocks playback (the setup guide).
     Diagnose,
+    /// Fetch the cover of the playing track. The daemon decides which one; an answer that is not the current track's is dropped.
+    LoadCover,
+    /// Open this page in the browser (Spotify's web player).
+    OpenUrl(String),
     /// Switch the playback target to the device given by name.
     UseDevice(String),
     /// Open a playlist's contents.
@@ -369,6 +374,13 @@ pub struct App {
     pub blocker: Option<Blocker>,
     /// The high-contrast look (`CUEFERRY_CONTRAST=high`): no dim text, black on white for the progress bar.
     pub high_contrast: bool,
+    /// This terminal shows Kitty graphics (decided once at start).
+    pub cover_enabled: bool,
+    /// The size of the terminal (columns, rows), kept up to date by the draw loop.
+    pub term_size: (u16, u16),
+    /// The cover that was fetched last, and the URL it was last asked for (a failure is not asked again for the same track).
+    cover: Option<Cover>,
+    cover_asked: Option<String>,
     /// A diagnosis is in flight.
     diagnosing: bool,
     /// When the last diagnosis was asked for (`now_ms`).
@@ -424,6 +436,10 @@ impl App {
             liked_asked: None,
             blocker: None,
             high_contrast: false,
+            cover_enabled: false,
+            term_size: (0, 0),
+            cover: None,
+            cover_asked: None,
             diagnosing: false,
             diagnosed_ms: None,
             message: None,
@@ -794,6 +810,11 @@ impl App {
         let on_items = self.shown_items().is_some();
         let selected = self.selected_item();
         match key {
+            "O" => self
+                .view
+                .track
+                .as_ref()
+                .is_some_and(|t| cueferry_proto::uri::track_web_url(&t.uri).is_some()),
             "o" if on_items => self.open_target().is_some(),
             "o" => self
                 .home
@@ -861,6 +882,60 @@ impl App {
         self.search_failed = true;
         self.sent = None;
         self.message = Some(t!("tui-search-failed", e = e));
+    }
+
+    /// The URL of the cover of the track that is playing, if it has one.
+    fn cover_url(&self) -> Option<&str> {
+        self.view.track.as_ref()?.cover_url.as_deref()
+    }
+
+    /// The terminal is big enough to give the cover room.
+    fn cover_room(&self) -> bool {
+        self.term_size.0 >= MIN_WIDTH && self.term_size.1 >= MIN_HEIGHT
+    }
+
+    /// Ask for the cover of the playing track, once per track, when it can be shown. It is asked again for the same
+    /// track only if the terminal was too small before (nothing was asked then).
+    pub fn on_cover_tick(&mut self) -> Option<Cmd> {
+        if !self.cover_enabled
+            || self.link != Link::Connected
+            || self.blocker.is_some()
+            || !self.cover_room()
+        {
+            return None;
+        }
+        let url = self.cover_url()?.to_string();
+        if self.cover_asked.as_deref() == Some(url.as_str()) {
+            return None;
+        }
+        self.cover_asked = Some(url);
+        Some(Cmd::LoadCover)
+    }
+
+    /// The answer to `Cmd::LoadCover`. A cover that is not the current track's (the track changed meanwhile) is
+    /// dropped; a failure leaves the player without a cover.
+    pub fn on_cover(&mut self, cover: Option<Cover>) {
+        if let Some(c) = cover
+            && Some(c.url.as_str()) == self.cover_url()
+        {
+            self.cover = Some(c);
+        }
+    }
+
+    /// The cover to draw now, or `None` (not enabled, no room, the setup guide or the language picker is on screen,
+    /// or what was fetched is not the cover of the track that is playing).
+    pub fn cover_shown(&self) -> Option<&Cover> {
+        if !self.cover_enabled
+            || self.link != Link::Connected
+            || self.blocker.is_some()
+            || self.mode == Mode::Language
+            || !self.cover_room()
+        {
+            return None;
+        }
+        self.cover
+            .as_ref()
+            .filter(|c| Some(c.url.as_str()) == self.cover_url())
     }
 
     /// Receive the passing of time for the setup guide: ask why playback is blocked, at most once in a while and one at a time.

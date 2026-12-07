@@ -199,6 +199,14 @@ pub fn actions(app: &App) -> Vec<Action> {
             same(90, "j/k", ts!("tui-hint-move")),
         ),
         act("L", ts!("tui-hint-language"), Some(c('L')), None),
+        // The link back to Spotify that goes with the cover: in the hints only while a cover is on screen.
+        act(
+            "O",
+            ts!("tui-hint-open-spotify"),
+            Some(c('O')),
+            app.cover_shown()
+                .map(|_| (45, "O", ts!("tui-hint-open-spotify"))),
+        ),
         act("q", q_label, Some(c('q')), same(10, "q", q_label)),
     ]);
     v

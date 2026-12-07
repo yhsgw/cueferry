@@ -35,6 +35,7 @@ pub const ACTIONS: &[(&str, char)] = &[
 const RESERVED: &[char] = &[
     '1', '2', '3', '4', '5', '?', '=', 'j', 'k', 'P', // tabs, movement, bulk play
     't', 'g', 'G', 'A', 'R', 'H', // Library lists, first/last row
+    'O', // open the playing track in Spotify
 ];
 
 /// The key map. The default (empty) map leaves every key as it is.
@@ -167,7 +168,7 @@ mod tests {
     #[test]
     fn keys_used_by_a_tab_or_list_are_fixed() {
         // Binding an action to one of these would make the Home / Library / list command unreachable.
-        for k in ['t', 'g', 'G', 'A', 'R', 'H'] {
+        for k in ['t', 'g', 'G', 'A', 'R', 'H', 'O'] {
             let err = KeyMap::parse(&format!("next = {k}")).unwrap_err();
             assert!(err.contains("fixed key"), "{k}: {err}");
         }

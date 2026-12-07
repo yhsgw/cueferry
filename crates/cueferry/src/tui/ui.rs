@@ -2,7 +2,11 @@
 
 use super::actions::mode_hints;
 use super::app::{App, Kind, Link, Mode, SearchState, Tab};
+use super::cover::{COVER_COLS, COVER_ROWS};
 use crate::diagnosis::Blocker;
+
+/// Spotify's name, shown next to its cover art and metadata (a terminal cannot show the logo).
+const ATTRIBUTION: &str = "Spotify";
 use cueferry_i18n::{t, ts};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -267,6 +271,22 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
     if area.height == 0 || area.width == 0 {
         return;
     }
+    // With a cover, its cells are left empty (the picture is drawn there by the terminal after the frame) and the text
+    // starts after them. The word Spotify is written at the end of the title row: where the cover and the metadata come from.
+    let cover = app.cover_shown().is_some() && area.height >= COVER_ROWS;
+    let area = if cover {
+        let shift = COVER_COLS + 1;
+        Rect {
+            x: area.x + shift.min(area.width),
+            width: area.width.saturating_sub(shift),
+            ..area
+        }
+    } else {
+        area
+    };
+    if area.width == 0 {
+        return;
+    }
     let lines = Layout::default()
         .direction(Direction::Vertical)
         .constraints(vec![Constraint::Length(1); area.height as usize])
@@ -308,7 +328,23 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
     } else {
         Style::default().add_modifier(Modifier::DIM)
     };
-    f.render_widget(Paragraph::new(Span::styled(title, title_style)), lines[0]);
+    let title_area = if cover && lines[0].width > ATTRIBUTION.len() as u16 + 2 {
+        let parts = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([
+                Constraint::Min(0),
+                Constraint::Length(ATTRIBUTION.len() as u16),
+            ])
+            .split(lines[0]);
+        f.render_widget(
+            Paragraph::new(Span::styled(ATTRIBUTION, sub_style)),
+            parts[1],
+        );
+        parts[0]
+    } else {
+        lines[0]
+    };
+    f.render_widget(Paragraph::new(Span::styled(title, title_style)), title_area);
 
     let pos = app.position_now();
     let dur = v.track.as_ref().map_or(0, |t| t.duration_ms);

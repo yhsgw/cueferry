@@ -2903,3 +2903,144 @@ fn the_search_tab_tells_idle_loading_empty_and_failed_apart() {
     // Enter after a failure sends the search again.
     assert_eq!(a.search_state(), SearchState::Loading);
 }
+
+// ---- the cover of the playing track ----
+
+const COVER_A: &str = "https://i.scdn.co/image/ab67616d00001e02aaaaaaaaaaaaaaaaaaaaaaaa";
+const COVER_B: &str = "https://i.scdn.co/image/ab67616d00001e02bbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn cover_of(url: &str) -> crate::tui::cover::Cover {
+    crate::tui::cover::Cover {
+        url: url.into(),
+        width: 2,
+        height: 2,
+        rgb: vec![0; 12],
+    }
+}
+
+fn app_with_cover(url: &str) -> App {
+    let mut a = app_playing();
+    let mut st = playing_state();
+    st["track"]["cover_url"] = json!(url);
+    a.set_state(&st);
+    a.cover_enabled = true;
+    a.term_size = (100, 24);
+    a
+}
+
+#[test]
+fn the_cover_of_the_playing_track_is_asked_for_once() {
+    let mut a = app_with_cover(COVER_A);
+    assert_eq!(a.on_cover_tick(), Some(Cmd::LoadCover));
+    assert_eq!(a.on_cover_tick(), None, "not again while it is on its way");
+    a.on_cover(Some(cover_of(COVER_A)));
+    assert_eq!(a.on_cover_tick(), None, "nor once it is here");
+    assert!(a.cover_shown().is_some());
+}
+
+#[test]
+fn nothing_is_asked_when_the_terminal_cannot_show_it_or_there_is_no_room_or_no_cover() {
+    let mut a = app_with_cover(COVER_A);
+    a.cover_enabled = false;
+    assert_eq!(a.on_cover_tick(), None, "a terminal without Kitty graphics");
+    let mut a = app_with_cover(COVER_A);
+    a.term_size = (59, 24);
+    assert_eq!(a.on_cover_tick(), None, "too narrow");
+    a.term_size = (100, 17);
+    assert_eq!(a.on_cover_tick(), None, "too short");
+    a.term_size = (60, 18);
+    assert_eq!(a.on_cover_tick(), Some(Cmd::LoadCover), "just enough");
+    let mut a = app_playing();
+    a.cover_enabled = true;
+    a.term_size = (100, 24);
+    assert_eq!(a.on_cover_tick(), None, "the track has no cover");
+    let mut a = app_with_cover(COVER_A);
+    a.link = Link::Disconnected;
+    assert_eq!(a.on_cover_tick(), None, "no daemon to ask");
+    let mut a = app_with_cover(COVER_A);
+    a.blocker = Some(crate::diagnosis::Blocker::NotLoggedIn);
+    assert_eq!(a.on_cover_tick(), None, "the setup guide has the player");
+}
+
+#[test]
+fn growing_the_window_asks_then() {
+    let mut a = app_with_cover(COVER_A);
+    a.term_size = (40, 10);
+    assert_eq!(a.on_cover_tick(), None);
+    a.term_size = (100, 24);
+    assert_eq!(a.on_cover_tick(), Some(Cmd::LoadCover));
+}
+
+#[test]
+fn an_answer_for_another_track_is_dropped() {
+    let mut a = app_with_cover(COVER_A);
+    assert_eq!(a.on_cover_tick(), Some(Cmd::LoadCover));
+    // The track changes before the answer comes: the answer is for the old one.
+    let mut st = playing_state();
+    st["track"]["cover_url"] = json!(COVER_B);
+    a.set_state(&st);
+    assert_eq!(a.on_cover_tick(), Some(Cmd::LoadCover));
+    a.on_cover(Some(cover_of(COVER_A)));
+    assert!(a.cover_shown().is_none(), "the old track's cover");
+    a.on_cover(Some(cover_of(COVER_B)));
+    assert_eq!(a.cover_shown().map(|c| c.url.as_str()), Some(COVER_B));
+}
+
+#[test]
+fn a_new_track_hides_the_old_cover_at_once() {
+    let mut a = app_with_cover(COVER_A);
+    a.on_cover_tick();
+    a.on_cover(Some(cover_of(COVER_A)));
+    let mut st = playing_state();
+    st["track"]["cover_url"] = json!(COVER_B);
+    a.set_state(&st);
+    assert!(
+        a.cover_shown().is_none(),
+        "the cover of the last track is never shown with the next one"
+    );
+}
+
+#[test]
+fn the_cover_is_hidden_over_the_language_picker_and_comes_back_without_asking() {
+    let mut a = app_with_cover(COVER_A);
+    a.on_cover_tick();
+    a.on_cover(Some(cover_of(COVER_A)));
+    a.open_language_picker(cueferry_i18n::Lang::EN);
+    assert!(a.cover_shown().is_none());
+    a.mode = Mode::Normal;
+    assert!(a.cover_shown().is_some());
+    assert_eq!(a.on_cover_tick(), None);
+    a.term_size = (40, 10);
+    assert!(a.cover_shown().is_none(), "no room");
+    a.term_size = (100, 24);
+    assert!(a.cover_shown().is_some());
+}
+
+#[test]
+fn a_failed_fetch_is_not_retried_for_the_same_track() {
+    let mut a = app_with_cover(COVER_A);
+    assert_eq!(a.on_cover_tick(), Some(Cmd::LoadCover));
+    a.on_cover(None);
+    assert!(a.cover_shown().is_none());
+    assert_eq!(a.on_cover_tick(), None);
+    let mut st = playing_state();
+    st["track"]["cover_url"] = json!(COVER_B);
+    a.set_state(&st);
+    assert_eq!(
+        a.on_cover_tick(),
+        Some(Cmd::LoadCover),
+        "the next track is tried"
+    );
+}
+
+#[test]
+fn o_opens_the_playing_track_in_spotify_and_says_so_when_nothing_plays() {
+    let mut a = app_playing();
+    assert_eq!(
+        a.handle_key(key('O')),
+        Some(Cmd::OpenUrl("https://open.spotify.com/track/1".into()))
+    );
+    let mut idle = App::new();
+    assert_eq!(idle.handle_key(key('O')), None);
+    assert!(idle.message.is_some());
+}
