@@ -1,4 +1,4 @@
-//! The playback state of other Connect devices (an Echo, a phone, and so on), and merging state.
+//! The playback state of other Connect devices (a smart speaker, a phone, and so on), and merging state.
 //!
 //! - If Soloist (this PC) is active, state comes from Soloist's WebSocket (as before).
 //! - If another device is active, the state obtained from the Web API (`GET /me/player`) is output as JSON of the same shape.
