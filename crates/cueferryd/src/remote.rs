@@ -18,6 +18,9 @@ use tokio::task::JoinHandle;
 
 /// The fetch interval while there are subscribers.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(3);
+/// The fetch interval while Soloist is the target. Soloist pushes its own state, so the Web API is only a safety net
+/// for noticing another device taking over (which also wakes the poller at once, see `spawn_mux`).
+pub const SOLOIST_POLL_INTERVAL: Duration = Duration::from_secs(15);
 /// The wait after a failed fetch.
 const ERROR_BACKOFF: Duration = Duration::from_secs(10);
 /// The wait after a 429 that says nothing about how long (for example `QUOTA_EXCEEDED`): a probe interval.
@@ -138,10 +141,12 @@ pub fn merge(soloist: &Value, remote: Option<&Value>) -> Value {
 
 /// The task that merges state. It feeds Soloist's state (the `soloist` subscription) and the other device's state (`remote`)
 /// into `out`. The same content is not sent twice in a row.
+/// `soloist_active` is told whether Soloist is the target (the poller slows down while it is, and wakes when it changes).
 pub fn spawn_mux(
     soloist: Arc<Hub>,
     mut remote: watch::Receiver<Option<Value>>,
     out: Arc<Hub>,
+    soloist_active: watch::Sender<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut sub = soloist.subscribe();
@@ -149,6 +154,12 @@ pub fn spawn_mux(
         let mut remote_open = true;
         let mut last: Option<Value> = None;
         loop {
+            soloist_active.send_if_modified(|v| {
+                let now = cur["is_active"].as_bool().unwrap_or(false);
+                let changed = *v != now;
+                *v = now;
+                changed
+            });
             let merged = merge(&cur, remote.borrow().as_ref());
             if last.as_ref() != Some(&merged) {
                 out.publish(merged.clone());
@@ -205,6 +216,8 @@ pub fn spawn_poller<S: TokenStore + Send + Sync + 'static>(
     out: Arc<Hub>,
     baseline: Arc<std::sync::atomic::AtomicUsize>,
     interval: Duration,
+    soloist_interval: Duration,
+    mut soloist_active: watch::Receiver<bool>,
 ) -> (RemoteHandle, JoinHandle<()>) {
     let notify = Arc::new(Notify::new());
     let handle = RemoteHandle {
@@ -217,11 +230,24 @@ pub fn spawn_poller<S: TokenStore + Send + Sync + 'static>(
         // The last queue fetch failed: fetch it again on the next poll even for the same track.
         let mut queue_stale = false;
         loop {
-            let requested = tokio::select! {
-                _ = notify.notified() => true,
-                _ = tokio::time::sleep(interval) => false,
+            // While Soloist is the target its own events carry the state: poll slowly. A change of who is the target
+            // fetches at once (and restarts the wait with the interval that now applies).
+            let wait = if *soloist_active.borrow() {
+                soloist_interval
+            } else {
+                interval
             };
-            if !requested
+            let mut notified = false;
+            let mut woke = false;
+            tokio::select! {
+                _ = notify.notified() => notified = true,
+                r = soloist_active.changed() => woke = r.is_ok(),
+                _ = tokio::time::sleep(wait) => {}
+            }
+            // A change of who is the target also refetches the queue (the same track may now have another queue),
+            // but only when someone is watching (unlike an explicit refresh).
+            let requested = notified || woke;
+            if !notified
                 && out.subscriber_count() <= baseline.load(std::sync::atomic::Ordering::Relaxed)
             {
                 continue;
@@ -488,7 +514,8 @@ mod tests {
         ));
         let out = Arc::new(Hub::new(1, json!({}), 16));
         let (tx, rx) = watch::channel(None);
-        let task = spawn_mux(soloist.clone(), rx, out.clone());
+        let (active_tx, _active_rx) = watch::channel(false);
+        let task = spawn_mux(soloist.clone(), rx, out.clone(), active_tx);
         let wait = |pred: Box<dyn Fn(&Value) -> bool>| {
             let out = out.clone();
             async move {
