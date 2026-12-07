@@ -8,7 +8,7 @@
 //! The output JSON adds `control` (`soloist` / `remote`), which shows the target of operations.
 
 use crate::hub::Hub;
-use cueferry_core::api::ApiClient;
+use cueferry_core::api::{ApiClient, ApiError};
 use cueferry_core::store::TokenStore;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -20,6 +20,23 @@ use tokio::task::JoinHandle;
 pub const POLL_INTERVAL: Duration = Duration::from_secs(3);
 /// The wait after a failed fetch.
 const ERROR_BACKOFF: Duration = Duration::from_secs(10);
+/// The wait after a 429 that says nothing about how long (for example `QUOTA_EXCEEDED`): a probe interval.
+const QUOTA_BACKOFF: Duration = Duration::from_secs(60);
+/// The longest `Retry-After` that is believed.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
+
+/// How long the poller waits after `e`. A known `Retry-After` is honored (never shorter than the normal backoff, capped
+/// so a bogus value cannot silence the poller for good); a 429 without one waits a probe interval.
+fn backoff_for(e: &ApiError) -> Duration {
+    match e {
+        ApiError::RateLimited {
+            retry_after_secs: Some(n),
+            ..
+        } => Duration::from_secs(*n).clamp(ERROR_BACKOFF, MAX_RETRY_AFTER),
+        ApiError::RateLimited { .. } => QUOTA_BACKOFF,
+        _ => ERROR_BACKOFF,
+    }
+}
 
 /// Turn the response of `GET /me/player` into JSON of the same shape as Soloist's state. `now_ms` is the time it was received.
 /// The position is based on the time it was received, not the server's clock (to avoid the effect of clock skew).
@@ -197,6 +214,8 @@ pub fn spawn_poller<S: TokenStore + Send + Sync + 'static>(
         // The queue is fetched only when the track changes or a refresh is requested (so the Web API quota is saved).
         let mut last_uri: Option<String> = None;
         let mut queue = json!([]);
+        // The last queue fetch failed: fetch it again on the next poll even for the same track.
+        let mut queue_stale = false;
         loop {
             let requested = tokio::select! {
                 _ = notify.notified() => true,
@@ -210,21 +229,29 @@ pub fn spawn_poller<S: TokenStore + Send + Sync + 'static>(
             match api.player().await {
                 Ok(Some(p)) => {
                     let uri = p["item"]["uri"].as_str().map(str::to_string);
-                    if requested || uri != last_uri {
+                    let mut wait = None;
+                    if requested || queue_stale || uri != last_uri {
                         match api.player_queue().await {
                             Ok(Some(q)) => {
                                 queue = queue_view(&q);
                                 last_uri = uri;
+                                queue_stale = false;
                             }
                             // No active device: the queue is empty.
                             Ok(None) => {
                                 queue = json!([]);
                                 last_uri = uri;
+                                queue_stale = false;
                             }
-                            // A failure is retried on the next poll (`last_uri` stays). The previous track's queue is not kept.
-                            Err(_) => {
+                            // A failure is retried on the next poll. The previous track's queue is not kept.
+                            Err(e) => {
+                                queue_stale = true;
                                 if uri != last_uri {
                                     queue = json!([]);
+                                }
+                                // Only a 429 waits; other failures are retried at the next poll.
+                                if matches!(e, ApiError::RateLimited { .. }) {
+                                    wait = Some(backoff_for(&e));
                                 }
                             }
                         }
@@ -232,13 +259,16 @@ pub fn spawn_poller<S: TokenStore + Send + Sync + 'static>(
                     let mut v = remote_view(&p, now_ms());
                     v["queue"] = queue.clone();
                     let _ = tx.send(Some(v));
+                    if let Some(w) = wait {
+                        tokio::time::sleep(w).await;
+                    }
                 }
                 // There is no active device.
                 Ok(None) => {
                     let _ = tx.send(None);
                 }
                 // On failure, keep the previous state and wait (so the quota is not used up).
-                Err(_) => tokio::time::sleep(ERROR_BACKOFF).await,
+                Err(e) => tokio::time::sleep(backoff_for(&e)).await,
             }
         }
     });
@@ -248,6 +278,53 @@ pub fn spawn_poller<S: TokenStore + Send + Sync + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cueferry_core::api::ApiError;
+
+    fn limited(retry_after_secs: Option<u64>, quota_exceeded: bool) -> ApiError {
+        ApiError::RateLimited {
+            retry_after_secs,
+            quota_exceeded,
+        }
+    }
+
+    #[test]
+    fn a_known_retry_after_is_honored_even_when_long() {
+        assert_eq!(
+            backoff_for(&limited(Some(120), false)),
+            Duration::from_secs(120)
+        );
+        assert_eq!(
+            backoff_for(&limited(Some(900), true)),
+            Duration::from_secs(900),
+            "a known wait wins over the quota fallback"
+        );
+    }
+
+    #[test]
+    fn a_short_or_zero_retry_after_still_waits_the_normal_backoff() {
+        assert_eq!(backoff_for(&limited(Some(0), false)), ERROR_BACKOFF);
+        assert_eq!(backoff_for(&limited(Some(3), false)), ERROR_BACKOFF);
+    }
+
+    #[test]
+    fn an_absurd_retry_after_is_capped() {
+        assert_eq!(
+            backoff_for(&limited(Some(10_000_000), false)),
+            Duration::from_secs(3600)
+        );
+    }
+
+    #[test]
+    fn a_429_without_a_wait_uses_the_quota_fallback() {
+        assert_eq!(backoff_for(&limited(None, true)), QUOTA_BACKOFF);
+        assert_eq!(backoff_for(&limited(None, false)), QUOTA_BACKOFF);
+    }
+
+    #[test]
+    fn other_errors_keep_the_short_backoff() {
+        assert_eq!(backoff_for(&ApiError::Server(500)), ERROR_BACKOFF);
+        assert_eq!(backoff_for(&ApiError::NotFound), ERROR_BACKOFF);
+    }
 
     fn player() -> Value {
         json!({

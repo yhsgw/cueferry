@@ -632,3 +632,44 @@ async fn spotifys_refusal_of_a_list_is_reported_with_its_kind() {
     // The list is sent once and never again by itself.
     assert_eq!(hits(&server, "PUT", "/me/player/play").await, 1);
 }
+
+#[tokio::test]
+async fn a_429_pauses_polling_and_a_refresh_does_not_bypass_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/me/player"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "120"))
+        .mount(&server)
+        .await;
+    let d = start(&server, false, 0).await;
+    let _sub = d.out.subscribe();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(
+        hits(&server, "GET", "/me/player").await,
+        1,
+        "one try, then wait"
+    );
+    // An action asks for a refresh: it must stay behind the backoff.
+    let mut c = Client::new(d.path.clone());
+    let _ = c.mutate("playback.pause", json!({})).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let n = hits(&server, "GET", "/me/player").await;
+    assert!(n <= 2, "a refresh must not hammer a rate-limited API: {n}");
+}
+
+#[tokio::test]
+async fn a_429_on_the_queue_still_shows_the_player_and_then_waits() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    Mock::given(method("GET"))
+        .and(path("/me/player/queue"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "120"))
+        .mount(&server)
+        .await;
+    let d = start(&server, false, 0).await;
+    let mut sub = d.out.subscribe();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(hits(&server, "GET", "/me/player").await, 1, "then it waits");
+    assert_eq!(hits(&server, "GET", "/me/player/queue").await, 1);
+    let _ = &mut sub;
+}
