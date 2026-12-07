@@ -16,13 +16,13 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
                 {
                     return Err(bad(ts!("daemon-arg-uri-kind")));
                 }
-                if self.use_remote().await {
+                if self.use_remote().await? {
                     return self.remote_op(Op::Play(Some(uri.to_string()))).await;
                 }
                 self.backend_cmd("play", json!({"uri": uri})).await?
             }
             None => {
-                if self.use_remote().await {
+                if self.use_remote().await? {
                     return self.remote_op(Op::Play(None)).await;
                 }
                 self.backend_cmd("play", json!({})).await?
@@ -47,7 +47,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             return Err(bad(&t!("daemon-arg-play-tracks-item", index = index)));
         }
         // Another device takes the whole list in one call.
-        if self.use_remote().await {
+        if self.use_remote().await? {
             return self.remote_op(Op::PlayUris(uris)).await;
         }
         // Soloist plays one URI: play the first, then queue the rest in order. One at a time, so a skip or
@@ -71,7 +71,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     }
 
     pub(super) async fn playback_pause(&self) -> Result<Value, HandlerError> {
-        if self.use_remote().await {
+        if self.use_remote().await? {
             return self.remote_op(Op::Pause).await;
         }
         self.backend_cmd("pause", json!({})).await?;
@@ -81,7 +81,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     pub(super) async fn playback_next(&self) -> Result<Value, HandlerError> {
         // Wait for a running `playback.skip_to`, so the two never interleave.
         let _one_at_a_time = self.skip_lock.lock().await;
-        if self.use_remote().await {
+        if self.use_remote().await? {
             return self.remote_op(Op::Next).await;
         }
         self.backend_cmd("skip_next", json!({})).await?;
@@ -90,7 +90,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
 
     pub(super) async fn playback_prev(&self) -> Result<Value, HandlerError> {
         let _one_at_a_time = self.skip_lock.lock().await;
-        if self.use_remote().await {
+        if self.use_remote().await? {
             return self.remote_op(Op::Prev).await;
         }
         self.backend_cmd("skip_prev", json!({})).await?;
@@ -101,7 +101,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         let ms = p["position_ms"]
             .as_u64()
             .ok_or_else(|| bad(ts!("daemon-arg-position-required")))?;
-        if self.use_remote().await {
+        if self.use_remote().await? {
             return self.remote_op(Op::Seek(ms)).await;
         }
         self.backend_cmd("seek", json!({"position_ms": ms})).await?;
@@ -111,7 +111,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     pub(super) async fn playback_volume(&self, p: &Value) -> Result<Value, HandlerError> {
         // Either the absolute value (`volume`) or the change (`delta`), exactly one. The change is based on the target device's
         // actual volume at the moment of the operation, not the stale value on screen (to prevent a loud blast right after switching).
-        let remote = self.remote_player().await;
+        let remote = self.remote_player().await?;
         let v = match (p.get("volume"), p.get("delta")) {
             (Some(_), None) => p["volume"]
                 .as_u64()
@@ -152,7 +152,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         let on = p["enabled"]
             .as_bool()
             .ok_or_else(|| bad(ts!("daemon-arg-enabled-required")))?;
-        if self.use_remote().await {
+        if self.use_remote().await? {
             return self.remote_op(Op::Shuffle(on)).await;
         }
         self.backend_cmd("set_shuffle", json!({"enabled": on}))
@@ -170,7 +170,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
                 return Err(bad(ts!("daemon-arg-repeat-mode")));
             }
         };
-        if self.use_remote().await {
+        if self.use_remote().await? {
             let mode = if ctx {
                 "context"
             } else if track {
@@ -241,27 +241,29 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
 
     /// Whether to send the operation to another device (the Web API). If Soloist is active, Soloist (WebSocket).
     /// Only when Soloist is not active and another device is active, the Web API.
-    /// When it cannot be decided (for example a network failure), Soloist as before.
-    pub(super) async fn use_remote(&self) -> bool {
-        self.remote_player().await.is_some()
+    /// When it cannot be decided (for example a network failure), Soloist as before. The exception is a 429: the
+    /// target is then unknown because of the quota, and an operation must not be guessed onto Soloist.
+    pub(super) async fn use_remote(&self) -> Result<bool, HandlerError> {
+        Ok(self.remote_player().await?.is_some())
     }
 
     /// If another device is active, its playback state (the response of `GET /me/player`).
-    pub(super) async fn remote_player(&self) -> Option<Value> {
+    pub(super) async fn remote_player(&self) -> Result<Option<Value>, HandlerError> {
         let (Some(r), Some(api)) = (&self.remote, &self.api) else {
-            return None;
+            return Ok(None);
         };
         let (_, _, soloist) = r.soloist_hub.snapshot();
         if soloist["is_active"].as_bool() == Some(true) {
-            return None;
+            return Ok(None);
         }
         match api.player().await {
             Ok(Some(p)) => {
                 let name = p["device"]["name"].as_str();
                 // When some device is active and it is not Soloist itself.
-                (name.is_some() && name != soloist["device_name"].as_str()).then_some(p)
+                Ok((name.is_some() && name != soloist["device_name"].as_str()).then_some(p))
             }
-            _ => None,
+            Err(e @ ApiError::RateLimited { .. }) => Err(map_api_error(e)),
+            _ => Ok(None),
         }
     }
 
@@ -309,7 +311,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         let _one_at_a_time = self.skip_lock.lock().await;
         // Decide the target once, before looking at the queue, so the row is checked against the queue of the device
         // that receives the skips, and every skip goes to that device.
-        let remote = self.use_remote().await;
+        let remote = self.use_remote().await?;
         let (_, _, state) = hub.snapshot();
         if !queue_row_is(&state, remote, index as usize, uri) {
             return Err((ErrorCode::NotFound, ts!("daemon-skip-queue-changed").into()));

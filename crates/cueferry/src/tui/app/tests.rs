@@ -1475,7 +1475,7 @@ fn devices() -> Vec<Device> {
     };
     vec![
         d("cueferry-soloist", true, false),
-        d("Echo", false, false),
+        d("Room", false, false),
         d("Locked", false, true),
     ]
 }
@@ -1505,9 +1505,9 @@ fn enter_switches_to_the_selected_device_by_name() {
     a.handle_key(key('j'));
     assert_eq!(
         a.handle_key(code(KeyCode::Enter)),
-        Some(Cmd::UseDevice("Echo".into()))
+        Some(Cmd::UseDevice("Room".into()))
     );
-    assert!(a.message.as_deref().unwrap().contains("Echo"));
+    assert!(a.message.as_deref().unwrap().contains("Room"));
 }
 
 #[test]
@@ -1573,7 +1573,7 @@ fn the_device_list_is_fetched_again_when_the_playback_target_changes() {
     a.now_ms = 5_000;
     assert_eq!(a.on_tick(), None);
     // The target changed (e.g. switched from another app): reload after a short wait.
-    a.set_state(&on_device("Echo", "remote"));
+    a.set_state(&on_device("Room", "remote"));
     assert_eq!(a.on_tick(), None);
     a.now_ms = 6_000;
     assert_eq!(a.on_tick(), Some(Cmd::LoadDevices));
@@ -1586,7 +1586,7 @@ fn a_stale_device_list_is_fetched_again_until_the_mark_matches() {
     a.now_ms = 1_000;
     a.set_state(&on_device("cueferry-soloist", "soloist"));
     a.handle_key(key('5'));
-    a.set_state(&on_device("Echo", "remote"));
+    a.set_state(&on_device("Room", "remote"));
     // The reply still says the old device is active: keep asking.
     a.on_devices(devices());
     a.now_ms = 3_000;
@@ -1624,7 +1624,7 @@ fn opening_the_devices_tab_after_a_change_elsewhere_still_retries_a_stale_list()
     a.now_ms = 1_000;
     a.set_state(&on_device("cueferry-soloist", "soloist"));
     // The target changes while another tab is shown.
-    a.set_state(&on_device("Echo", "remote"));
+    a.set_state(&on_device("Room", "remote"));
     assert_eq!(a.handle_key(key('5')), Some(Cmd::LoadDevices));
     // Spotify's list still lags: it must be asked again.
     a.on_devices(devices());
@@ -1638,13 +1638,13 @@ fn leaving_the_devices_tab_drops_pending_retries() {
     a.now_ms = 1_000;
     a.set_state(&on_device("cueferry-soloist", "soloist"));
     a.handle_key(key('5'));
-    a.set_state(&on_device("Echo", "remote"));
+    a.set_state(&on_device("Room", "remote"));
     a.on_devices(devices());
     a.handle_key(key('2'));
     a.now_ms = 9_000;
     assert_eq!(a.on_tick(), None);
     // Coming back does not reuse leftover retries from before.
-    a.set_state(&on_device("Echo", "remote"));
+    a.set_state(&on_device("Room", "remote"));
     a.handle_key(key('5'));
     a.on_devices(devices());
     assert_eq!(a.devices_retries, DEVICE_RELOAD_RETRIES - 1);
@@ -1654,7 +1654,7 @@ fn leaving_the_devices_tab_drops_pending_retries() {
 fn the_device_list_is_fetched_again_when_only_the_active_flag_changes() {
     let mut a = App::new();
     a.now_ms = 1_000;
-    let mut st = on_device("Echo", "remote");
+    let mut st = on_device("Room", "remote");
     st["is_active"] = json!(true);
     a.set_state(&st);
     a.handle_key(key('5'));
@@ -1670,7 +1670,7 @@ fn no_device_reload_happens_on_other_tabs() {
     let mut a = App::new();
     a.now_ms = 1_000;
     a.set_state(&on_device("cueferry-soloist", "soloist"));
-    a.set_state(&on_device("Echo", "remote"));
+    a.set_state(&on_device("Room", "remote"));
     a.now_ms = 9_000;
     assert_eq!(a.on_tick(), None);
 }

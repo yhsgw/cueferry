@@ -124,7 +124,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         self.soloist_bin = Some(bin);
         self
     }
-    /// Enable routing of operations when another device (such as an Echo) is active.
+    /// Enable routing of operations when another device (such as a smart speaker) is active.
     pub fn with_remote(mut self, r: RemoteRoute) -> Self {
         self.remote = Some(r);
         self

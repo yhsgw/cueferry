@@ -519,7 +519,7 @@ fn the_devices_tab_lists_devices_marks_the_active_one_and_the_locked_ones() {
     a.tab = Tab::Devices;
     a.on_devices(vec![
         dev("cueferry-soloist", true, false),
-        dev("Echo", false, false),
+        dev("Room", false, false),
         dev("Locked", false, true),
     ]);
     let s = render(&a, 100, 20);
@@ -534,7 +534,7 @@ fn the_devices_tab_lists_devices_marks_the_active_one_and_the_locked_ones() {
         "{s}"
     );
     assert!(
-        !line("Echo").contains('*') && line("Echo").contains("Echo (Speaker)"),
+        !line("Room").contains('*') && line("Room").contains("Room (Speaker)"),
         "{s}"
     );
     assert!(line("Locked").contains("[restricted]"), "{s}");
@@ -559,13 +559,13 @@ fn the_queue_tab_explains_when_another_device_is_playing() {
 #[test]
 fn now_playing_shows_the_device_that_is_playing() {
     let mut st = state();
-    st["device_name"] = json!("Echo");
+    st["device_name"] = json!("Room");
     st["control"] = json!("remote");
     let mut a = App::new();
     a.set_state(&st);
     a.link = Link::Connected;
     let s = render(&a, 100, 20);
-    assert!(s.contains("Playing on Echo"), "{s}");
+    assert!(s.contains("Playing on Room"), "{s}");
     assert!(!s.contains("(inactive)"), "{s}");
 }
 #[test]
