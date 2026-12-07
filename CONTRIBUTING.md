@@ -49,7 +49,7 @@ Please have a native speaker review a translation before sending it.
 crates/
   cueferry-i18n/   display language and the Fluent catalogs (locales/<lang>/cueferry.ftl)
   cueferry-proto/  the IPC contract: request/response/event types, error codes, the client, and what a Spotify URI may look like (`uri.rs`)
-  cueferry-core/   Spotify side, used by the daemon only: OAuth/PKCE, tokens, the Web API client (src/api.rs and api/)
+  cueferry-core/   Spotify side, used by the daemon only: OAuth/PKCE, tokens, the Web API client (src/api.rs and api/), and the cover image fetch and decode (src/cover.rs)
   cueferryd/       the daemon: socket server, request handlers (src/daemon.rs and daemon/), Soloist backend, MPRIS
   cueferry/        the CLI and the TUI; no tokens, talks only to the daemon through cueferry-proto
 ```
@@ -85,11 +85,13 @@ The key hints at the bottom of the TUI and the `?` launcher are both made from o
 - **Tabs.** The order is Home (`1`), Search (`2`), Queue (`3`), Library (`4`), Devices (`5`), and it is written once: `Tab::ALL` (`tui/app.rs`). The Tab key, the number keys, the tab bar and the launcher rows follow it, and `Tab::label` has the message keys. A new tab needs its variant, an entry in `Tab::ALL`, a `Tab::label` arm, a number key in `RESERVED` (a test checks this), a loader in `goto`, and its drawing in `ui.rs`. `App::new()` starts on Search (many tests rely on it); `run` switches to Home with `start_on_home()`.
 - **Request numbers.** `last_search_id` is one number for searches and for "open a list" requests: an answer whose number is not the latest is dropped. While a search is in flight (`search_pending`), closing a list (`close_list`) or pressing the key of the current tab does not move the number. Asking for a list (`begin_open`) supersedes a search in flight and clears `sent`, so the same term can be sent again. Do not split the number in two without a plan for stale answers: the single number fails safe (it may drop an answer, but never shows an old one).
 - **Narrow screens.** Lines are cut by whole items (`fit_guide`, `visible_tabs`, the hint rows); wide characters count as two columns.
+- **The cover and the setup guide.** The cover is placed by `Painter` (`tui/cover.rs`) *after* a frame is drawn and only when it changed; ratatui must draw nothing in its cells, so the player reserves them (`draw_now_playing`). A resize or the language picker removes it. The setup guide is `Cmd::Diagnose` (`on_guide_tick`, separate from `on_tick`): it asks only while playback is blocked.
 - **Spotify quota.** The quota is shared by the whole account. At start the TUI makes one request (the Home history); your top artists (Library `t`) are fetched only when asked for.
 
 ## Trying the TUI against a real setup
 
 - Run `cueferry tui` in a pseudo-terminal (for example `tmux new-session -d -x 100 -y 24 'cueferry tui'`, then `tmux capture-pane -p`). A bare `cueferry` only prints the help.
+- The cover needs a terminal with Kitty graphics (kitty, WezTerm, Ghostty) outside tmux; in a test pseudo-terminal, set `TERM=xterm-kitty` and look for the `\x1b_G` sequences in the raw output instead of the screen.
 - Do not press keys that change playback (they make a real speaker play). Keys that only read (`t`, `G`, `q`, the number keys) are safe.
 - To try "no daemon", "a failing request" or "a slow answer" without stopping the daemon, point `CUEFERRY_SOCKET` at a path that does not exist, or at a small proxy that forwards to the real socket and fails or delays one method. A UNIX socket path is limited to 108 characters, and the client refuses a symbolic link to a socket. Run the proxy in its own terminal session and remove it afterwards.
 - To compare with the behavior before a change, build the old commit in a separate directory (`git worktree add`, with its own `CARGO_TARGET_DIR`).
