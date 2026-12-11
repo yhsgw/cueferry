@@ -5,7 +5,7 @@ use super::app::{App, Kind, Link, Mode, SearchState, Tab};
 use super::cover::{COVER_COLS, COVER_ROWS};
 use crate::diagnosis::Blocker;
 
-/// Spotify's name, shown next to its cover art and metadata (a terminal cannot show the logo).
+/// Spotify's name, shown next to its metadata and cover art (a terminal cannot show the logo).
 const ATTRIBUTION: &str = "Spotify";
 use cueferry_i18n::{t, ts};
 use ratatui::Frame;
@@ -272,7 +272,7 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
         return;
     }
     // With a cover, its cells are left empty (the picture is drawn there by the terminal after the frame) and the text
-    // starts after them. The word Spotify is written at the end of the title row: where the cover and the metadata come from.
+    // starts after them.
     let cover = app.cover_shown().is_some() && area.height >= COVER_ROWS;
     let area = if cover {
         let shift = COVER_COLS + 1;
@@ -328,7 +328,9 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
     } else {
         Style::default().add_modifier(Modifier::DIM)
     };
-    let title_area = if cover && lines[0].width > ATTRIBUTION.len() as u16 + 2 {
+    // Spotify's content is attributed with or without a cover; the setup guide and "not playing" are cueferry's own text.
+    let attributed = guide.is_none() && v.track.is_some();
+    let title_area = if attributed && lines[0].width > ATTRIBUTION.len() as u16 + 2 {
         let parts = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([

@@ -1153,16 +1153,17 @@ fn the_cover_area_is_left_empty_for_the_picture_and_the_text_moves_right() {
 }
 
 #[test]
-fn the_attribution_is_written_on_the_title_row_while_the_cover_is_shown() {
-    let a = app_with_cover();
-    let s = render(&a, 100, 24);
-    let first = s.lines().next().unwrap();
-    assert!(first.trim_end().ends_with("Spotify"), "{first:?}");
-    let without = render(&app(), 100, 24);
-    assert!(
-        !without.lines().next().unwrap().contains("Spotify"),
-        "{without}"
-    );
+fn the_attribution_is_written_on_the_title_row_whenever_a_track_is_shown() {
+    for a in [app_with_cover(), app()] {
+        let s = render(&a, 100, 24);
+        let first = s.lines().next().unwrap();
+        assert!(first.trim_end().ends_with("Spotify"), "{first:?}");
+    }
+    // Without a track there is no Spotify content to attribute.
+    let mut idle = app();
+    idle.view.track = None;
+    let s = render(&idle, 100, 24);
+    assert!(!s.lines().next().unwrap().contains("Spotify"), "{s}");
 }
 
 #[test]
