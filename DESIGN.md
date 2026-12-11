@@ -68,7 +68,7 @@ Observed with Soloist 1.4.0.23 and the public documentation. A later build may d
 - Commands are `{"type":"command","command":"<name>",...}`. cueferry uses `play` (a track or a context URI), `pause`, `skip_next`, `skip_prev`, `seek`, `set_volume`, `set_shuffle`, `set_repeat_context`, and `set_repeat_track`. Soloist also has `get_queue`, `add_to_queue`, `activate`, and `deactivate`, which cueferry does not use (queue add goes through the Web API). Replies are `command_result` or `error`. A `command_result` is matched to the pending command by name, and a reply that does not arrive in time closes the connection and reconnects, so a late reply cannot be taken for another command's.
 - Right after connecting, `auth_state` and `playback_state` snapshots arrive. Changes arrive as `playback_changed`, `position_sync`, `volume_changed`, `options_changed`, `track_changed`, `queue_changed` (up to 10 upcoming items), and `device_changed`.
 - The WebSocket has no authentication, TLS, or Origin check. It is bound to `127.0.0.1`, and the data directory is created with mode 0700 (Soloist's own default is 775). Any process of the same user can control Soloist; this is an accepted risk for a single-user machine.
-- `soloist setup-api-key` is not in the official documentation (only `-k, --api-key` is), so it may change. It keeps the key out of the process list.
+- `soloist setup-api-key` (since 1.4.0, listed in the changelog shipped with Soloist) reads the key from standard input and stores it, which keeps it out of the process list. `-k, --api-key` overrides it for one run.
 - Audio goes to PipeWire's default output (PulseAudio as a fallback). The stream is named `Spotify`.
 - How long a saved pairing stays valid is not documented. If `auth_state` reports `logged_in: false`, the user has to pair again.
 - Each user obtains Soloist and must read and accept its terms. This project does not redistribute it and gives no legal advice.
@@ -111,9 +111,9 @@ The authorization URL (it contains the Client ID, `state`, and the PKCE challeng
 
 ## 5. Spotify API constraints
 
-As of 2026-11-30, from Spotify's changelogs (February, March, July 2026), the migration guide, and the quota documentation. These change often; check the current documentation before relying on them.
+As of 2026-11-30, from Spotify's changelogs (February, March, July 2026), the migration guide, and the quota documentation; the tier names follow the announcement of 2026-12-08. These change often; check the current documentation before relying on them.
 
-- Development Mode: the app owner needs Premium; up to 5 users (allowlist); the quota is shared per developer account. Exceeding it returns 429 with `reason: QUOTA_EXCEEDED`. cueferry never retries a 429 automatically; it returns `Retry-After` or the quota reason to the caller.
+- Development Mode, called the Personal tier since 2026-12-08: the app owner needs Premium; up to 5 users (allowlist); the quota is shared per developer account. Exceeding it returns 429 with `reason: QUOTA_EXCEEDED`. cueferry never retries a 429 automatically; it returns `Retry-After` or the quota reason to the caller.
 - Search: `limit` is at most 10 (11 returns 400), per kind; `offset + limit` is at most 1000.
 - Playlists: `/tracks` is now `/items`. Contents can be read only for playlists you own or collaborate on; others return 403. `/users/{id}/playlists` is removed (use `/me/playlists`). Deleting a playlist is `DELETE /me/library` with its URI.
 - Library: save, remove, and check use `/me/library` by URI (at most 40 per call).
@@ -128,13 +128,17 @@ The Web API client is our own and thin, because the surface used is small and we
 
 ### Spotify's Developer Terms and Policy
 
-Read on 2026-12-07 (Developer Terms version 10 and the Developer Policy, both effective 15 May 2025; the design guidelines; the Soloist page; the quota-modes page). Clause numbers are the ones in those documents. This is a reading, not legal advice, and the documents change.
+Read on 2026-12-12: the Developer Terms last updated 2026-12-08 and the Developer Policy effective 2027-01-07 (both apply to existing developers from 2027-01-07), compared with the versions of 15 May 2025 (Terms version 10); the Soloist page. Clause numbers are the ones in those documents. This is a reading, not legal advice, and the documents change.
 
 - **Name**: Policy VI.2 says a name should not begin with "Spot" or be confusing in sound or spelling to Spotify; Terms VII.1.3 and IV.2.3.2 forbid Spotify marks in a name or domain. "cueferry" has none. The design guidelines allow "for Spotify" as wording, so descriptions say "for Spotify", not "Spotify client" or "Spotify CLI".
 - **Streaming**: controlling a background Spotify application through the platform is "Streaming" (Terms II.14), which is Premium only (Policy IV.1) and personal and non-commercial (Terms III.1.1, Policy IV.2).
 - **Soloist**: the Soloist page allows an app or script to control it over its WebSocket API or `soloist ctl`, forbids redistributing it, and requires each user to generate their own API key.
-- **Caching**: Terms IV.3 allows only temporary caching of metadata and cover art. cueferry keeps lists in memory only, and the cover art is one image, in memory, in the daemon and the TUI, never on disk.
-- **Attribution (Policy II.4, II.5)**: Spotify content must be attributed with the Spotify marks and linked back; playback must show metadata. A terminal cannot show the logo and the guidelines do not cover terminals, so this is a known gap (see the README). The word `Spotify` is written next to a cover, and `O` opens the track's page: a text attribution and a link, not the mark.
+- **Caching and storing**: Terms IV.3 allows only temporary caching of metadata and cover art, and temporary storage of other Spotify Content only as long as it is essential. cueferry keeps lists in memory only, and the cover art is one image, in memory, in the daemon and the TUI, never on disk.
+- **AI-assisted development tools (Terms IV.4, new)**: documentation, sample materials and APIs may be given to such a tool; other Spotify Content may not (names, URIs, playlists, history, account data). So the output of cueferry against a real account is not given to one; tests and examples use made-up data. What is given must not be retained or used for training by the tool's provider.
+- **Agents and control methods (Policy III, new wording)**: no AI agent or assistant, and no app that lets a user control Spotify by voice, eyes, haptics, gestures or biological output. cueferry is operated by keyboard, commands and media keys and has no AI or voice feature; this reading is that the clause does not cover it, which the text does not say. cueferry adds no integration meant for AI agents.
+- **Attribution (Policy II.4, II.5)**: Spotify content must be attributed with the Spotify marks and linked back; playback must show the cover art, the metadata and the attribution (II.5 now names the attribution). A terminal cannot show the logo and the guidelines do not cover terminals, so this is a known gap (see the README). The TUI writes the word `Spotify` on the title row whenever it shows a track, and `O` opens the track's page: a text attribution and a link, not the mark. Where no cover is drawn (a terminal without Kitty graphics, tmux, a small window) the cover art is missing, and the CLI playback commands show nothing.
+- **Content classifications (Policy II.4, new)**: show age and content classifications where local law requires it. cueferry shows none, including the explicit flag.
+- **Visual differentiation (Policy VI, new)**: the look must not be mistaken for Spotify's. The TUI uses the terminal's own colors with a cyan accent and no Spotify typeface or logo.
 - **End user agreement and privacy policy (Terms V.11, V.12)**: written for developers who distribute an app to end users. Here each user registers their own app, and no app with embedded credentials is distributed, so these are read as not applying. The README says what is stored and that nothing leaves the machine except calls to Spotify.
 
 ## 6. IPC contract
