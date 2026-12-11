@@ -735,7 +735,7 @@ impl App {
                 .view
                 .queue
                 .get(self.selected)
-                .map(|t| (t.uri.clone(), t.name.clone()));
+                .map(|t| (t.uri.clone(), t.title()));
         }
         self.shown_items()?
             .get(self.selected)

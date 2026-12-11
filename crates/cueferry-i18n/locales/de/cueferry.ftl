@@ -49,6 +49,7 @@ cmd-state-volume = Lautst. { $volume } %
 cmd-state-shuffle = Zufall
 cmd-state-repeat = Wiederholen
 cmd-queue-empty = Die Warteschlange ist leer.
+cmd-queue-unknown-title = (Titel unbekannt)
 cmd-no-results = Keine Ergebnisse.
 cmd-devices-none = Keine Geräte.
 cmd-device-no-volume = keine Lautstärkeregelung

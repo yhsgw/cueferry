@@ -33,3 +33,9 @@ fn a_queue_from_another_target_than_the_one_chosen_is_not_a_match() {
     assert!(queue_row_is(&soloist_state, false, 0, "spotify:track:a"));
     assert!(!queue_row_is(&soloist_state, true, 0, "spotify:track:a"));
 }
+
+#[test]
+fn a_row_without_a_uri_cannot_be_checked_so_it_never_matches() {
+    let s = json!({"queue": [{"uri": "", "name": ""}]});
+    assert!(!queue_row_is(&s, false, 0, ""));
+}

@@ -159,7 +159,7 @@ pub(crate) async fn observe(
                     } else {
                         Some(artists)
                     };
-                    let item = json!({"name": t.name, "uri": t.uri, "detail": detail});
+                    let item = json!({"name": t.title(), "uri": t.uri, "detail": detail});
                     print_item_line(out, fmt, i as u64 + 1, &item);
                 }
             }

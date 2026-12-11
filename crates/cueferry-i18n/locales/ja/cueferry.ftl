@@ -48,6 +48,7 @@ cmd-state-volume = 音量 { $volume }%
 cmd-state-shuffle = シャッフル
 cmd-state-repeat = リピート
 cmd-queue-empty = キューは空です。
+cmd-queue-unknown-title = (曲名不明)
 cmd-no-results = 見つかりませんでした。
 cmd-devices-none = デバイスがありません。
 cmd-device-no-volume = 音量なし

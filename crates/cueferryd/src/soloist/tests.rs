@@ -86,7 +86,8 @@ fn queue_changed_keeps_upcoming_items_only() {
         {"uid": "q1", "source": "context"}
     ]});
     assert!(s.apply(&ev));
-    assert_eq!(s.queue.len(), 1, "an entry without an item is skipped");
+    assert_eq!(s.queue.len(), 2, "an entry without an item keeps its row");
+    assert_eq!(s.queue[1].name, "");
     assert_eq!(s.queue[0].name, "rise");
     assert_eq!(s.queue[0].artists, vec!["Origa"]);
 }
@@ -598,4 +599,28 @@ fn the_queue_does_not_carry_covers_and_a_state_without_one_leaves_the_field_out(
     s.apply(&snapshot());
     let v = serde_json::to_value(&s).unwrap();
     assert!(v["track"].get("cover_url").is_none(), "{v}");
+}
+
+#[test]
+fn a_queue_entry_without_a_name_keeps_its_row() {
+    let mut state = PlaybackState::default();
+    state.apply(&json!({"type": "queue_changed", "upcoming": [
+        {"uid": "u0", "item": {"uri": "spotify:track:a"}},
+        {"uid": "u1"},
+        {"uid": "u2", "item": {"uri": "spotify:track:b",
+            "decorations": {"identity": {"name": "song b"}}}}
+    ]}));
+    let rows: Vec<(&str, &str)> = state
+        .queue
+        .iter()
+        .map(|t| (t.uri.as_str(), t.name.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("spotify:track:a", ""),
+            ("", ""),
+            ("spotify:track:b", "song b")
+        ]
+    );
 }

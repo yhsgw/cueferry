@@ -266,7 +266,8 @@ fn queue_row_is(state: &Value, remote: bool, index: usize, uri: &str) -> bool {
     if state["control"].as_str().is_some_and(|c| c != target) {
         return false;
     }
-    state["queue"][index]["uri"].as_str() == Some(uri)
+    // Without a URI there is nothing to tell one row from another, so such a row cannot be chosen.
+    !uri.is_empty() && state["queue"][index]["uri"].as_str() == Some(uri)
 }
 
 impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {

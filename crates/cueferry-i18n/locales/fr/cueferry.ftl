@@ -49,6 +49,7 @@ cmd-state-volume = vol { $volume } %
 cmd-state-shuffle = aléatoire
 cmd-state-repeat = répétition
 cmd-queue-empty = La file d'attente est vide.
+cmd-queue-unknown-title = (titre inconnu)
 cmd-no-results = Aucun résultat.
 cmd-devices-none = Aucun appareil.
 cmd-device-no-volume = pas de réglage du volume
