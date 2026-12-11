@@ -49,6 +49,7 @@ cmd-state-volume = 볼륨 { $volume }%
 cmd-state-shuffle = 셔플
 cmd-state-repeat = 반복
 cmd-queue-empty = 대기열이 비어 있습니다.
+cmd-queue-unknown-title = (제목 알 수 없음)
 cmd-no-results = 결과가 없습니다.
 cmd-devices-none = 기기가 없습니다.
 cmd-device-no-volume = 볼륨 조절 불가

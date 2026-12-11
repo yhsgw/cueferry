@@ -523,7 +523,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                 .queue
                 .iter()
                 .map(|t| {
-                    let mut s = t.name.clone();
+                    let mut s = t.title();
                     if !t.artists.is_empty() {
                         s.push_str(" — ");
                         s.push_str(&t.artists.join(", "));

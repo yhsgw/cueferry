@@ -1190,3 +1190,13 @@ fn a_small_terminal_has_no_cover_area() {
     let s = render(&a, 59, 24);
     assert!(s.lines().next().unwrap().starts_with("rise"), "{s}");
 }
+
+#[test]
+fn a_queue_row_without_a_name_is_shown_as_unknown() {
+    let mut a = app();
+    a.tab = Tab::Queue;
+    a.view.queue[0].name.clear();
+    a.view.queue[0].artists.clear();
+    let s = render(&a, 90, 20);
+    assert!(s.contains("(unknown title)"), "{s}");
+}

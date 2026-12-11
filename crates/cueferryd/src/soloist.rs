@@ -69,6 +69,21 @@ fn pick_cover(covers: &Value) -> Option<String> {
         .map(|(_, url)| url.to_string())
 }
 
+/// A row of the queue. An entry that lacks a name (or a URI) still takes its place, with an empty one:
+/// `playback.skip_to` counts rows, so dropping one would land on the wrong track.
+fn queue_row(item: &Value) -> TrackInfo {
+    parse_track_with(item, false).unwrap_or_else(|| TrackInfo {
+        uri: item["uri"].as_str().unwrap_or_default().to_string(),
+        name: String::new(),
+        artists: Vec::new(),
+        album: None,
+        duration_ms: item["decorations"]["playback"]["duration_ms"]
+            .as_u64()
+            .unwrap_or(0),
+        cover_url: None,
+    })
+}
+
 fn parse_track(item: &Value) -> Option<TrackInfo> {
     parse_track_with(item, true)
 }
@@ -157,11 +172,7 @@ impl PlaybackState {
             Some("queue_changed") => {
                 self.queue = ev["upcoming"]
                     .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|q| parse_track_with(&q["item"], false))
-                            .collect()
-                    })
+                    .map(|a| a.iter().map(|q| queue_row(&q["item"])).collect())
                     .unwrap_or_default();
             }
             _ => {}

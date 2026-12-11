@@ -105,16 +105,16 @@ pub fn remote_view(player: &Value, now_ms: u64) -> Value {
 pub fn queue_view(resp: &Value) -> Value {
     let items = resp["queue"].as_array().map(|a| {
         a.iter()
-            .filter_map(|item| {
-                let name = item["name"].as_str()?;
-                Some(json!({
+            // Every entry keeps its row, even without a name: `playback.skip_to` counts rows.
+            .map(|item| {
+                json!({
                     "uri": item["uri"].as_str().unwrap_or(""),
-                    "name": name,
+                    "name": item["name"].as_str().unwrap_or(""),
                     "artists": item["artists"].as_array().map(|a| a.iter()
                         .filter_map(|x| x["name"].as_str()).collect::<Vec<_>>()).unwrap_or_default(),
                     "album": item["album"]["name"].as_str(),
                     "duration_ms": item["duration_ms"].as_u64().unwrap_or(0),
-                }))
+                })
             })
             .collect::<Vec<_>>()
     });
@@ -428,14 +428,16 @@ mod tests {
         let v = queue_view(&q);
         assert_eq!(
             v.as_array().unwrap().len(),
-            2,
-            "an entry without a name is skipped"
+            3,
+            "an entry without a name keeps its row, so the rows match the real queue"
         );
         assert_eq!(v[0]["uri"], "spotify:track:3X");
         assert_eq!(v[0]["artists"], json!(["A", "B"]));
         assert_eq!(v[0]["album"], "Alb");
         assert_eq!(v[0]["duration_ms"], 90_000);
-        assert_eq!(v[1]["name"], "ep");
+        assert_eq!(v[1]["name"], "");
+        assert_eq!(v[1]["uri"], "");
+        assert_eq!(v[2]["name"], "ep");
         assert_eq!(queue_view(&json!({})), json!([]));
     }
 

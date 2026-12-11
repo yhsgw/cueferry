@@ -49,6 +49,7 @@ cmd-state-volume = vol { $volume }%
 cmd-state-shuffle = shuffle
 cmd-state-repeat = repeat
 cmd-queue-empty = The queue is empty.
+cmd-queue-unknown-title = (unknown title)
 cmd-no-results = No results.
 cmd-devices-none = No devices.
 cmd-device-no-volume = no volume control

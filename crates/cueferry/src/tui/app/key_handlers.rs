@@ -450,11 +450,11 @@ impl App {
                     ));
                     return None;
                 }
-                self.message = Some(t!("tui-skip-ahead", name = t.name));
+                self.message = Some(t!("tui-skip-ahead", name = t.title()));
                 Some(Cmd::SkipTo {
                     index: self.selected,
                     uri: t.uri.clone(),
-                    name: t.name.clone(),
+                    name: t.title(),
                 })
             }
             KeyCode::Enter if self.tab == Tab::Home && !self.list_open() => {

@@ -15,6 +15,17 @@ pub struct Track {
     pub cover_url: Option<String>,
 }
 
+impl Track {
+    /// The name to show. A queue entry can come without one.
+    pub fn title(&self) -> String {
+        if self.name.is_empty() {
+            cueferry_i18n::ts!("cmd-queue-unknown-title").to_string()
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
 /// A copy for display of `cueferryd`'s state (the JSON that arrives by subscription).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct View {
