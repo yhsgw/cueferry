@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinSet;
 use tokio_tungstenite::tungstenite::Message;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -341,6 +342,62 @@ fn publish(hub: &Hub, state: &PlaybackState) {
     }
 }
 
+/// A `queue_changed` broadcast holds at most this many upcoming entries.
+const BROADCAST_ROWS: usize = 10;
+/// How long a queue fetch may take, from connecting to the answer.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(1);
+
+fn upcoming_len(ev: &Value) -> usize {
+    ev["upcoming"].as_array().map_or(0, Vec::len)
+}
+
+/// Apply a capped event at once. Rows an earlier fetch found past it stay listed (so the list does not shrink
+/// and grow again) but lose their URI, so that `playback.skip_to` cannot choose one until they are fetched anew.
+fn apply_capped(state: &mut PlaybackState, ev: &Value) -> bool {
+    let before = state.queue.clone();
+    state.apply(ev);
+    state
+        .queue
+        .extend(before.iter().skip(BROADCAST_ROWS).map(|t| TrackInfo {
+            uri: String::new(),
+            ..t.clone()
+        }));
+    state.queue != before
+}
+
+/// Ask for as many queue rows as `playback.skip_to` can choose from (a `queue_changed` event, or `None`).
+///
+/// It uses its own short-lived connection: `get_queue` has no `command_result`, and an `error` does not say
+/// which request it answers, so on the command connection it could fail an unrelated command.
+async fn fetch_queue(data_dir: PathBuf) -> Option<Value> {
+    let deadline = tokio::time::Instant::now() + FETCH_TIMEOUT;
+    let mut ws = tokio::time::timeout_at(deadline, connect(&data_dir))
+        .await
+        .ok()?
+        .ok()?;
+    let request = json!({"type": "command", "command": "get_queue", "limit": cueferry_proto::SKIP_TO_MAX_ROWS});
+    ws.send(Message::text(request.to_string())).await.ok()?;
+    // A broadcast can arrive here too. One of any other length than the cap holds the whole queue; one of
+    // exactly that length may be cut short, so keep waiting for a longer one until the deadline.
+    let mut capped = None;
+    while let Ok(Some(Ok(msg))) = tokio::time::timeout_at(deadline, ws.next()).await {
+        let Some(ev) = msg
+            .to_text()
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        else {
+            continue;
+        };
+        match ev["type"].as_str() {
+            Some("queue_changed") if upcoming_len(&ev) != BROADCAST_ROWS => return Some(ev),
+            Some("queue_changed") => capped = Some(ev),
+            Some("error") => break,
+            _ => {}
+        }
+    }
+    capped
+}
+
 enum SessionEnd {
     Disconnected,
     HandleDropped,
@@ -365,7 +422,7 @@ async fn run(
                 publish(&hub, &state);
                 let started = tokio::time::Instant::now();
                 if let SessionEnd::HandleDropped =
-                    session(ws, &mut state, &hub, &mut rx, reply_timeout).await
+                    session(ws, &data_dir, &mut state, &hub, &mut rx, reply_timeout).await
                 {
                     return;
                 }
@@ -401,6 +458,7 @@ async fn run(
 
 async fn session(
     ws: Ws,
+    data_dir: &Path,
     state: &mut PlaybackState,
     hub: &Hub,
     rx: &mut mpsc::Receiver<CommandRequest>,
@@ -414,6 +472,14 @@ async fn session(
         deadline: tokio::time::Instant,
     }
     let mut pending: Option<Pending> = None;
+    // The running queue fetch (at most one; dropped with the session).
+    let mut fetch: JoinSet<Option<Value>> = JoinSet::new();
+    // The latest capped queue event, applied again on its own if the fetch fails.
+    let mut held: Option<Value> = None;
+    // The queue changed again while it was being fetched.
+    let mut stale = false;
+    // The queue is not sent on connect, so it is fetched once after the first playback state.
+    let mut fetched_once = false;
     loop {
         let deadline = pending
             .as_ref()
@@ -457,9 +523,37 @@ async fn session(
                             let _ = p.reply.send(Err(CommandError::Rejected(m)));
                         }
                     }
-                    _ => {
+                    Some("queue_changed") if upcoming_len(&ev) == BROADCAST_ROWS => {
+                        if apply_capped(state, &ev) { publish(hub, state); }
+                        held = Some(ev);
+                        if fetch.is_empty() {
+                            fetch.spawn(fetch_queue(data_dir.to_path_buf()));
+                        } else {
+                            stale = true;
+                        }
+                    }
+                    kind => {
+                        if kind == Some("queue_changed") {
+                            // The whole queue: whatever is being fetched is older.
+                            (fetch, held, stale) = (JoinSet::new(), None, false);
+                        } else if kind == Some("playback_state") && !fetched_once {
+                            fetched_once = true;
+                            if fetch.is_empty() {
+                                fetch.spawn(fetch_queue(data_dir.to_path_buf()));
+                            }
+                        }
                         if state.apply(&ev) { publish(hub, state); }
                     }
+                }
+            }
+            Some(result) = fetch.join_next() => {
+                if stale {
+                    stale = false;
+                    fetch.spawn(fetch_queue(data_dir.to_path_buf()));
+                } else if let Some(ev) = result.ok().flatten().or(held.take())
+                    && state.apply(&ev)
+                {
+                    publish(hub, state);
                 }
             }
             req = rx.recv(), if pending.is_none() => {

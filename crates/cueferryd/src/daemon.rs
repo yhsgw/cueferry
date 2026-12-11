@@ -324,8 +324,7 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             }
             "queue.add" => {
                 let uri = str_param(p, "uri")?;
-                self.api()?.add_to_queue(uri).await.map_err(map_api_error)?;
-                Ok(json!({}))
+                self.queue_add(uri).await
             }
             "device.list" => {
                 let devices = self.api()?.devices().await.map_err(map_api_error)?;
