@@ -326,44 +326,63 @@ async fn fake2(
     let (rec, acc, pg) = (received.clone(), accepts.clone(), pong.clone());
     let script = Arc::new(script);
     let task = tokio::spawn(async move {
+        // Connections are served side by side; the daemon's queue fetches are neither counted nor recorded.
+        let mut connections = tokio::task::JoinSet::new();
         loop {
             let (s, _) = l.accept().await.unwrap();
-            acc.fetch_add(1, Ordering::SeqCst);
-            let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
-            ws.send(Message::text(snapshot().to_string()))
-                .await
-                .unwrap();
-            if send_ping {
-                ws.send(Message::Ping(vec![1, 2, 3].into())).await.unwrap();
-            }
-            let (mut sink, mut stream) = ws.split();
-            let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
-            let writer = tokio::spawn(async move {
-                while let Some(m) = out_rx.recv().await {
-                    if sink.send(m).await.is_err() {
-                        break;
-                    }
+            let (rec, acc, pg) = (rec.clone(), acc.clone(), pg.clone());
+            let script = script.clone();
+            connections.spawn(async move {
+                let Ok(mut ws) = tokio_tungstenite::accept_async(s).await else {
+                    return;
+                };
+                // A queue fetch speaks first and at once; the command connection waits for the state.
+                let first = tokio::time::timeout(Duration::from_millis(100), ws.next())
+                    .await
+                    .ok()
+                    .flatten();
+                if let Some(Ok(Message::Text(t))) = &first
+                    && t.as_str().contains("get_queue")
+                {
+                    return;
                 }
-            });
-            while let Some(Ok(m)) = stream.next().await {
-                match m {
-                    Message::Pong(_) => pg.store(true, Ordering::SeqCst),
-                    Message::Text(t) => {
-                        let v: Value = serde_json::from_str(t.as_str()).unwrap();
-                        rec.lock().unwrap().push(v.clone());
-                        let cmd = v["command"].as_str().unwrap_or("").to_string();
-                        for (delay, reply) in script(&cmd) {
-                            let tx = out_tx.clone();
-                            tokio::spawn(async move {
-                                tokio::time::sleep(Duration::from_millis(delay)).await;
-                                let _ = tx.send(Message::text(reply.to_string()));
-                            });
+                acc.fetch_add(1, Ordering::SeqCst);
+                ws.send(Message::text(snapshot().to_string()))
+                    .await
+                    .unwrap();
+                if send_ping {
+                    ws.send(Message::Ping(vec![1, 2, 3].into())).await.unwrap();
+                }
+                let (mut sink, stream) = ws.split();
+                let mut stream = futures_util::stream::iter(first).chain(stream);
+                let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
+                let writer = tokio::spawn(async move {
+                    while let Some(m) = out_rx.recv().await {
+                        if sink.send(m).await.is_err() {
+                            break;
                         }
                     }
-                    _ => {}
+                });
+                while let Some(Ok(m)) = stream.next().await {
+                    match m {
+                        Message::Pong(_) => pg.store(true, Ordering::SeqCst),
+                        Message::Text(t) => {
+                            let v: Value = serde_json::from_str(t.as_str()).unwrap();
+                            rec.lock().unwrap().push(v.clone());
+                            let cmd = v["command"].as_str().unwrap_or("").to_string();
+                            for (delay, reply) in script(&cmd) {
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                                    let _ = tx.send(Message::text(reply.to_string()));
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
                 }
-            }
-            writer.abort();
+                writer.abort();
+            });
         }
     });
     Fake2 {
@@ -623,4 +642,140 @@ fn a_queue_entry_without_a_name_keeps_its_row() {
             ("spotify:track:b", "song b")
         ]
     );
+}
+
+fn queue_of(n: usize, tag: &str) -> Value {
+    let upcoming: Vec<Value> = (0..n)
+        .map(|i| {
+            let name = format!("{tag}{i}");
+            json!({"uid": name, "item": item(&name, &format!("spotify:track:{name}"), &["A"], "B", 1)})
+        })
+        .collect();
+    json!({"type": "queue_changed", "upcoming": upcoming})
+}
+
+/// A Soloist that serves several connections at once. The first one is the daemon's own (it gets the
+/// snapshot, then `broadcast`); a later one is a queue fetch, answered with `reply` (`None` closes it).
+async fn queue_soloist(
+    broadcast: Value,
+    reply: Option<Value>,
+) -> (
+    tempfile::TempDir,
+    tokio::task::JoinHandle<()>,
+    Arc<std::sync::Mutex<Vec<Value>>>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    std::fs::write(dir.path().join("ws.addr"), "127.0.0.1").unwrap();
+    std::fs::write(
+        dir.path().join("ws.port"),
+        l.local_addr().unwrap().port().to_string(),
+    )
+    .unwrap();
+    let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let rec = received.clone();
+    let task = tokio::spawn(async move {
+        let mut main = true;
+        loop {
+            let (s, _) = l.accept().await.unwrap();
+            let is_main = std::mem::replace(&mut main, false);
+            let (broadcast, reply, rec) = (broadcast.clone(), reply.clone(), rec.clone());
+            tokio::spawn(async move {
+                let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
+                if is_main {
+                    for ev in [snapshot(), broadcast] {
+                        ws.send(Message::text(ev.to_string())).await.unwrap();
+                    }
+                }
+                while let Some(Ok(m)) = ws.next().await {
+                    let Ok(v) = serde_json::from_str::<Value>(m.to_text().unwrap_or("")) else {
+                        continue;
+                    };
+                    rec.lock().unwrap().push(v.clone());
+                    if v["command"] == "get_queue" {
+                        match &reply {
+                            Some(r) => ws.send(Message::text(r.to_string())).await.unwrap(),
+                            None => break,
+                        }
+                    }
+                }
+            });
+        }
+    });
+    (dir, task, received)
+}
+
+/// The names in the published queue once it has `len` rows.
+async fn queue_with(hub: &Hub, len: usize) -> Vec<String> {
+    for _ in 0..300 {
+        let (_, _, s) = hub.snapshot();
+        if let Some(q) = s["queue"].as_array()
+            && q.len() == len
+        {
+            return q
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().into())
+                .collect();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no queue of {len} rows: {}", hub.snapshot().2);
+}
+
+#[tokio::test]
+async fn a_capped_queue_event_is_replaced_by_twenty_rows() {
+    let (dir, task, received) =
+        queue_soloist(queue_of(10, "old"), Some(queue_of(20, "full"))).await;
+    let hub = Arc::new(Hub::new(1, json!({}), 4));
+    let _h = spawn(dir.path().to_path_buf(), hub.clone());
+    assert_eq!(queue_with(&hub, 20).await[19], "full19");
+    let sent = received.lock().unwrap().clone();
+    assert!(
+        sent.iter()
+            .any(|v| v["command"] == "get_queue" && v["limit"] == 20),
+        "{sent:?}"
+    );
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_queue_of_exactly_ten_is_fetched_without_looping() {
+    let (dir, task, received) = queue_soloist(queue_of(10, "t"), Some(queue_of(10, "t"))).await;
+    let hub = Arc::new(Hub::new(1, json!({}), 4));
+    let _h = spawn(dir.path().to_path_buf(), hub.clone());
+    queue_with(&hub, 10).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let fetches = received
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|v| v["command"] == "get_queue")
+        .count();
+    assert!(fetches <= 2, "{fetches}");
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_failed_fetch_keeps_the_ten_rows_of_the_event() {
+    let (dir, task, _) = queue_soloist(queue_of(10, "ten"), None).await;
+    let hub = Arc::new(Hub::new(1, json!({}), 4));
+    let _h = spawn(dir.path().to_path_buf(), hub.clone());
+    assert_eq!(queue_with(&hub, 10).await[0], "ten0");
+    task.abort();
+}
+
+#[test]
+fn a_capped_event_applies_at_once_and_leaves_older_rows_unselectable() {
+    let mut s = PlaybackState::default();
+    s.apply(&queue_of(20, "old"));
+    apply_capped(&mut s, &queue_of(10, "new"));
+    assert_eq!(
+        s.queue.len(),
+        20,
+        "the list does not shrink while the rest is fetched"
+    );
+    assert_eq!(s.queue[0].uri, "spotify:track:new0");
+    assert_eq!(s.queue[9].uri, "spotify:track:new9");
+    assert_eq!(s.queue[10].name, "old10");
+    assert!(s.queue[10..].iter().all(|t| t.uri.is_empty()));
 }

@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
-use wiremock::MockServer;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn item(uri: &str, name: &str) -> Value {
     json!({"uri": uri, "entity_type": "track", "decorations": {
@@ -285,4 +286,54 @@ async fn a_failure_while_queueing_stops_and_says_how_far_it_got() {
             "add_to_queue:spotify:track:c"
         ]
     );
+}
+
+/// `queue.add` of a track while Soloist is the target goes over its WebSocket and costs no Web API request.
+#[tokio::test]
+async fn queue_add_goes_to_soloist_while_it_is_active() {
+    let server = MockServer::start().await;
+    let fake = fake_soloist(None).await;
+    let d = start(&server, fake.dir.path().to_path_buf()).await;
+    queue_ready(&d).await;
+    Client::new(d.path.clone())
+        .mutate("queue.add", json!({"uri": "spotify:track:a1"}))
+        .await
+        .unwrap();
+    assert_eq!(fake.sent(), ["add_to_queue:spotify:track:a1"]);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// Soloist takes track URIs only, so an episode still goes through the Web API.
+#[tokio::test]
+async fn queue_add_of_an_episode_uses_the_web_api() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/me/player/queue"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let fake = fake_soloist(None).await;
+    let d = start(&server, fake.dir.path().to_path_buf()).await;
+    queue_ready(&d).await;
+    Client::new(d.path.clone())
+        .mutate("queue.add", json!({"uri": "spotify:episode:e1"}))
+        .await
+        .unwrap();
+    assert!(fake.sent().is_empty(), "{:?}", fake.sent());
+}
+
+/// A refusal by Soloist is reported; the track is not sent a second time through the Web API.
+#[tokio::test]
+async fn a_refused_queue_add_is_not_retried_on_the_web_api() {
+    let server = MockServer::start().await;
+    let fake = fake_soloist(Some(1)).await;
+    let d = start(&server, fake.dir.path().to_path_buf()).await;
+    queue_ready(&d).await;
+    let e = Client::new(d.path.clone())
+        .mutate("queue.add", json!({"uri": "spotify:track:a1"}))
+        .await
+        .unwrap_err();
+    assert!(code_of(e).1.contains("nope"));
+    assert!(server.received_requests().await.unwrap().is_empty());
 }

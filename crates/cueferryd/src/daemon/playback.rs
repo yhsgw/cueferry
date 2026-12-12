@@ -340,6 +340,44 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         failure.map_or_else(|| Ok(json!({})), Err)
     }
 
+    /// `queue.add`. While Soloist says it is the target, a track goes over its WebSocket and costs no Web API
+    /// request; everything else goes through the Web API. No request is made just to find the target.
+    pub(super) async fn queue_add(&self, uri: &str) -> Result<Value, HandlerError> {
+        // Soloist takes track URIs only.
+        let track =
+            uri.starts_with("spotify:track:") && cueferry_proto::uri::valid_playable_uri(uri);
+        if track
+            && let Some(backend) = &self.backend
+            && self.soloist_is_active()
+        {
+            // Never inside a running `playback.play_tracks`.
+            let _one_at_a_time = self.skip_lock.lock().await;
+            // The target may have changed while waiting.
+            if !self.soloist_is_active() {
+                self.api()?.add_to_queue(uri).await.map_err(map_api_error)?;
+                return Ok(json!({}));
+            }
+            match backend.command("add_to_queue", json!({"uri": uri})).await {
+                Ok(()) => return Ok(json!({})),
+                // Nothing was sent, so the Web API cannot add it twice.
+                Err(CommandError::NotConnected | CommandError::Busy) => {}
+                Err(e) => return Err(map_command_error(e)),
+            }
+        }
+        self.api()?.add_to_queue(uri).await.map_err(map_api_error)?;
+        Ok(json!({}))
+    }
+
+    /// Soloist's own state, not the merged one (where `is_active` can be another device's).
+    fn soloist_is_active(&self) -> bool {
+        let hub = self
+            .remote
+            .as_ref()
+            .map(|r| &r.soloist_hub)
+            .or(self.hub.as_ref());
+        hub.is_some_and(|h| h.snapshot().2["is_active"].as_bool() == Some(true))
+    }
+
     pub(super) async fn backend_cmd(
         &self,
         command: &str,
