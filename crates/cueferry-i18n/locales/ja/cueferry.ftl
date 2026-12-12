@@ -88,6 +88,7 @@ doctor-backend-inactive = (非アクティブ)
 doctor-backend-connected = 再生バックエンド: 接続中 [{ $device }]{ $inactive }
 doctor-backend-disconnected = 再生バックエンド: 未接続(Soloist を起動してください)
 doctor-soloist-managed = Soloist プロセス: cueferryd が管理しています(実行中)
+doctor-soloist-path = Soloist の実行ファイル: { $path }
 doctor-soloist-external = Soloist プロセス: 別に起動された Soloist が、同じデータディレクトリを使っています(それを利用します)
 doctor-soloist-crashed = Soloist プロセス: 落ちたため再起動を待っています{ $reason }
 doctor-soloist-process-expired = Soloist プロセス: ビルドが失効して終了しました(終了コード 10)。新しいビルドに更新してください

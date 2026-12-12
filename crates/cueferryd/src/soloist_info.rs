@@ -170,6 +170,27 @@ impl VersionCache {
     }
 }
 
+/// The Soloist executable to run. The configured path is used when it is a file; otherwise the first
+/// executable named `soloist` on `path_var` is used (the official guide installs it to `/usr/local/bin`).
+/// If neither exists the configured path is returned, so the failure names the path that was asked for.
+pub fn resolve_bin(configured: &Path, path_var: Option<&std::ffi::OsStr>) -> std::path::PathBuf {
+    if configured.is_file() {
+        return configured.to_path_buf();
+    }
+    path_var
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .map(|d| d.join("soloist"))
+        .find(|p| is_executable_file(p))
+        .unwrap_or_else(|| configured.to_path_buf())
+}
+
+fn is_executable_file(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    p.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,5 +322,57 @@ mod tests {
             runs, 2,
             "one run of read_version plus one through the cache"
         );
+    }
+
+    #[cfg(unix)]
+    fn executable(dir: &Path, name: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name);
+        std::fs::write(&p, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_bin_keeps_a_configured_file_that_exists() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let configured = executable(a.path(), "soloist");
+        executable(b.path(), "soloist");
+        let path = std::env::join_paths([b.path()]).unwrap();
+        assert_eq!(resolve_bin(&configured, Some(&path)), configured);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_bin_falls_back_to_soloist_on_path() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let on_path = executable(b.path(), "soloist");
+        let missing = a.path().join("soloist");
+        let path = std::env::join_paths([a.path(), b.path()]).unwrap();
+        assert_eq!(resolve_bin(&missing, Some(&path)), on_path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_bin_ignores_a_directory_or_a_non_executable_named_soloist() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        std::fs::create_dir(a.path().join("soloist")).unwrap();
+        std::fs::write(b.path().join("soloist"), "x").unwrap(); // mode 0644
+        let missing = a.path().join("nowhere");
+        let path = std::env::join_paths([a.path(), b.path()]).unwrap();
+        assert_eq!(resolve_bin(&missing, Some(&path)), missing);
+    }
+
+    #[test]
+    fn resolve_bin_keeps_the_configured_path_when_nothing_is_found() {
+        let a = tempfile::tempdir().unwrap();
+        let missing = a.path().join("soloist");
+        assert_eq!(resolve_bin(&missing, None), missing);
+        let path = std::env::join_paths([a.path()]).unwrap();
+        assert_eq!(resolve_bin(&missing, Some(&path)), missing);
     }
 }

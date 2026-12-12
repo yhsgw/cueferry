@@ -89,6 +89,7 @@ doctor-backend-inactive = { " " }(inactivo)
 doctor-backend-connected = Motor de reproducción: conectado [{ $device }]{ $inactive }
 doctor-backend-disconnected = Motor de reproducción: no conectado (inicia Soloist)
 doctor-soloist-managed = Proceso de Soloist: gestionado por cueferryd (en ejecución)
+doctor-soloist-path = Archivo de Soloist: { $path }
 doctor-soloist-external = Proceso de Soloist: otro Soloist usa el mismo directorio de datos (se usará ese)
 doctor-soloist-crashed = Proceso de Soloist: se cerró por un fallo y está pendiente de reinicio{ $reason }
 doctor-soloist-process-expired = Proceso de Soloist: terminó porque la compilación caducó (código de salida 10). Actualiza a una compilación nueva

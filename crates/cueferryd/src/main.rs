@@ -214,19 +214,17 @@ async fn run() -> Result<(), String> {
     if let Ok(bin) = std::env::var("CUEFERRY_SOLOIST_BIN")
         && !bin.is_empty()
     {
+        let bin = cueferryd::soloist_info::resolve_bin(
+            std::path::Path::new(&bin),
+            std::env::var_os("PATH").as_deref(),
+        );
         let name =
             std::env::var("CUEFERRY_SOLOIST_NAME").unwrap_or_else(|_| "cueferry-soloist".into());
         let sup = Arc::new(cueferryd::supervisor::Supervisor::spawn(
-            cueferryd::supervisor::SupervisorConfig::new(
-                PathBuf::from(&bin),
-                name,
-                soloist_data_dir()?,
-            ),
+            cueferryd::supervisor::SupervisorConfig::new(bin.clone(), name, soloist_data_dir()?),
         ));
         supervisor = Some(sup.clone());
-        handler = handler
-            .with_soloist_bin(PathBuf::from(bin))
-            .with_supervisor(sup);
+        handler = handler.with_soloist_bin(bin).with_supervisor(sup);
     }
     let handler = Arc::new(handler);
 

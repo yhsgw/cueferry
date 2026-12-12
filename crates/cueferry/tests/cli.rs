@@ -831,6 +831,17 @@ async fn doctor_prints_a_checklist_and_warns_when_soloist_expires_soon() {
 }
 
 #[tokio::test]
+async fn doctor_shows_which_soloist_file_the_daemon_uses() {
+    let mut st = status_json("ok", 80);
+    st["soloist"]["path"] = json!("/opt/test/soloist");
+    let (_b, socket, _log, task) = recorder_with(st).await;
+    let o = cueferry(&socket, &["doctor"]).await;
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(o.stdout.contains("/opt/test/soloist"), "{}", o.stdout);
+    task.abort();
+}
+
+#[tokio::test]
 async fn doctor_reports_expired_and_problems_with_a_non_zero_exit() {
     let (_b, socket, _log, task) = recorder_with(status_json("expired", -3)).await;
     let o = cueferry(&socket, &["doctor"]).await;

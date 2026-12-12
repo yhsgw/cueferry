@@ -92,6 +92,9 @@ pub(crate) fn doctor_report(
         Some("expired") => line(out, false, ts!("doctor-soloist-process-expired").into()),
         _ => {}
     }
+    if let Some(path) = v["soloist"]["path"].as_str() {
+        line(out, true, t!("doctor-soloist-path", path = path));
+    }
     match level {
         "ok" | "soon" | "expired" => {
             let days = v["soloist"]["days_remaining"].as_i64().unwrap_or(0);
