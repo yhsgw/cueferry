@@ -174,14 +174,15 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         let soloist = match &self.soloist_bin {
             None => Value::Null,
             Some(bin) => match self.version_cache.get(bin).await {
-                None => json!({"level": "unknown"}),
+                None => json!({"level": "unknown", "path": bin}),
                 Some(v) => match crate::soloist_info::expiry(&v) {
-                    None => json!({"version": v, "level": "unknown"}),
+                    None => json!({"version": v, "level": "unknown", "path": bin}),
                     Some(e) => {
                         let now = cueferry_core::token::unix_now();
                         let (y, m, d) = e.date;
                         json!({
                             "version": v,
+                            "path": bin,
                             "expires": format!("{y:04}-{m:02}-{d:02}"),
                             "days_remaining": e.days_remaining(now),
                             "level": match e.level(now) {

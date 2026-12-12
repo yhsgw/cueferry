@@ -89,6 +89,7 @@ doctor-backend-inactive = { " " }(비활성)
 doctor-backend-connected = 재생 백엔드: 연결됨 [{ $device }]{ $inactive }
 doctor-backend-disconnected = 재생 백엔드: 연결되지 않음(Soloist를 시작하세요)
 doctor-soloist-managed = Soloist 프로세스: cueferryd가 관리 중(실행 중)
+doctor-soloist-path = Soloist 파일: { $path }
 doctor-soloist-external = Soloist 프로세스: 같은 데이터 디렉터리를 사용하는 다른 Soloist 프로세스가 있어 그 프로세스를 사용합니다
 doctor-soloist-crashed = Soloist 프로세스: 비정상 종료, 재시작 대기 중{ $reason }
 doctor-soloist-process-expired = Soloist 프로세스: 빌드 만료로 종료되었습니다(종료 코드 10). 새 빌드로 업데이트하세요

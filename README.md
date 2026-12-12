@@ -22,7 +22,7 @@ Everything under Usage is implemented. Not implemented: a librespot-based backen
 
 ## Setup
 1. **Register a Spotify app** (developer dashboard). The redirect URI is `http://127.0.0.1:8888/callback`. Put the Client ID in `~/.config/cueferry/client_id.txt` (mode 600, directory 700). The environment variable `CUEFERRY_CLIENT_ID` also works and takes precedence over the file (for example in a systemd drop-in). No Client Secret is needed (PKCE).
-2. **Get Soloist** (you accept its terms yourself; it is not redistributed here). Put the executable somewhere like `~/.local/bin/soloist`. A build expires after about 90 days.
+2. **Get Soloist** (you accept its terms yourself; it is not redistributed here). Put the executable at `~/.local/bin/soloist` (no root needed) or install it as the official guide does (`/usr/local/bin/soloist`, on your `PATH`). `cueferryd` uses `CUEFERRY_SOLOIST_BIN` (the unit sets `~/.local/bin/soloist`) if that file exists, and otherwise the first executable named `soloist` on `PATH`; `cueferry doctor` shows which file it runs. A build expires after about 90 days; replace the same file you run.
 3. **Store the Soloist API key** (pass it on standard input so it does not appear in the arguments, and do not save it to a file; Soloist keeps it in its own data directory):
    ```
    read -rs KEY && printf %s "$KEY" | soloist setup-api-key; unset KEY
@@ -120,12 +120,12 @@ The output of `cueferry`, its errors, `--help`, the TUI, and the error messages 
 - To check: `busctl --user get-property org.mpris.MediaPlayer2.cueferry /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player PlaybackStatus`
 
 ## Running as a service (systemd user service)
-`scripts/install.sh --service` installs the unit, runs `daemon-reload`, and runs `enable --now` (if Soloist is not at `~/.local/bin/soloist`, add `--soloist /absolute/path`; it writes a drop-in). A running `cueferryd` is not restarted, so playback is not interrupted (`--restart` restarts it). If an existing unit differs, it is saved as `.bak`. To do it by hand:
+`scripts/install.sh --service` installs the unit, runs `daemon-reload`, and runs `enable --now` (if Soloist is neither at `~/.local/bin/soloist` nor on your `PATH`, add `--soloist /absolute/path`; it writes a drop-in). A running `cueferryd` is not restarted, so playback is not interrupted (`--restart` restarts it). If an existing unit differs, it is saved as `.bak`. To do it by hand:
 ```
 mkdir -p ~/.config/systemd/user && cp contrib/systemd/cueferryd.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now cueferryd
 ```
-- If Soloist is elsewhere, override it with a drop-in: run `systemctl --user edit cueferryd` and put `Environment=CUEFERRY_SOLOIST_BIN=/usr/local/bin/soloist` under `[Service]`.
+- If Soloist is neither there nor on your `PATH`, override it with a drop-in: run `systemctl --user edit cueferryd` and put `Environment=CUEFERRY_SOLOIST_BIN=/usr/local/bin/soloist` under `[Service]`.
 - After changing the code, run `scripts/install.sh --service --restart` (or `cargo install --path crates/cueferryd --locked && systemctl --user restart cueferryd`; a restart also stops Soloist and interrupts playback).
 - Status: `systemctl --user status cueferryd`. Logs: `journalctl --user -u cueferryd`.
 - To keep it running while you are logged out, run `loginctl enable-linger $USER` (a system setting change; run it yourself if you need it).

@@ -89,6 +89,7 @@ doctor-backend-inactive = { " " }(inaktiv)
 doctor-backend-connected = Wiedergabe-Backend: verbunden [{ $device }]{ $inactive }
 doctor-backend-disconnected = Wiedergabe-Backend: nicht verbunden (starte Soloist)
 doctor-soloist-managed = Soloist-Prozess: von cueferryd verwaltet (läuft)
+doctor-soloist-path = Soloist-Datei: { $path }
 doctor-soloist-external = Soloist-Prozess: Eine andere Soloist-Instanz verwendet dasselbe Datenverzeichnis und wird deshalb weiterverwendet
 doctor-soloist-crashed = Soloist-Prozess: abgestürzt, Neustart steht aus{ $reason }
 doctor-soloist-process-expired = Soloist-Prozess: beendet, weil der Build abgelaufen ist (Exit-Code 10). Aktualisiere auf einen neuen Build

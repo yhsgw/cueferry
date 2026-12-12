@@ -54,7 +54,7 @@ The Web API does not stream audio; playback means sending commands to a Connect 
 
 ### How `cueferryd` runs Soloist
 
-- If `CUEFERRY_SOLOIST_BIN` is set, `cueferryd` starts Soloist as a child process with `-n <device name> --ws 127.0.0.1:0 -D <data dir>` and restarts it with exponential backoff when it exits. The device name defaults to `cueferry-soloist` (`CUEFERRY_SOLOIST_NAME`) so it is not confused with the official desktop app. The child's output is discarded, so no account name is kept.
+- If `CUEFERRY_SOLOIST_BIN` is set, `cueferryd` starts Soloist (that file, or the first executable named `soloist` on `PATH` when the file does not exist; `status` reports the path in `soloist.path`) as a child process with `-n <device name> --ws 127.0.0.1:0 -D <data dir>` and restarts it with exponential backoff when it exits. The device name defaults to `cueferry-soloist` (`CUEFERRY_SOLOIST_NAME`) so it is not confused with the official desktop app. The child's output is discarded, so no account name is kept.
 - Soloist picks the WebSocket port; `cueferryd` reads `ws.addr` and `ws.port` from the data directory and connects, retrying if the files are stale.
 - Soloist holds an exclusive lock on `.lock` in its data directory. If the lock is held, `cueferryd` assumes another Soloist (started by hand, or left behind by a crashed `cueferryd`) is running, does not start a second one, and uses that one.
 - A Soloist build expires 90 days after it was built and exits with code 10. `cueferryd` reads the build time from `soloist --version` (`build <UNIX seconds>`, else the `(YYYYMMDD)` date), reports the expiry in `cueferry doctor`, and warns when 14 days or fewer remain. Exit code 10 is not restarted. Updating is manual.
