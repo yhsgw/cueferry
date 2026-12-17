@@ -2,7 +2,7 @@
 # Build cueferry / cueferryd and install them into ~/.cargo/bin.
 #
 #   scripts/install.sh                      build and install only
-#   scripts/install.sh --service            + install and enable the systemd user service
+#   scripts/install.sh --service            + install and enable the service (systemd user unit; LaunchAgent on macOS)
 #   scripts/install.sh --service --restart  + restart a running cueferryd (playback pauses briefly)
 #   scripts/install.sh --soloist /path      + set the Soloist path in the service (needs --service)
 #   scripts/install.sh --setup-config       + ask for the Client ID and save it (mode 600) if there is none
@@ -35,9 +35,16 @@ if [ -n "$soloist" ]; then
     /*) ;;
     *) echo "error: --soloist must be an absolute path: $soloist" >&2; exit 2 ;;
   esac
-  case $soloist in
-    *[[:space:]\"\'\\\$%]*) echo "error: --soloist path contains an unsupported character" >&2; exit 2 ;;
-  esac
+  # The systemd drop-in cannot hold these. A plist can (macOS paths often have spaces).
+  if [ "$(uname -s)" = Darwin ]; then
+    case $soloist in
+      *[[:cntrl:]]*) echo "error: --soloist path contains an unsupported character" >&2; exit 2 ;;
+    esac
+  else
+    case $soloist in
+      *[[:space:]\"\'\\\$%]*) echo "error: --soloist path contains an unsupported character" >&2; exit 2 ;;
+    esac
+  fi
 fi
 [ "$restart" -eq 0 ] || [ "$service" -eq 1 ] || { echo "error: --restart must be used with --service" >&2; exit 2; }
 
@@ -62,7 +69,7 @@ fi
 run cargo install --path crates/cueferryd --locked
 run cargo install --path crates/cueferry --locked
 
-if [ "$service" -eq 1 ]; then
+install_systemd() {
   command -v systemctl >/dev/null 2>&1 || { echo "error: systemctl not found" >&2; exit 1; }
   unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   unit="$unit_dir/cueferryd.service"
@@ -99,7 +106,101 @@ if [ "$service" -eq 1 ]; then
       echo "  systemctl --user restart cueferryd    (or run this script again with --restart)"
     fi
   fi
-fi
+}
+
+# XML text for a plist value.
+xml_escape() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
+
+# Fill contrib/launchd/*.plist. Uses $daemon, $soloist_xml, $log and $extra_env (all already escaped).
+render_plist() {
+  local line
+  while IFS= read -r line; do
+    case $line in
+      *@DAEMON@*) printf '%s\n' "${line%%@DAEMON@*}$daemon${line#*@DAEMON@}" ;;
+      *@SOLOIST@*) printf '%s\n' "${line%%@SOLOIST@*}$soloist_xml${line#*@SOLOIST@}" ;;
+      *@LOG@*) printf '%s\n' "${line%%@LOG@*}$log${line#*@LOG@}" ;;
+      @EXTRA_ENV@) [ -z "$extra_env" ] || printf '%s\n' "$extra_env" ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done < "contrib/launchd/$label.plist"
+}
+
+# Right after `bootout`, launchd may still be tearing the job down, so `bootstrap` is tried a few times.
+bootstrap_agent() {
+  echo "+ launchctl bootstrap $domain $plist"
+  [ "$dry" -eq 1 ] && return 0
+  local i
+  for i in 1 2 3 4 5; do
+    launchctl bootstrap "$domain" "$plist" && return 0
+    sleep 1
+  done
+  echo "error: launchctl bootstrap failed" >&2
+  return 1
+}
+
+install_launchd() {
+  command -v launchctl >/dev/null 2>&1 || { echo "error: launchctl not found" >&2; exit 1; }
+  label=io.github.yhsgw.cueferryd
+  domain="gui/$(id -u)"
+  plist="$HOME/Library/LaunchAgents/$label.plist"
+  log_dir="$HOME/Library/Logs/cueferry"
+  daemon=$(xml_escape "$HOME/.cargo/bin/cueferryd")
+  log=$(xml_escape "$log_dir/cueferryd.log")
+
+  # launchd has a minimal PATH, so the Soloist path is written out: --soloist, else the one already
+  # chosen, else ~/.local/bin, else the one on this shell's PATH.
+  soloist_xml=""
+  if [ -n "$soloist" ]; then
+    soloist_xml=$(xml_escape "$soloist")
+  elif [ -f "$plist" ]; then
+    soloist_xml=$(sed -n '/<key>CUEFERRY_SOLOIST_BIN<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$plist")
+  fi
+  if [ -z "$soloist_xml" ]; then
+    found="$HOME/.local/bin/soloist"
+    [ -x "$found" ] || found=$(command -v soloist || echo "$found")
+    soloist_xml=$(xml_escape "$found")
+  fi
+
+  # A config directory set only in the shell would not reach the daemon.
+  extra_env=""
+  if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+    extra_env="    <key>XDG_CONFIG_HOME</key>
+    <string>$(xml_escape "$XDG_CONFIG_HOME")</string>"
+  fi
+
+  loaded=0 running=0 changed=1
+  if info=$(launchctl print "$domain/$label" 2>/dev/null); then
+    loaded=1
+    case $info in *"state = running"*) running=1 ;; esac
+  fi
+  if [ -f "$plist" ] && render_plist | cmp -s - "$plist"; then changed=0; fi
+
+  run mkdir -p "$HOME/Library/LaunchAgents" "$log_dir"
+  if [ "$changed" -eq 1 ]; then
+    if [ -f "$plist" ]; then
+      run cp "$plist" "$plist.bak"
+      echo "  (the existing agent differs; saving it as $plist.bak)"
+    fi
+    echo "+ write $plist"
+    [ "$dry" -eq 1 ] || render_plist > "$plist"
+  fi
+  run launchctl enable "$domain/$label"
+
+  if [ "$loaded" -eq 0 ]; then
+    bootstrap_agent
+  elif [ "$restart" -eq 1 ] || { [ "$running" -eq 0 ] && [ "$changed" -eq 1 ]; }; then
+    # launchd keeps the definition it loaded, so reload it rather than only restarting the process.
+    run launchctl bootout "$domain/$label"
+    bootstrap_agent
+  elif [ "$running" -eq 0 ]; then
+    run launchctl kickstart "$domain/$label"
+  else
+    echo "note: cueferryd is running. Restart it to use the new binary and settings (playback pauses briefly):"
+    echo "  scripts/install.sh --service --restart"
+  fi
+}
 
 # Save the Client ID from a prompt. The value is never echoed or printed.
 if [ "$setup_config" -eq 1 ]; then
@@ -135,9 +236,13 @@ if [ "$setup_config" -eq 1 ]; then
   fi
 fi
 
+if [ "$service" -eq 1 ]; then
+  if [ "$(uname -s)" = Darwin ]; then install_launchd; else install_systemd; fi
+fi
+
 case ":$PATH:" in
   *":$HOME/.cargo/bin:"*) ;;
-  *) echo "note: ~/.cargo/bin is not on PATH. Add this to ~/.bashrc or similar:  . \"\$HOME/.cargo/env\"" ;;
+  *) echo "note: ~/.cargo/bin is not on PATH. Add this to your shell profile:  . \"\$HOME/.cargo/env\"" ;;
 esac
 
 echo "Done. Next: cueferry doctor"

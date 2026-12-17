@@ -25,6 +25,22 @@ impl Os {
         }
     }
 
+    /// The command that starts the installed service.
+    pub const fn start_daemon_command(self) -> &'static str {
+        match self {
+            Os::Linux => "systemctl --user start cueferryd",
+            Os::MacOs => "launchctl kickstart gui/$(id -u)/io.github.yhsgw.cueferryd",
+        }
+    }
+
+    /// The command that shows the service's log.
+    pub const fn daemon_log_command(self) -> &'static str {
+        match self {
+            Os::Linux => "journalctl --user -u cueferryd",
+            Os::MacOs => "tail ~/Library/Logs/cueferry/cueferryd.log",
+        }
+    }
+
     /// The command that opens a URL in the browser.
     pub const fn url_opener(self) -> &'static str {
         match self {
@@ -141,6 +157,26 @@ mod tests {
             Some("/h/Library/Application Support/soloist".into())
         );
         assert_eq!(d(&[]), None);
+    }
+
+    #[test]
+    fn each_os_has_its_service_commands() {
+        assert_eq!(
+            Os::Linux.start_daemon_command(),
+            "systemctl --user start cueferryd"
+        );
+        assert_eq!(
+            Os::MacOs.start_daemon_command(),
+            "launchctl kickstart gui/$(id -u)/io.github.yhsgw.cueferryd"
+        );
+        assert_eq!(
+            Os::Linux.daemon_log_command(),
+            "journalctl --user -u cueferryd"
+        );
+        assert_eq!(
+            Os::MacOs.daemon_log_command(),
+            "tail ~/Library/Logs/cueferry/cueferryd.log"
+        );
     }
 
     #[test]

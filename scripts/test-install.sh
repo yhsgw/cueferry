@@ -17,6 +17,15 @@ trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home"
 mkdir -p "$HOME"
 
+# The OS is chosen with a fake `uname`, so both branches run on either OS.
+for os in Linux Darwin; do
+  mkdir -p "$tmp/os-$os"
+  printf '#!/usr/bin/env bash\necho %s\n' "$os" > "$tmp/os-$os/uname"
+  chmod +x "$tmp/os-$os/uname"
+done
+real_path=$PATH
+export PATH="$tmp/os-Linux:$PATH"
+
 # 1. Default: install the two crates with --locked; do not touch systemd.
 out=$(scripts/install.sh --dry-run 2>&1); code=$?
 check "default: exit 0" [ "$code" -eq 0 ]
@@ -78,11 +87,33 @@ cfg_run() { # cfg_run <home> <stdin text, or NONE for /dev/null> <args...>
   if [ "$input" = NONE ]; then
     HOME="$h" PATH="$fake:$PATH" scripts/install.sh "$@" </dev/null 2>&1
   else
-    # Type after the prompt is up (input sent earlier would be echoed by the pty before `read -s` turns echo off).
-    { sleep 1; printf '%s\n' "$input"; sleep 1; } | HOME="$h" PATH="$fake:$PATH" script -qec "scripts/install.sh $*" /dev/null 2>&1
+    # A pty made by Python: the options of `script` differ between Linux and macOS. The input is typed
+    # after the prompt is up (sent earlier, the pty would echo it before `read -s` turns echo off).
+    HOME="$h" PATH="$fake:$PATH" PTY_INPUT="$input" python3 -I -c '
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv("scripts/install.sh", ["install.sh"] + sys.argv[1:])
+out, sent = b"", False
+while True:
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+    if not sent and b"empty to skip" in out:
+        import time
+        time.sleep(0.3)
+        os.write(fd, os.environ["PTY_INPUT"].encode() + b"\n")
+        sent = True
+sys.stdout.buffer.write(out)
+sys.exit(os.waitpid(pid, 0)[1] >> 8)
+' "$@" 2>&1
   fi
 }
-mode_of() { stat -c %a "$1"; }
+mode_of() { ls -ld "$1" | cut -c1-10; }
 
 h="$tmp/h-dry"; mkdir -p "$h"
 out=$(cfg_run "$h" NONE --dry-run --setup-config)
@@ -99,8 +130,8 @@ h="$tmp/h-create"; mkdir -p "$h"
 out=$(cfg_run "$h" "$id32" --setup-config)
 f="$h/.config/cueferry/client_id.txt"
 check "setup-config: creates the file" bash -c '[ "$(cat "$0")" = "$1" ]' "$f" "$id32"
-check "setup-config: file mode is 600" [ "$(mode_of "$f")" = 600 ]
-check "setup-config: directory mode is 700" [ "$(mode_of "$h/.config/cueferry")" = 700 ]
+check "setup-config: file mode is 600" [ "$(mode_of "$f")" = -rw------- ]
+check "setup-config: directory mode is 700" [ "$(mode_of "$h/.config/cueferry")" = drwx------ ]
 check "setup-config: never prints the value" bash -c '! grep -q "$1" <<<"$0"' "$out" "$id32"
 check "setup-config: no warning for a 32-digit hex value" bash -c '! grep -qi "warning" <<<"$0"' "$out"
 
@@ -122,6 +153,76 @@ check "setup-config: empty input writes nothing" bash -c '[ ! -e "$0/.config/cue
 h="$tmp/h-xdg"; mkdir -p "$h"
 out=$(XDG_CONFIG_HOME="$tmp/xdg-cfg" cfg_run "$h" "$id32" --setup-config)
 check "setup-config: honours XDG_CONFIG_HOME" [ -f "$tmp/xdg-cfg/cueferry/client_id.txt" ]
+
+# 3e. The Client ID is saved before the service starts (a daemon without one fails at once).
+h="$tmp/h-order"; mkdir -p "$h"
+out=$(cfg_run "$h" NONE --dry-run --service --setup-config)
+check "setup-config comes before the service" bash -c \
+  '[ "$(grep -n client_id.txt <<<"$0" | head -1 | cut -d: -f1)" -lt "$(grep -n "enable --now" <<<"$0" | cut -d: -f1)" ]' "$out"
+
+# 3f. macOS: a LaunchAgent. The fake launchctl keeps "stopped" or "running" in a file, or none if not loaded.
+label=io.github.yhsgw.cueferryd
+mac_state="$tmp/agent-state"
+cat > "$fake/launchctl" <<EOF2
+#!/usr/bin/env bash
+echo "\$*" >> "$tmp/launchctl-calls"
+case "\$1" in
+  print) [ -f "$mac_state" ] || exit 113; echo "state = \$(cat "$mac_state")" ;;
+  bootstrap) echo running > "$mac_state" ;;
+  bootout) rm -f "$mac_state" ;;
+  kickstart) echo running > "$mac_state" ;;
+esac
+EOF2
+chmod +x "$fake/launchctl"
+mac_run() { # mac_run <home> <args...>
+  local h=$1; shift
+  : > "$tmp/launchctl-calls"
+  HOME="$h" PATH="$tmp/os-Darwin:$fake:$real_path" scripts/install.sh "$@" 2>&1
+}
+called() { grep -q "^$1" "$tmp/launchctl-calls"; }
+
+h="$tmp/h mac & <x>"; mkdir -p "$h"
+plist="$h/Library/LaunchAgents/$label.plist"
+rm -f "$mac_state"
+out=$(mac_run "$h" --service --dry-run)
+check "mac dry-run: names the plist" grep -q "LaunchAgents/$label.plist" <<<"$out"
+check "mac dry-run: writes nothing" [ ! -e "$h/Library" ]
+out=$(mac_run "$h" --service --soloist "/opt/my tools/soloist"); code=$?
+check "mac: exit 0" [ "$code" -eq 0 ]
+check "mac: no systemctl" bash -c '! grep -q systemctl <<<"$0"' "$out"
+check "mac: plist written" [ -f "$plist" ]
+check "mac: log directory made" [ -d "$h/Library/Logs/cueferry" ]
+check "mac: bootstrapped" called bootstrap
+check "mac: absolute daemon path, XML escaped" grep -q "<string>$tmp/h mac &amp; &lt;x&gt;/.cargo/bin/cueferryd</string>" "$plist"
+check "mac: soloist path may contain a space" grep -q '<string>/opt/my tools/soloist</string>' "$plist"
+check "mac: no placeholder left" bash -c '! grep -q "@[A-Z_]*@" "$0"' "$plist"
+check "mac: no XDG_CONFIG_HOME unless set" bash -c '! grep -q XDG_CONFIG_HOME "$0"' "$plist"
+if command -v plutil >/dev/null 2>&1; then
+  check "mac: plist is valid" plutil -lint "$plist"
+else
+  check "mac: plist is valid XML" python3 -I -c 'import plistlib,sys; plistlib.load(open(sys.argv[1],"rb"))' "$plist"
+fi
+
+out=$(mac_run "$h" --service)
+check "mac: the chosen soloist path is kept" grep -q '<string>/opt/my tools/soloist</string>' "$plist"
+check "mac running: not restarted" bash -c '! grep -qE "^(bootout|bootstrap|kickstart)" "$0"' "$tmp/launchctl-calls"
+check "mac running: says so" grep -q 'is running' <<<"$out"
+
+out=$(mac_run "$h" --service --soloist /opt/other)
+check "mac changed plist: still not restarted" bash -c '! grep -qE "^(bootout|bootstrap)" "$0"' "$tmp/launchctl-calls"
+check "mac changed plist: old one saved" grep -q '/opt/my tools/soloist' "$plist.bak"
+
+mac_run "$h" --service --restart >/dev/null
+check "mac restart: bootout then bootstrap" bash -c \
+  '[ "$(grep -n ^bootout "$0" | cut -d: -f1)" -lt "$(grep -n ^bootstrap "$0" | cut -d: -f1)" ]' "$tmp/launchctl-calls"
+
+echo stopped > "$mac_state"
+out=$(mac_run "$h" --service)
+check "mac loaded but stopped: started" called kickstart
+check "mac loaded but stopped: no restart note" bash -c '! grep -q "is running" <<<"$0"' "$out"
+
+XDG_CONFIG_HOME=/x/cfg mac_run "$h" --service --restart >/dev/null
+check "mac: XDG_CONFIG_HOME is passed on" grep -q '<string>/x/cfg</string>' "$plist"
 
 # 4. An invalid argument fails.
 scripts/install.sh --nope >/dev/null 2>&1

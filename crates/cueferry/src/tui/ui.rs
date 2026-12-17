@@ -4,6 +4,7 @@ use super::actions::mode_hints;
 use super::app::{App, Kind, Link, Mode, SearchState, Tab};
 use super::cover::{COVER_COLS, COVER_ROWS};
 use crate::diagnosis::Blocker;
+use cueferry_proto::paths::Os;
 
 /// Spotify's name, shown next to its metadata and cover art (a terminal cannot show the logo).
 const ATTRIBUTION: &str = "Spotify";
@@ -234,10 +235,15 @@ fn draw_help(f: &mut Frame, app: &App, area: Rect) {
 /// What is wrong and the next step, for the setup guide.
 fn guide_text(b: Blocker) -> (String, String) {
     let (what, next) = match b {
-        Blocker::DaemonDown => (
-            ts!("tui-guide-daemon-down"),
-            ts!("tui-guide-daemon-down-next"),
-        ),
+        Blocker::DaemonDown => {
+            return (
+                ts!("tui-guide-daemon-down").to_string(),
+                t!(
+                    "tui-guide-daemon-down-next",
+                    command = Os::CURRENT.start_daemon_command()
+                ),
+            );
+        }
         Blocker::ClientIdUnset => (ts!("tui-guide-client-id"), ts!("tui-guide-client-id-next")),
         Blocker::NotLoggedIn => (ts!("tui-guide-login"), ts!("tui-guide-login-next")),
         Blocker::LoginUnverifiable => (
@@ -249,10 +255,15 @@ fn guide_text(b: Blocker) -> (String, String) {
             ts!("tui-guide-soloist-expired"),
             ts!("tui-guide-soloist-expired-next"),
         ),
-        Blocker::SoloistCrashed => (
-            ts!("tui-guide-soloist-crashed"),
-            ts!("tui-guide-soloist-crashed-next"),
-        ),
+        Blocker::SoloistCrashed => {
+            return (
+                ts!("tui-guide-soloist-crashed").to_string(),
+                t!(
+                    "tui-guide-soloist-crashed-next",
+                    command = Os::CURRENT.daemon_log_command()
+                ),
+            );
+        }
         Blocker::BackendDisconnected => (ts!("tui-guide-backend"), ts!("tui-guide-backend-next")),
     };
     (what.to_string(), next.to_string())

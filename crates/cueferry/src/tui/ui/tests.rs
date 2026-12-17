@@ -1,6 +1,7 @@
 use super::*;
 use crate::tui::app::{Cmd, Item};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use cueferry_proto::paths::Os;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serde_json::json;
@@ -853,13 +854,13 @@ fn blocked(b: Blocker) -> App {
 #[test]
 fn each_blocker_shows_what_is_wrong_and_the_next_step() {
     let cases = [
-        (Blocker::DaemonDown, "systemctl --user start cueferryd"),
+        (Blocker::DaemonDown, Os::CURRENT.start_daemon_command()),
         (Blocker::ClientIdUnset, "client_id.txt"),
         (Blocker::NotLoggedIn, "cueferry login"),
         (Blocker::LoginUnverifiable, "keyring"),
         (Blocker::ScopesMissing, "cueferry login"),
         (Blocker::SoloistExpired, "new Soloist"),
-        (Blocker::SoloistCrashed, "journalctl"),
+        (Blocker::SoloistCrashed, Os::CURRENT.daemon_log_command()),
         (Blocker::BackendDisconnected, "cueferry doctor"),
     ];
     let mut seen = Vec::new();

@@ -220,7 +220,7 @@ tui-kind-hint = { "  " }[ ] change le type
 tui-banner-disconnected = [Déconnecté] Impossible de se connecter à cueferryd. L'affichage est peut-être périmé{ " " }
 tui-banner-no-backend = [Soloist non connecté]{ " " }
 tui-guide-daemon-down = cueferryd ne tourne pas.
-tui-guide-daemon-down-next = Ensuite : systemctl --user start cueferryd (README : Running as a service)
+tui-guide-daemon-down-next = Ensuite : { $command } (README : Running as a service)
 tui-guide-client-id = Aucun Client ID n'est défini.
 tui-guide-client-id-next = Ensuite : l'enregistrer dans ~/.config/cueferry/client_id.txt (mode 600) ou définir CUEFERRY_CLIENT_ID
 tui-guide-login = Vous n'êtes pas connecté à Spotify.
@@ -232,7 +232,7 @@ tui-guide-scopes-next = Ensuite : relancer `cueferry login` et approuver dans le
 tui-guide-soloist-expired = Le build de Soloist a expiré.
 tui-guide-soloist-expired-next = Ensuite : installer un nouveau build de Soloist, puis redémarrer cueferryd
 tui-guide-soloist-crashed = Soloist s'est arrêté et redémarre.
-tui-guide-soloist-crashed-next = Ensuite : voir `journalctl --user -u cueferryd` ou lancer `cueferry doctor`
+tui-guide-soloist-crashed-next = Ensuite : voir `{ $command }` ou lancer `cueferry doctor`
 tui-guide-backend = Soloist n'est pas connecté.
 tui-guide-backend-next = Ensuite : lancer `cueferry doctor` ; Soloist doit être installé et appairé (README, étapes 2-4)
 
