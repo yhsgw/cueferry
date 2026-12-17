@@ -478,3 +478,6 @@ help-album-tracks--offset = Desplazamiento inicial.
 help-library-albums--offset = Desplazamiento inicial.
 help-playlist-delete--yes = Confirma la operación.
 help-library-remove--yes = Confirma la operación.
+daemon-media-key-not-target = cueferryd: se ignoró una tecla multimedia porque este Mac no es el destino de reproducción
+daemon-log-nowplaying-started = cueferryd: Now Playing y las teclas multimedia iniciados
+daemon-log-nowplaying-disabled = cueferryd: Now Playing y las teclas multimedia están desactivados (CUEFERRY_NOW_PLAYING)

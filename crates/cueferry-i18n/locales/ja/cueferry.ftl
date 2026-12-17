@@ -477,3 +477,6 @@ help-album-tracks--offset = 開始位置。
 help-library-albums--offset = 開始位置。
 help-playlist-delete--yes = 操作を確認する。
 help-library-remove--yes = 操作を確認する。
+daemon-media-key-not-target = cueferryd: この Mac が再生先ではないため、メディアキーを無視しました
+daemon-log-nowplaying-started = cueferryd: Now Playing とメディアキーを開始しました
+daemon-log-nowplaying-disabled = cueferryd: Now Playing とメディアキーは無効です(CUEFERRY_NOW_PLAYING)

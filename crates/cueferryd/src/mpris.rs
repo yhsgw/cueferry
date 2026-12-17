@@ -18,7 +18,8 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value as ZValue};
 use zbus::{fdo, interface};
 
-pub use crate::media::Call;
+use crate::media::duration_ms;
+pub use crate::media::{Call, position_ms};
 
 /// The default bus name.
 pub const BUS_NAME: &str = "org.mpris.MediaPlayer2.cueferry";
@@ -80,26 +81,6 @@ fn current_track_id(st: &Value) -> String {
         .as_str()
         .map(track_id)
         .unwrap_or_else(|| NO_TRACK.to_string())
-}
-
-fn duration_ms(st: &Value) -> Option<u64> {
-    st["track"]["duration_ms"].as_u64()
-}
-
-/// The current position (milliseconds). While playing, it is interpolated by the time elapsed since the reference time. It does not exceed the track length.
-pub fn position_ms(st: &Value, now_ms: u64) -> u64 {
-    let base = st["position_ms"].as_u64().unwrap_or(0);
-    let ts = st["position_ts_ms"].as_u64().unwrap_or(0);
-    let playing = st["status"].as_str() == Some("playing");
-    let speed = st["speed"]
-        .as_f64()
-        .unwrap_or(if playing { 1.0 } else { 0.0 });
-    let pos = if playing && now_ms >= ts {
-        base.saturating_add(((now_ms - ts) as f64 * speed) as u64)
-    } else {
-        base
-    };
-    duration_ms(st).map_or(pos, |d| pos.min(d))
 }
 
 fn owned<'a>(v: impl Into<ZValue<'a>>) -> Option<OwnedValue> {

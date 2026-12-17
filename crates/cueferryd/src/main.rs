@@ -123,7 +123,57 @@ async fn start_mpris(
     }
 }
 
-async fn run() -> Result<(), String> {
+/// The tasks that feed the system's Now Playing display and run its media keys. Dropped, they stop.
+#[cfg(target_os = "macos")]
+struct NowPlayingTasks(Vec<tokio::task::JoinHandle<()>>);
+
+#[cfg(target_os = "macos")]
+impl Drop for NowPlayingTasks {
+    fn drop(&mut self) {
+        for t in &self.0 {
+            t.abort();
+        }
+    }
+}
+
+/// Start Now Playing (macOS). `media` is the key queue, or `None` when it is disabled (`CUEFERRY_NOW_PLAYING=0`).
+/// It reads Soloist's own state (`soloist_hub`), so it adds no Web API polling, and its keys never leave Soloist.
+#[cfg(target_os = "macos")]
+fn start_now_playing(
+    media: Option<tokio::sync::mpsc::Receiver<cueferryd::nowplaying::Press>>,
+    soloist_hub: Arc<Hub>,
+    handler: &Arc<DaemonHandler<KeyringStore>>,
+) -> NowPlayingTasks {
+    let Some(rx) = media else {
+        eprintln!("{}", ts!("daemon-log-nowplaying-disabled"));
+        return NowPlayingTasks(Vec::new());
+    };
+    let h = handler.clone();
+    let call: cueferryd::media::Call = Arc::new(move |method, _params| {
+        let h = h.clone();
+        Box::pin(async move { h.soloist_media_key(method).await })
+    });
+    let now_ms = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    };
+    let watcher = tokio::spawn(cueferryd::nowplaying::watch(
+        soloist_hub.clone(),
+        now_ms,
+        cueferryd::nowplaying_macos::apply,
+    ));
+    let worker = tokio::spawn(cueferryd::nowplaying::command_worker(rx, soloist_hub, call));
+    eprintln!("{}", ts!("daemon-log-nowplaying-started"));
+    NowPlayingTasks(vec![watcher, worker])
+}
+
+async fn run(
+    #[cfg(target_os = "macos")] media: Option<
+        tokio::sync::mpsc::Receiver<cueferryd::nowplaying::Press>,
+    >,
+) -> Result<(), String> {
     let client_id = client_id()?;
     let runtime_base = paths::runtime_base(Os::CURRENT, |k| std::env::var(k).ok()).ok_or_else(
         || match Os::CURRENT {
@@ -181,6 +231,8 @@ async fn run() -> Result<(), String> {
     // Merge Soloist's own state (`soloist_hub`) and the other devices' state, and feed it to the `hub` for screens.
     let soloist_hub = Arc::new(Hub::new(generation, serde_json::json!({}), 64));
     let hub = Arc::new(Hub::new(generation, serde_json::json!({}), 64));
+    #[cfg(target_os = "macos")]
+    let soloist_hub_for_media = soloist_hub.clone();
     let backend = cueferryd::soloist::spawn(soloist_data_dir()?, soloist_hub.clone());
     let (remote_tx, remote_rx) = tokio::sync::watch::channel(None);
     let (soloist_active_tx, soloist_active_rx) = tokio::sync::watch::channel(false);
@@ -239,6 +291,10 @@ async fn run() -> Result<(), String> {
         baseline.store(1, std::sync::atomic::Ordering::Relaxed);
     }
 
+    // Now Playing and the media keys (macOS). An extra, like MPRIS.
+    #[cfg(target_os = "macos")]
+    let _now_playing = start_now_playing(media, soloist_hub_for_media, &handler);
+
     eprintln!("{}", t!("daemon-log-started", generation = generation));
     let server = serve(listener, handler, hub, own_uid(), Duration::from_secs(30));
 
@@ -257,10 +313,56 @@ async fn run() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(target_os = "macos"))]
 #[tokio::main]
 async fn main() {
     if let Err(e) = run().await {
         eprintln!("{}", t!("daemon-log-error", e = e));
         std::process::exit(1);
     }
+}
+
+/// On macOS the main thread belongs to the system's run loop (Now Playing and the media keys need it), so the
+/// daemon runs on its own thread. When it ends, `finish` clears the display on the main thread and exits.
+#[cfg(target_os = "macos")]
+fn main() {
+    let media_keys = !matches!(
+        std::env::var("CUEFERRY_NOW_PLAYING").as_deref(),
+        Ok("0" | "off" | "false")
+    );
+    let (tx, rx) = tokio::sync::mpsc::channel(cueferryd::nowplaying::QUEUE);
+    if media_keys {
+        cueferryd::nowplaying_macos::register(tx);
+    }
+    let media = media_keys.then_some(rx);
+    let daemon = std::thread::spawn(move || {
+        let rt = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(e) => {
+                eprintln!("{}", t!("daemon-log-error", e = e));
+                return 1;
+            }
+        };
+        let code = match rt.block_on(run(media)) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("{}", t!("daemon-log-error", e = e));
+                1
+            }
+        };
+        // Do not wait long for blocking work (such as a keyring call) that is still running.
+        rt.shutdown_timeout(Duration::from_secs(2));
+        if media_keys {
+            cueferryd::nowplaying_macos::finish(code);
+        }
+        code
+    });
+    if media_keys {
+        cueferryd::nowplaying_macos::run_main_loop();
+    }
+    // Reached when the media keys are off, or if the run loop stopped by itself: wait for the daemon.
+    std::process::exit(daemon.join().unwrap_or(1));
 }

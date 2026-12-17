@@ -22,6 +22,7 @@ struct Env {
     /// The Hub for screens (after merging).
     out: Arc<Hub>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
+    handler: Arc<DaemonHandler<cueferry_core::store::MemoryStore>>,
 }
 impl Drop for Env {
     fn drop(&mut self) {
@@ -73,13 +74,14 @@ async fn start_with_slow(
             }),
     );
     let hub = out.clone();
-    let (base, path, server_task) = common::serve_on_socket(handler, hub);
+    let (base, path, server_task) = common::serve_on_socket(handler.clone(), hub);
     Env {
         _base: base,
         soloist: soloist_hub_for_env,
         path,
         out,
         tasks: vec![mux, poller, server_task],
+        handler,
     }
 }
 
@@ -189,6 +191,59 @@ async fn controls_go_to_the_web_api_when_another_device_is_active() {
     ] {
         assert_eq!(hits(&server, m, p).await, 1, "{m} {p}");
     }
+}
+
+#[tokio::test]
+async fn a_media_key_never_goes_to_another_device() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    for status in [200, 204] {
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+    }
+    // Another device is the target: a key that was accepted a moment ago must not reach it.
+    let env = start(&server, false, 0).await;
+    for m in [
+        "playback.play",
+        "playback.pause",
+        "playback.next",
+        "playback.prev",
+    ] {
+        let e = env.handler.soloist_media_key(m).await.unwrap_err();
+        assert!(!e.is_empty(), "{m}");
+    }
+    let all = server.received_requests().await.unwrap();
+    assert!(
+        all.iter().all(|r| !r.url.path().starts_with("/me/player")),
+        "{all:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_media_key_on_soloist_uses_soloist_only() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    let env = start(&server, true, 0).await;
+    // No backend is attached in this test, so the key fails, without a Web API call.
+    assert!(
+        env.handler
+            .soloist_media_key("playback.pause")
+            .await
+            .is_err()
+    );
+    assert!(
+        env.handler
+            .soloist_media_key("playback.bogus")
+            .await
+            .is_err()
+    );
+    let all = server.received_requests().await.unwrap();
+    assert!(
+        all.iter().all(|r| !r.url.path().starts_with("/me/player")),
+        "{all:?}"
+    );
 }
 
 #[tokio::test]

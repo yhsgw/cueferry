@@ -50,7 +50,7 @@ crates/
   cueferry-i18n/   display language and the Fluent catalogs (locales/<lang>/cueferry.ftl)
   cueferry-proto/  the IPC contract: request/response/event types, error codes, the client, and what a Spotify URI may look like (`uri.rs`)
   cueferry-core/   Spotify side, used by the daemon only: OAuth/PKCE, tokens, the Web API client (src/api.rs and api/), and the cover image fetch and decode (src/cover.rs)
-  cueferryd/       the daemon: socket server, request handlers (src/daemon.rs and daemon/), Soloist backend, MPRIS (Linux)
+  cueferryd/       the daemon: socket server, request handlers (src/daemon.rs and daemon/), Soloist backend, MPRIS (Linux), Now Playing and media keys (macOS)
   cueferry/        the CLI and the TUI; no tokens, talks only to the daemon through cueferry-proto
 ```
 

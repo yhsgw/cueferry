@@ -478,3 +478,6 @@ help-album-tracks--offset = Start offset.
 help-library-albums--offset = Start offset.
 help-playlist-delete--yes = Confirm the operation.
 help-library-remove--yes = Confirm the operation.
+daemon-media-key-not-target = cueferryd: a media key was ignored because this Mac is not the playback target
+daemon-log-nowplaying-started = cueferryd: Now Playing and media keys started
+daemon-log-nowplaying-disabled = cueferryd: Now Playing and media keys are disabled (CUEFERRY_NOW_PLAYING)

@@ -2,7 +2,7 @@
 
 macOS support is **experimental**. It builds and its tests pass in CI, but it needs testers on real hardware. This page is for them.
 
-Not there yet: media keys and Now Playing.
+Media keys and Now Playing are in, and also need testing (see "Media keys" below). They show and control playback only while this Mac's Soloist is the playback target, and `CUEFERRY_NOW_PLAYING=0` turns them off.
 
 ## What you need
 - An Apple Silicon Mac with macOS 13 or newer (Soloist does not run on Intel Macs).
@@ -64,6 +64,17 @@ Note pass or fail for each, and what you saw when it failed.
 12. `play`, `pause`, `next`, `vol`, `search`, `device list`.
 13. `cueferry tui` in Terminal.app (and Ghostty, Kitty or WezTerm if you use one, for the cover art): keys, layout, wide characters.
 14. `cueferry login` opens the browser.
+
+### Media keys
+15. While this Mac is the playback target and something plays, does Control Center show the track, and do F7, F8 and F9 (or the keys of your keyboard) go back, play/pause and forward?
+16. Pause with the key and with `cueferry pause`: do the display and the key stay in step (and the position does not jump)?
+17. Switch the playback target to another device (`cueferry device use <name>`): does the display disappear, and do the keys stop controlling anything (they must never control the other device)?
+18. Switch back, and press a key right away: does it work?
+19. Press a key several times quickly, then wait: does the daemon stay responsive (`cueferry status`), and is nothing played late?
+20. `scripts/install.sh --service --restart`, and `launchctl bootout` of the service: does the display disappear?
+21. Start the daemon with `CUEFERRY_NOW_PLAYING=0` in the plist: no display, no key handling, and the log says it is disabled.
+
+Do not paste track names or what Control Center shows.
 
 ## Reporting
 Open an issue with the commit, the macOS version, the Soloist version, and the results.

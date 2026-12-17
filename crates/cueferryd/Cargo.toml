@@ -24,6 +24,14 @@ base64 = "0.23.1"
 # `blocking_zbus_works_inside_the_tokio_runtime` in tests/mpris.rs detects this.
 zbus = "5.19.0"
 
+# Now Playing and the media keys are macOS only (the system objects are used from the main thread).
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-media-player = "0.3"
+
 [dev-dependencies]
 tempfile = "3.27.0"
 url = "2.5.9"

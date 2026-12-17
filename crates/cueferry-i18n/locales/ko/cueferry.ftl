@@ -478,3 +478,6 @@ help-album-tracks--offset = 시작 오프셋.
 help-library-albums--offset = 시작 오프셋.
 help-playlist-delete--yes = 작업을 확인합니다.
 help-library-remove--yes = 작업을 확인합니다.
+daemon-media-key-not-target = cueferryd: 이 Mac이 재생 대상이 아니므로 미디어 키를 무시했습니다
+daemon-log-nowplaying-started = cueferryd: Now Playing과 미디어 키를 시작했습니다
+daemon-log-nowplaying-disabled = cueferryd: Now Playing과 미디어 키가 비활성화되었습니다 (CUEFERRY_NOW_PLAYING)
