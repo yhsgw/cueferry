@@ -193,6 +193,54 @@ async fn controls_go_to_the_web_api_when_another_device_is_active() {
     }
 }
 
+async fn mount_devices(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/me/player/devices"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"devices": [
+            {"id": "s", "name": "cueferry-soloist", "type": "Speaker", "is_active": true,
+             "is_restricted": false, "volume_percent": 24},
+            {"id": "r", "name": "Room", "type": "Speaker", "is_active": false,
+             "is_restricted": false, "volume_percent": 24}
+        ]})))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn the_device_list_shows_soloists_live_volume_when_it_is_the_target() {
+    let server = MockServer::start().await;
+    mount_devices(&server).await;
+    let env = start(&server, true, 0).await;
+    // Spotify's list still says 24; Soloist's own state (what the playback line shows) says 40.
+    env.soloist.publish(json!({
+        "connected": true, "is_active": true, "device_name": "cueferry-soloist", "volume": 40}));
+    wait_state(&env.out, |s| s["volume"] == 40).await;
+    let v = Client::new(env.path.clone())
+        .read("device.list", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(v["devices"][0]["volume_percent"], 40, "{v}");
+    assert_eq!(
+        v["devices"][1]["volume_percent"], 24,
+        "other devices keep the listed volume: {v}"
+    );
+}
+
+#[tokio::test]
+async fn the_device_list_is_untouched_when_soloist_is_not_the_target() {
+    let server = MockServer::start().await;
+    mount_devices(&server).await;
+    let env = start(&server, false, 0).await;
+    env.soloist.publish(json!({
+        "connected": true, "is_active": false, "device_name": "cueferry-soloist", "volume": 40}));
+    wait_state(&env.out, |s| s["volume"] == 40).await;
+    let v = Client::new(env.path.clone())
+        .read("device.list", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(v["devices"][0]["volume_percent"], 24, "{v}");
+}
+
 #[tokio::test]
 async fn a_media_key_never_goes_to_another_device() {
     let server = MockServer::start().await;
