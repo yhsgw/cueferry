@@ -412,3 +412,35 @@ async fn subscriber_recovers_from_queue_overflow_with_a_fresh_snapshot() {
     }
     assert_eq!(last["n"], 499, "did not catch up to the latest: {last}");
 }
+
+#[tokio::test]
+async fn accepted_shuffle_and_repeat_commands_update_the_state_without_an_options_event() {
+    // The real Soloist answers these commands with `command_result` only; no `options_changed` follows.
+    let server = MockServer::start().await;
+    let fake = fake_soloist().await;
+    let d = start(&server, fake.dir.path().to_path_buf()).await;
+    let mut c = Client::new(d.path.clone());
+    connected(&mut c).await;
+    let now = |d: &Daemon| d.hub.snapshot().2;
+
+    c.mutate("playback.shuffle", json!({"enabled": true}))
+        .await
+        .unwrap();
+    assert_eq!(now(&d)["shuffle"], true, "shuffle on");
+    c.mutate("playback.repeat", json!({"mode": "context"}))
+        .await
+        .unwrap();
+    assert_eq!(now(&d)["repeat"], "context", "repeat context");
+    c.mutate("playback.repeat", json!({"mode": "track"}))
+        .await
+        .unwrap();
+    assert_eq!(now(&d)["repeat"], "track", "repeat track");
+    c.mutate("playback.repeat", json!({"mode": "off"}))
+        .await
+        .unwrap();
+    assert_eq!(now(&d)["repeat"], "off", "repeat off");
+    c.mutate("playback.shuffle", json!({"enabled": false}))
+        .await
+        .unwrap();
+    assert_eq!(now(&d)["shuffle"], false, "shuffle off");
+}
