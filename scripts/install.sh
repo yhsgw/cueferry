@@ -101,7 +101,7 @@ choose_device_name() { # choose_device_name <name already installed, or empty>
 
 report_device_name() {
   echo "device name: $name"
-  echo "  If you change it, pair again so that Spotify shows it:  soloist -n $name --pair"
+  echo "  The first time, pair with this name:  soloist -n $name --pair"
 }
 
 install_systemd() {
