@@ -317,6 +317,89 @@ mac_run "$h" --service >/dev/null
 check "name mac: no host name falls back" [ "$(mac_name "$h")" = cueferry-soloist ]
 rm -f "$tmp/hn" "$tmp/lhn"
 
+# 3h. --pair: pair Soloist before the service starts. A fake soloist records its arguments and whether the
+# service was already up (a real Soloist refuses to pair while another one uses the data directory).
+mkdir -p "$tmp/soloist-bin"
+cat > "$tmp/soloist-bin/soloist" <<EOF2
+#!/usr/bin/env bash
+echo "args: \$*" >> "$tmp/pair-calls"
+if [ -f "$mac_state" ]; then echo "mac: loaded" >> "$tmp/pair-calls"; else echo "mac: not loaded" >> "$tmp/pair-calls"; fi
+echo "linux: \$(cat "$state" 2>/dev/null)" >> "$tmp/pair-calls"
+[ -z "\${SOLOIST_FAIL:-}" ]
+EOF2
+chmod +x "$tmp/soloist-bin/soloist"
+fake_soloist="$tmp/soloist-bin/soloist"
+pty_exec() { # run scripts/install.sh on a terminal (an environment prefix is passed on)
+  python3 -I -c '
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv("scripts/install.sh", ["install.sh"] + sys.argv[1:])
+out = b""
+while True:
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out += chunk
+sys.stdout.buffer.write(out)
+sys.exit(os.waitpid(pid, 0)[1] >> 8)
+' "$@" 2>&1
+}
+
+h="$tmp/p-mac1"; mkdir -p "$h"; rm -f "$mac_state"; : > "$tmp/pair-calls"; : > "$tmp/launchctl-calls"; set_lhn "Pair-Mac"
+out=$(HOME="$h" PATH="$host_dir:$tmp/os-Darwin:$fake:$real_path" pty_exec --service --pair --soloist "$fake_soloist"); code=$?
+check "pair mac: exit 0" [ "$code" -eq 0 ]
+check "pair mac: soloist gets the name, the data directory and --pair" \
+  grep -qF "args: -n cueferry-pair-mac -D $h/Library/Application Support/soloist --pair" "$tmp/pair-calls"
+check "pair mac: paired before the service was loaded" grep -q 'mac: not loaded' "$tmp/pair-calls"
+check "pair mac: the service is started afterwards" called bootstrap
+check "pair mac: no pairing hint after pairing" bash -c '! grep -q "Not paired yet" <<<"$0"' "$out"
+
+# The service is up: refuse, and start nothing.
+echo running > "$mac_state"; : > "$tmp/pair-calls"; : > "$tmp/launchctl-calls"
+out=$(HOME="$h" PATH="$host_dir:$tmp/os-Darwin:$fake:$real_path" pty_exec --service --pair --soloist "$fake_soloist"); code=$?
+check "pair mac: refused while the service is up" [ "$code" -ne 0 ]
+check "pair mac: says to stop the service" grep -q 'Stop the service first' <<<"$out"
+check "pair mac: soloist was not run" bash -c '[ ! -s "$0" ]' "$tmp/pair-calls"
+check "pair mac: nothing was restarted" bash -c '! grep -qE "^(bootout|bootstrap|kickstart)" "$0"' "$tmp/launchctl-calls"
+rm -f "$mac_state"
+
+# Pairing fails: the service is not started.
+: > "$tmp/pair-calls"; : > "$tmp/launchctl-calls"
+out=$(SOLOIST_FAIL=1 HOME="$h" PATH="$host_dir:$tmp/os-Darwin:$fake:$real_path" pty_exec --service --pair --soloist "$fake_soloist"); code=$?
+check "pair mac: a failed pairing fails the install" [ "$code" -ne 0 ]
+check "pair mac: a failed pairing starts no service" bash -c '! grep -q "^bootstrap" "$0"' "$tmp/launchctl-calls"
+
+# No terminal: print the command and go on.
+: > "$tmp/pair-calls"; rm -f "$mac_state"
+out=$(mac_run "$h" --service --pair --soloist "$fake_soloist" </dev/null); code=$?
+check "pair without a terminal: exit 0" [ "$code" -eq 0 ]
+check "pair without a terminal: soloist was not run" bash -c '[ ! -s "$0" ]' "$tmp/pair-calls"
+check "pair without a terminal: prints the command" grep -q -- '-n cueferry-pair-mac -D .* --pair' <<<"$out"
+check "pair without a terminal: the service still starts" called bootstrap
+
+# Dry run: only the plan.
+: > "$tmp/pair-calls"; rm -f "$mac_state"
+out=$(mac_run "$h" --service --pair --dry-run --soloist "$fake_soloist")
+check "pair dry-run: prints the command" grep -q -- '-n cueferry-pair-mac -D .* --pair' <<<"$out"
+check "pair dry-run: soloist was not run" bash -c '[ ! -s "$0" ]' "$tmp/pair-calls"
+
+lin_run "$tmp/p-bad" --pair >/dev/null; code=$?
+check "pair: needs --service" [ "$code" -eq 2 ]
+
+# Linux: the data directory follows XDG_DATA_HOME; paired before the unit is enabled.
+h="$tmp/p-lin1"; mkdir -p "$h"; set_hn "Pair-Lin"; : > "$tmp/pair-calls"; echo inactive > "$state"
+out=$(HOME="$h" XDG_DATA_HOME="$tmp/xdg-data" PATH="$host_dir:$fake:$PATH" pty_exec --service --pair --soloist "$fake_soloist"); code=$?
+check "pair linux: exit 0" [ "$code" -eq 0 ]
+check "pair linux: soloist gets the name and the data directory" \
+  grep -qF "args: -n cueferry-pair-lin -D $tmp/xdg-data/soloist --pair" "$tmp/pair-calls"
+check "pair linux: paired before the unit was enabled" grep -q 'linux: inactive' "$tmp/pair-calls"
+check "pair linux: the unit is enabled afterwards" bash -c '[ "$(cat "$0")" = active ]' "$state"
+rm -f "$tmp/hn" "$tmp/lhn"
+
 # 4. An invalid argument fails.
 scripts/install.sh --nope >/dev/null 2>&1
 check "invalid argument exits non-zero" [ "$?" -ne 0 ]

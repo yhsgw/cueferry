@@ -22,7 +22,7 @@ git rev-parse --short HEAD      # include this in your report
 
 - **Client ID and redirect URI**: as in the README (`~/.config/cueferry/client_id.txt`, `http://127.0.0.1:8888/callback`).
 - **Soloist**: get the `osx_arm64` build from [Spotify's download page](https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates) and put it at `~/.local/bin/soloist` or `/usr/local/bin/soloist`. Then store the API key and pair, as in the README.
-- **Device name**: `scripts/install.sh --service` names the device `cueferry-<host name>` and prints it; `--name NAME` sets another one. Pair with that name, and stop the daemon first, because Soloist refuses to run twice on the same data directory:
+- **Device name**: `scripts/install.sh --service` names the device `cueferry-<host name>` and prints it; `--name NAME` sets another one. The simplest way is `scripts/install.sh --service --pair`, which pairs on the terminal before the daemon starts (and refuses if it is already up). By hand, pair with that name and stop the daemon first, because Soloist refuses to run twice on the same data directory:
   ```
   launchctl bootout gui/$(id -u)/io.github.yhsgw.cueferryd
   soloist -n <the name> --pair

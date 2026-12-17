@@ -6,21 +6,23 @@
 #   scripts/install.sh --service --restart  + restart a running cueferryd (playback pauses briefly)
 #   scripts/install.sh --soloist /path      + set the Soloist path in the service (needs --service)
 #   scripts/install.sh --name NAME          + set the Spotify device name (default: cueferry-<host name>; needs --service)
+#   scripts/install.sh --pair               + pair Soloist as the device before the service starts (needs --service and a terminal)
 #   scripts/install.sh --setup-config       + ask for the Client ID and save it (mode 600) if there is none
 #   scripts/install.sh --dry-run            only print what would run; change nothing
 set -eu
 
 usage() {
-  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
 }
 
-service=0 restart=0 dry=0 setup_config=0 soloist="" name="" name_given=0
+service=0 restart=0 dry=0 setup_config=0 pair=0 paired=0 soloist="" name="" name_given=0
 while [ $# -gt 0 ]; do
   case $1 in
     --service) service=1 ;;
     --restart) restart=1 ;;
     --dry-run) dry=1 ;;
     --setup-config) setup_config=1 ;;
+    --pair) pair=1 ;;
     --soloist)
       [ $# -ge 2 ] || { echo "error: --soloist needs a path" >&2; exit 2; }
       soloist=$2; shift ;;
@@ -58,6 +60,7 @@ if [ "$name_given" -eq 1 ]; then
   esac
   [ "${#name}" -le 32 ] || { echo "error: --name must be at most 32 characters" >&2; exit 2; }
 fi
+[ "$pair" -eq 0 ] || [ "$service" -eq 1 ] || { echo "error: --pair must be used with --service" >&2; exit 2; }
 [ "$restart" -eq 0 ] || [ "$service" -eq 1 ] || { echo "error: --restart must be used with --service" >&2; exit 2; }
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -101,6 +104,7 @@ choose_device_name() { # choose_device_name <name already installed, or empty>
 
 report_device_name() {
   echo "device name: $name"
+  [ "$paired" -eq 0 ] || return 0
   echo "  Not paired yet? The service has started Soloist, and pairing fails while it is up. Stop the service first:"
   if [ "$(uname -s)" = Darwin ]; then
     echo "    launchctl bootout gui/$(id -u)/io.github.yhsgw.cueferryd"
@@ -111,6 +115,69 @@ report_device_name() {
     echo "    soloist -n $name --pair"
     echo "    systemctl --user start cueferryd"
   fi
+}
+
+# What an earlier run wrote into the service definition (empty if nothing).
+launchd_plist() { echo "$HOME/Library/LaunchAgents/io.github.yhsgw.cueferryd.plist"; }
+systemd_dropin() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/cueferryd.service.d/$1.conf"; }
+installed_device_name() {
+  if [ "$(uname -s)" = Darwin ]; then
+    [ ! -f "$(launchd_plist)" ] || sed -n '/<key>CUEFERRY_SOLOIST_NAME<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$(launchd_plist)"
+  else
+    [ ! -f "$(systemd_dropin name)" ] || sed -n 's/^Environment=CUEFERRY_SOLOIST_NAME=//p' "$(systemd_dropin name)"
+  fi
+}
+installed_soloist() {
+  if [ "$(uname -s)" = Darwin ]; then
+    [ ! -f "$(launchd_plist)" ] || sed -n '/<key>CUEFERRY_SOLOIST_BIN<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$(launchd_plist)" \
+      | sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g'
+  else
+    [ ! -f "$(systemd_dropin soloist)" ] || sed -n 's/^Environment=CUEFERRY_SOLOIST_BIN=//p' "$(systemd_dropin soloist)"
+  fi
+}
+
+service_is_up() {
+  if [ "$(uname -s)" = Darwin ]; then
+    case $(launchctl print "gui/$(id -u)/io.github.yhsgw.cueferryd" 2>/dev/null) in *"state = running"*) return 0 ;; esac
+    return 1
+  fi
+  command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet cueferryd 2>/dev/null
+}
+
+# Pair Soloist as the device before the service starts: pairing fails while a Soloist is running on the
+# same data directory. The directory is the one cueferryd uses.
+pair_device() {
+  local bin data_dir
+  choose_device_name "$(installed_device_name)"
+  bin=$soloist
+  [ -n "$bin" ] || bin=$(installed_soloist)
+  if [ -z "$bin" ]; then
+    bin="$HOME/.local/bin/soloist"
+    [ -x "$bin" ] || bin=$(command -v soloist || true)
+  fi
+  [ -n "$bin" ] || { echo "error: soloist not found. Put it at ~/.local/bin/soloist or pass --soloist" >&2; exit 1; }
+  if [ "$(uname -s)" = Darwin ]; then
+    data_dir="$HOME/Library/Application Support/soloist"
+  else
+    data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/soloist"
+  fi
+  if [ "$dry" -eq 1 ]; then
+    echo "+ $bin -n $name -D $data_dir --pair"
+    paired=1
+    return 0
+  fi
+  if service_is_up; then
+    echo "error: cueferryd is already running, and pairing fails while its Soloist is up. Stop the service first (it pauses playback), then run this again." >&2
+    exit 1
+  fi
+  if [ ! -t 0 ]; then
+    echo "note: no terminal to pair on. Run this yourself, then start the service:"
+    echo "  $bin -n $name -D \"$data_dir\" --pair"
+    return 0
+  fi
+  echo "+ $bin -n $name -D $data_dir --pair"
+  "$bin" -n "$name" -D "$data_dir" --pair || { echo "error: pairing failed; the service was not started" >&2; exit 1; }
+  paired=1
 }
 
 install_systemd() {
@@ -135,9 +202,7 @@ install_systemd() {
   fi
 
   dropin_name="$unit_dir/cueferryd.service.d/name.conf"
-  installed_name=""
-  [ ! -f "$dropin_name" ] || installed_name=$(sed -n 's/^Environment=CUEFERRY_SOLOIST_NAME=//p' "$dropin_name")
-  choose_device_name "$installed_name"
+  choose_device_name "$(installed_device_name)"
   run mkdir -p "$unit_dir/cueferryd.service.d"
   echo "+ write $dropin_name"
   if [ "$dry" -eq 0 ]; then
@@ -218,11 +283,7 @@ install_launchd() {
     soloist_xml=$(xml_escape "$found")
   fi
 
-  installed_name=""
-  if [ -f "$plist" ]; then
-    installed_name=$(sed -n '/<key>CUEFERRY_SOLOIST_NAME<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$plist")
-  fi
-  choose_device_name "$installed_name"
+  choose_device_name "$(installed_device_name)"
 
   # A config directory set only in the shell would not reach the daemon.
   extra_env=""
@@ -296,6 +357,8 @@ if [ "$setup_config" -eq 1 ]; then
     fi
   fi
 fi
+
+[ "$pair" -eq 0 ] || pair_device
 
 if [ "$service" -eq 1 ]; then
   if [ "$(uname -s)" = Darwin ]; then install_launchd; else install_systemd; fi
