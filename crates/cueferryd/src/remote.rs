@@ -11,8 +11,8 @@ use crate::hub::Hub;
 use cueferry_core::api::{ApiClient, ApiError};
 use cueferry_core::store::TokenStore;
 use serde_json::{Value, json};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
@@ -21,6 +21,8 @@ pub const POLL_INTERVAL: Duration = Duration::from_secs(3);
 /// The fetch interval while Soloist is the target. Soloist pushes its own state, so the Web API is only a safety net
 /// for noticing another device taking over (which also wakes the poller at once, see `spawn_mux`).
 pub const SOLOIST_POLL_INTERVAL: Duration = Duration::from_secs(15);
+/// How long an accepted shuffle or repeat value is kept over what `GET /me/player` says (Spotify lags behind a change).
+pub const HOLD_SECS: u64 = 10;
 /// The wait after a failed fetch.
 const ERROR_BACKOFF: Duration = Duration::from_secs(10);
 /// The wait after a 429 that says nothing about how long (for example `QUOTA_EXCEEDED`): a probe interval.
@@ -187,16 +189,63 @@ pub fn spawn_mux(
     })
 }
 
+/// Shuffle and repeat values Spotify accepted, kept until Spotify reports them (or `HOLD_SECS` pass). Right after
+/// a change `GET /me/player` still answers with the old value, and nothing would fetch again while nobody watches.
+#[derive(Default)]
+pub struct HeldOptions {
+    shuffle: Option<(bool, Instant)>,
+    repeat: Option<(String, Instant)>,
+}
+
+impl HeldOptions {
+    /// Remember accepted values; a field given as `None` keeps what it held.
+    pub fn note(&mut self, shuffle: Option<bool>, repeat: Option<&str>, now: Instant) {
+        let until = now + Duration::from_secs(HOLD_SECS);
+        if let Some(s) = shuffle {
+            self.shuffle = Some((s, until));
+        }
+        if let Some(r) = repeat {
+            self.repeat = Some((r.to_string(), until));
+        }
+    }
+
+    /// Put the held values into a fetched view. A value that expired or that Spotify now reports is dropped.
+    pub fn apply(&mut self, view: &mut Value, now: Instant) {
+        if let Some((want, until)) = self.shuffle {
+            if now >= until || view["shuffle"].as_bool() == Some(want) {
+                self.shuffle = None;
+            } else {
+                view["shuffle"] = json!(want);
+            }
+        }
+        if let Some((want, until)) = self.repeat.clone() {
+            if now >= until || view["repeat"].as_str() == Some(want.as_str()) {
+                self.repeat = None;
+            } else {
+                view["repeat"] = json!(want);
+            }
+        }
+    }
+}
+
 /// The entry point for requesting a fetch of other devices' state.
 #[derive(Clone)]
 pub struct RemoteHandle {
     notify: Arc<Notify>,
+    held: Arc<Mutex<HeldOptions>>,
 }
 
 impl RemoteHandle {
     /// Fetch right away (right after an operation or a switch of the playback target).
     pub fn refresh(&self) {
         self.notify.notify_one();
+    }
+
+    /// Spotify accepted a shuffle or repeat change: show it even if the next fetch still has the old value.
+    pub fn note_options(&self, shuffle: Option<bool>, repeat: Option<&str>) {
+        if let Ok(mut h) = self.held.lock() {
+            h.note(shuffle, repeat, Instant::now());
+        }
     }
 }
 
@@ -220,8 +269,10 @@ pub fn spawn_poller<S: TokenStore + Send + Sync + 'static>(
     mut soloist_active: watch::Receiver<bool>,
 ) -> (RemoteHandle, JoinHandle<()>) {
     let notify = Arc::new(Notify::new());
+    let held = Arc::new(Mutex::new(HeldOptions::default()));
     let handle = RemoteHandle {
         notify: notify.clone(),
+        held: held.clone(),
     };
     let task = tokio::spawn(async move {
         // The queue is fetched only when the track changes or a refresh is requested (so the Web API quota is saved).
@@ -284,6 +335,9 @@ pub fn spawn_poller<S: TokenStore + Send + Sync + 'static>(
                     }
                     let mut v = remote_view(&p, now_ms());
                     v["queue"] = queue.clone();
+                    if let Ok(mut h) = held.lock() {
+                        h.apply(&mut v, Instant::now());
+                    }
                     let _ = tx.send(Some(v));
                     if let Some(w) = wait {
                         tokio::time::sleep(w).await;
@@ -554,5 +608,60 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(out.snapshot().1, seq);
         task.abort();
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+
+    fn at(secs: u64) -> Instant {
+        // A fixed origin keeps the arithmetic readable.
+        static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        *ORIGIN.get_or_init(Instant::now) + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn a_held_value_replaces_a_stale_one() {
+        let mut h = HeldOptions::default();
+        h.note(Some(true), Some("context"), at(0));
+        let mut v = json!({"shuffle": false, "repeat": "off"});
+        h.apply(&mut v, at(1));
+        assert_eq!(v["shuffle"], true, "shuffle patched");
+        assert_eq!(v["repeat"], "context", "repeat patched");
+    }
+
+    #[test]
+    fn a_held_value_is_dropped_once_spotify_reports_it() {
+        let mut h = HeldOptions::default();
+        h.note(Some(true), None, at(0));
+        let mut v = json!({"shuffle": true, "repeat": "off"});
+        h.apply(&mut v, at(1));
+        // Someone turns shuffle off elsewhere afterwards: that must show.
+        let mut later = json!({"shuffle": false, "repeat": "off"});
+        h.apply(&mut later, at(2));
+        assert_eq!(later["shuffle"], false, "confirmed values are not held");
+    }
+
+    #[test]
+    fn a_held_value_expires() {
+        let mut h = HeldOptions::default();
+        h.note(None, Some("track"), at(0));
+        let mut v = json!({"shuffle": false, "repeat": "off"});
+        h.apply(&mut v, at(HOLD_SECS + 1));
+        assert_eq!(v["repeat"], "off", "expired");
+    }
+
+    #[test]
+    fn a_new_note_for_one_field_keeps_the_other() {
+        let mut h = HeldOptions::default();
+        h.note(Some(true), None, at(0));
+        h.note(None, Some("track"), at(1));
+        let mut v = json!({"shuffle": false, "repeat": "off"});
+        h.apply(&mut v, at(2));
+        assert_eq!(
+            (v["shuffle"].clone(), v["repeat"].clone()),
+            (json!(true), json!("track"))
+        );
     }
 }
