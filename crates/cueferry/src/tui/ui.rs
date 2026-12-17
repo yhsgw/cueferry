@@ -519,7 +519,15 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                 .iter()
                 .map(|d| {
                     let mark = if d.is_active { "*" } else { " " };
-                    let vol = d.volume.map_or(String::new(), |v| format!(" {v}%"));
+                    // The list is a snapshot from when it was fetched. For the playback target, the live volume
+                    // (the same as the playback line) is shown, found by name since the list's mark may lag.
+                    let live = app.view.is_active && d.name == app.view.device_name;
+                    let volume = if live {
+                        Some(app.view.volume)
+                    } else {
+                        d.volume
+                    };
+                    let vol = volume.map_or(String::new(), |v| format!(" {v}%"));
                     let locked = if d.is_restricted {
                         ts!("tui-tag-restricted")
                     } else {
