@@ -69,6 +69,7 @@ cmd-unknown-cause = 원인 불명
 cmd-playlist-collaborative = , 공동 작업
 cmd-playlist-unreadable = , 내용을 읽을 수 없음
 cmd-no-runtime-dir = 오류: XDG_RUNTIME_DIR이 설정되어 있지 않습니다(CUEFERRY_SOCKET으로 소켓을 지정할 수 있습니다)
+cmd-socket-path-too-long = 오류: 소켓 경로가 너무 깁니다({ $path }). 최대 { $max }바이트입니다
 
 ## `cueferry doctor` lines
 
@@ -128,7 +129,7 @@ tui-searching = 검색 중…
 tui-hint-open-spotify = Spotify에서 열기
 tui-opening-spotify = Spotify에서 여는 중…
 tui-open-nothing = Spotify에서 열 수 있는 재생 중인 곡이 없습니다
-tui-open-failed = xdg-open을 실행하지 못해 페이지를 열 수 없습니다
+tui-open-failed = { $program }을 실행하지 못해 페이지를 열 수 없습니다
 tui-search-empty = "{ $query }"에 대한 결과가 없습니다
 tui-search-retry = 검색에 실패했습니다. Enter로 다시 시도
 tui-device-already-active = { $name }은(는) 이미 재생 기기입니다

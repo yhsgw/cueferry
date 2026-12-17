@@ -12,6 +12,7 @@ use app::{App, Cmd, Device, Item, Kind, Link, Playlist};
 use crossterm::event::{Event, EventStream, KeyEventKind};
 use cueferry_i18n::{t, ts};
 use cueferry_proto::client::{Client, Subscriber};
+use cueferry_proto::paths::Os;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -178,24 +179,50 @@ fn spawn_load_cover(socket: &Path, tx: mpsc::Sender<Msg>) {
     });
 }
 
-/// Open a page in the browser with `xdg-open`, without waiting for it. `false` if it cannot be started.
-pub fn open_browser(url: &str) -> bool {
-    match std::process::Command::new("xdg-open")
+/// Run `program url`. With `wait`, also require it to exit successfully within that time.
+fn open_with(program: &str, url: &str, wait: Option<Duration>) -> bool {
+    let spawned = std::process::Command::new(program)
         .arg(url)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        Ok(mut child) => {
-            // Reap it on another thread so no zombie is left.
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-            true
+        .spawn();
+    let Ok(mut child) = spawned else {
+        return false;
+    };
+    let mut ok = true;
+    if let Some(limit) = wait {
+        let deadline = std::time::Instant::now() + limit;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
         }
-        Err(_) => false,
     }
+    // Reap it on another thread so no zombie is left.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    ok
+}
+
+/// Open a page in the browser (`xdg-open`, or `open` on macOS). `false` if that failed.
+///
+/// `open` hands the URL over and exits at once, so its status is checked. `xdg-open` may run for as
+/// long as the browser does, so only its start is.
+pub fn open_browser(url: &str) -> bool {
+    let wait = match Os::CURRENT {
+        Os::MacOs => Some(Duration::from_secs(5)),
+        Os::Linux => None,
+    };
+    open_with(Os::CURRENT.url_opener(), url, wait)
 }
 
 /// Find out what blocks playback: ask the daemon for its status (the same answer `cueferry doctor` uses) and look at the settings.
@@ -366,9 +393,9 @@ fn dispatch(
         Cmd::Diagnose => spawn_diagnose(socket, tx.clone()),
         Cmd::LoadCover => spawn_load_cover(socket, tx.clone()),
         Cmd::OpenUrl(url) => {
-            // `xdg-open` returns at once; if it cannot be started the user is told.
+            // The opener returns at once; if it cannot be started the user is told.
             if !open_browser(&url) {
-                app.message = Some(ts!("tui-open-failed").into());
+                app.message = Some(t!("tui-open-failed", program = Os::CURRENT.url_opener()));
             }
         }
         Cmd::CheckLiked(uri) => spawn_check_liked(socket, uri, tx.clone()),
@@ -691,5 +718,37 @@ mod tests {
             m.contains("保存できませんでした") && m.contains("denied"),
             "{m}"
         );
+    }
+}
+
+#[cfg(test)]
+mod opener_tests {
+    use super::*;
+
+    const LONG: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn a_program_that_cannot_start_is_a_failure() {
+        assert!(!open_with("/nonexistent/opener", "u", None));
+        assert!(!open_with("/nonexistent/opener", "u", Some(LONG)));
+    }
+
+    #[test]
+    fn without_waiting_only_the_start_counts() {
+        assert!(open_with("false", "u", None));
+    }
+
+    #[test]
+    fn when_waiting_the_exit_status_counts() {
+        assert!(open_with("true", "u", Some(LONG)));
+        assert!(!open_with("false", "u", Some(LONG)));
+    }
+
+    #[test]
+    fn a_program_that_does_not_finish_in_time_is_a_failure() {
+        let started = std::time::Instant::now();
+        // The "URL" is the argument of `sleep`.
+        assert!(!open_with("sleep", "5", Some(Duration::from_millis(100))));
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 }

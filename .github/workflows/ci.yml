@@ -23,6 +23,14 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --locked
 
+  # A separate job rather than a matrix: renaming `test` would drop the required check of the `main` ruleset.
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace --locked
+
   secrets:
     runs-on: ubuntu-latest
     steps:

@@ -779,6 +779,7 @@ dependencies = [
  "cueferry-proto",
  "futures-util",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

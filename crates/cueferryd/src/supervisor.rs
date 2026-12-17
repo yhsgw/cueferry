@@ -321,6 +321,15 @@ mod tests {
         sup.stop().await;
     }
 
+    /// Whether a process with this ID exists (`kill -0` works on Linux and macOS alike).
+    fn alive(pid: &str) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
     #[tokio::test]
     async fn stopping_kills_the_child() {
         let dir = tempfile::tempdir().unwrap();
@@ -340,11 +349,10 @@ mod tests {
             .unwrap()
             .trim()
             .to_string();
-        let proc = format!("/proc/{pid}");
-        assert!(std::path::Path::new(&proc).exists());
+        assert!(alive(&pid));
         sup.stop().await;
         assert!(
-            wait_for(|| !std::path::Path::new(&proc).exists()).await,
+            wait_for(|| !alive(&pid)).await,
             "a child process was left behind"
         );
     }
@@ -364,13 +372,13 @@ mod tests {
                 .unwrap_or(false))
             .await
         );
-        let proc = format!(
-            "/proc/{}",
-            std::fs::read_to_string(&pidfile).unwrap().trim()
-        );
+        let pid = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .to_string();
         drop(sup);
         assert!(
-            wait_for(|| !std::path::Path::new(&proc).exists()).await,
+            wait_for(|| !alive(&pid)).await,
             "a child process was left behind"
         );
     }

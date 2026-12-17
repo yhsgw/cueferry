@@ -69,6 +69,7 @@ cmd-unknown-cause = cause inconnue
 cmd-playlist-collaborative = , collaborative
 cmd-playlist-unreadable = , contenu inaccessible
 cmd-no-runtime-dir = Erreur : XDG_RUNTIME_DIR n'est pas défini (vous pouvez indiquer le socket avec CUEFERRY_SOCKET)
+cmd-socket-path-too-long = Erreur : le chemin du socket est trop long ({ $path }) ; la limite est de { $max } octets
 
 ## `cueferry doctor` lines
 
@@ -128,7 +129,7 @@ tui-searching = Recherche en cours…
 tui-hint-open-spotify = Ouvrir dans Spotify
 tui-opening-spotify = Ouverture dans Spotify…
 tui-open-nothing = Rien ne joue qui puisse s'ouvrir dans Spotify
-tui-open-failed = Impossible de lancer xdg-open pour ouvrir la page
+tui-open-failed = Impossible de lancer { $program } pour ouvrir la page
 tui-search-empty = Aucun résultat pour « { $query } »
 tui-search-retry = Échec de la recherche. Entrée pour réessayer
 tui-device-already-active = { $name } est déjà l'appareil de lecture

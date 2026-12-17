@@ -3,6 +3,8 @@
 pub mod daemon;
 pub mod hub;
 pub mod login;
+pub mod media;
+#[cfg(target_os = "linux")]
 pub mod mpris;
 pub mod remote;
 pub mod runtime;

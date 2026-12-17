@@ -1,6 +1,7 @@
 //! `cueferry login`: the browser login flow.
 
 use super::*;
+use cueferry_proto::paths::{self, Os};
 
 /// Login: receive the URL, open the browser, and wait until it completes.
 pub(crate) async fn login(
@@ -19,9 +20,9 @@ pub(crate) async fn login(
         let _ = writeln!(note, "{}", ts!("cmd-login-browser-opened"));
     } else {
         // To keep the Client ID off the screen, the URL is written to a file only the user can read.
-        let dir = std::env::var("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
+        let dir = paths::runtime_base(Os::CURRENT, |k| std::env::var(k).ok());
         match dir
-            .map_err(|_| std::io::Error::other(ts!("cmd-login-no-runtime-dir")))
+            .ok_or_else(|| std::io::Error::other(ts!("cmd-login-no-runtime-dir")))
             .and_then(|d| write_url_file(&d, &url))
         {
             Ok(p) => {

@@ -6,11 +6,14 @@ use cueferry_core::auth::TokenManager;
 use cueferry_core::store::KeyringStore;
 use cueferry_core::token::{TOKEN_ENDPOINT, http_client, unix_now};
 use cueferry_i18n::{t, ts};
+use cueferry_proto::paths::{self, Os};
 use cueferryd::daemon::DaemonHandler;
 use cueferryd::hub::Hub;
 use cueferryd::login::{LoginConfig, LoginController};
 use cueferryd::runtime::{SOCKET_NAME, acquire_lock, bind_socket, own_uid, prepare_runtime_dir};
-use cueferryd::server::{Handler, serve};
+#[cfg(target_os = "linux")]
+use cueferryd::server::Handler;
+use cueferryd::server::serve;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,22 +52,10 @@ impl Drop for SocketGuard {
     }
 }
 
-/// Soloist's data directory (where `ws.addr` and `ws.port` are). It follows Soloist's default resolution order.
+/// Soloist's data directory (where `ws.addr` and `ws.port` are).
 fn soloist_data_dir() -> Result<PathBuf, String> {
-    for var in ["CUEFERRY_SOLOIST_DATA_DIR", "STATE_DIRECTORY"] {
-        if let Ok(x) = std::env::var(var)
-            && !x.is_empty()
-        {
-            return Ok(PathBuf::from(x));
-        }
-    }
-    if let Ok(x) = std::env::var("XDG_DATA_HOME")
-        && !x.is_empty()
-    {
-        return Ok(PathBuf::from(x).join("soloist"));
-    }
-    let home = std::env::var("HOME").map_err(|_| ts!("daemon-start-no-home").to_string())?;
-    Ok(PathBuf::from(home).join(".local/share/soloist"))
+    paths::soloist_data_dir(Os::CURRENT, |k| std::env::var(k).ok())
+        .ok_or_else(|| ts!("daemon-start-no-home").to_string())
 }
 
 /// The Client ID: `CUEFERRY_CLIENT_ID`, otherwise `client_id.txt` in the config directory.
@@ -81,6 +72,7 @@ fn client_id() -> Result<String, String> {
     })
 }
 
+#[cfg(target_os = "linux")]
 /// Start MPRIS. If it is disabled or the connection fails, show the reason and return `None`.
 async fn start_mpris(
     hub: &Arc<Hub>,
@@ -133,10 +125,21 @@ async fn start_mpris(
 
 async fn run() -> Result<(), String> {
     let client_id = client_id()?;
-    let runtime_base = std::env::var("XDG_RUNTIME_DIR")
-        .map_err(|_| ts!("cmd-login-no-runtime-dir").to_string())?;
-    let dir =
-        prepare_runtime_dir(std::path::Path::new(&runtime_base)).map_err(|e| e.to_string())?;
+    let runtime_base = paths::runtime_base(Os::CURRENT, |k| std::env::var(k).ok()).ok_or_else(
+        || match Os::CURRENT {
+            Os::Linux => ts!("cmd-login-no-runtime-dir").to_string(),
+            Os::MacOs => ts!("daemon-start-no-home").to_string(),
+        },
+    )?;
+    let dir = prepare_runtime_dir(&runtime_base).map_err(|e| e.to_string())?;
+    let socket = dir.join(SOCKET_NAME);
+    if paths::socket_path_too_long(Os::CURRENT, &socket) {
+        return Err(t!(
+            "cmd-socket-path-too-long",
+            path = socket.display(),
+            max = Os::CURRENT.max_socket_path()
+        ));
+    }
     let lock = acquire_lock(&dir).map_err(|e| e.to_string())?;
     let listener = bind_socket(&dir, &lock).map_err(|e| e.to_string())?;
     // Whichever path returns, remove the socket file.
@@ -229,7 +232,9 @@ async fn run() -> Result<(), String> {
     let handler = Arc::new(handler);
 
     // MPRIS (media keys and so on). It is an extra, so `cueferryd` keeps running even if it is unavailable. `CUEFERRY_MPRIS=0` disables it.
+    #[cfg(target_os = "linux")]
     let _mpris = start_mpris(&hub, &handler).await;
+    #[cfg(target_os = "linux")]
     if _mpris.is_some() {
         baseline.store(1, std::sync::atomic::Ordering::Relaxed);
     }

@@ -1,5 +1,7 @@
 //! Integration tests for MPRIS. They use a real session bus (skipped where there is no bus).
 
+#![cfg(target_os = "linux")]
+
 use cueferryd::hub::Hub;
 use cueferryd::mpris::{self, Call};
 use futures_util::StreamExt;

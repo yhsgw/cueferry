@@ -68,6 +68,7 @@ cmd-unknown-cause = 原因不明
 cmd-playlist-collaborative = , 共同編集
 cmd-playlist-unreadable = , 中身は読めません
 cmd-no-runtime-dir = エラー: XDG_RUNTIME_DIR が未設定です(CUEFERRY_SOCKET でソケットを指定できます)
+cmd-socket-path-too-long = エラー: ソケットのパスが長すぎます({ $path })。上限は { $max } バイトです
 
 ## `cueferry doctor` lines
 
@@ -127,7 +128,7 @@ tui-searching = 検索中…
 tui-hint-open-spotify = Spotify で開く
 tui-opening-spotify = Spotify で開いています…
 tui-open-nothing = Spotify で開ける再生中の曲がありません
-tui-open-failed = xdg-open を起動できず、ページを開けませんでした
+tui-open-failed = { $program } を起動できず、ページを開けませんでした
 tui-search-empty = 「{ $query }」の結果はありません
 tui-search-retry = 検索に失敗しました。Enter で再試行
 tui-device-already-active = { $name } は、すでに再生先です

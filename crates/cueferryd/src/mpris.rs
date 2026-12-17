@@ -13,24 +13,17 @@ use crate::hub::Hub;
 use cueferry_i18n::t;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value as ZValue};
 use zbus::{fdo, interface};
 
+pub use crate::media::Call;
+
 /// The default bus name.
 pub const BUS_NAME: &str = "org.mpris.MediaPlayer2.cueferry";
 const OBJECT_PATH: &str = "/org/mpris/MediaPlayer2";
 const NO_TRACK: &str = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
-
-/// Running an operation (an IPC method name such as `playback.play`, and its parameters). A failure is a description string.
-pub type Call = Arc<
-    dyn Fn(&'static str, Value) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>>
-        + Send
-        + Sync,
->;
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
