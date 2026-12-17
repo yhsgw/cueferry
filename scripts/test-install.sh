@@ -227,6 +227,96 @@ check "mac loaded but stopped: no restart note" bash -c '! grep -q "is running" 
 XDG_CONFIG_HOME=/x/cfg mac_run "$h" --service --restart >/dev/null
 check "mac: XDG_CONFIG_HOME is passed on" grep -q '<string>/x/cfg</string>' "$plist"
 
+# 3g. The device name: cueferry-<host name>, so several machines on one network do not collide.
+# The host name comes from a fake `hostname` and `scutil` (a file each; no file means the command fails).
+host_dir="$tmp/host-bin"
+mkdir -p "$host_dir"
+printf '#!/usr/bin/env bash\n[ -f "%s/hn" ] && cat "%s/hn" || exit 1\n' "$tmp" "$tmp" > "$host_dir/hostname"
+printf '#!/usr/bin/env bash\n[ -f "%s/lhn" ] && cat "%s/lhn" || exit 1\n' "$tmp" "$tmp" > "$host_dir/scutil"
+chmod +x "$host_dir/hostname" "$host_dir/scutil"
+set_hn() { printf '%s\n' "$1" > "$tmp/hn"; }
+set_lhn() { printf '%s\n' "$1" > "$tmp/lhn"; }
+rm -f "$tmp/hn" "$tmp/lhn"
+mac_run() { # mac_run <home> <args...> (the fake host name commands come first)
+  local h=$1; shift
+  : > "$tmp/launchctl-calls"
+  HOME="$h" PATH="$host_dir:$tmp/os-Darwin:$fake:$real_path" scripts/install.sh "$@" 2>&1
+}
+lin_run() { # lin_run <home> <args...>
+  local h=$1; shift
+  echo inactive > "$state"
+  HOME="$h" PATH="$host_dir:$fake:$PATH" scripts/install.sh "$@" 2>&1
+}
+lin_name() { sed -n 's/^Environment=CUEFERRY_SOLOIST_NAME=//p' "$1/.config/systemd/user/cueferryd.service.d/name.conf"; }
+mac_name() { sed -n '/<key>CUEFERRY_SOLOIST_NAME<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$1/Library/LaunchAgents/$label.plist"; }
+
+# Linux
+h="$tmp/n-lin1"; mkdir -p "$h"; set_hn "My-Laptop"
+out=$(lin_run "$h" --service)
+check "name linux: cueferry-<lowercased host>" [ "$(lin_name "$h")" = cueferry-my-laptop ]
+check "name linux: the name is shown" grep -q 'device name: cueferry-my-laptop' <<<"$out"
+check "name linux: hints at pairing" grep -q 'soloist -n cueferry-my-laptop --pair' <<<"$out"
+set_hn "other"; lin_run "$h" --service >/dev/null
+check "name linux: a reinstall keeps the chosen name" [ "$(lin_name "$h")" = cueferry-my-laptop ]
+lin_run "$h" --service --name desk >/dev/null
+check "name linux: --name changes it" [ "$(lin_name "$h")" = desk ]
+printf '[Service]\nEnvironment=CUEFERRY_SOLOIST_NAME=cueferry-soloist\n' > "$h/.config/systemd/user/cueferryd.service.d/name.conf"
+lin_run "$h" --service >/dev/null
+check "name linux: the old default is replaced" [ "$(lin_name "$h")" = cueferry-other ]
+
+h="$tmp/n-lin2"; mkdir -p "$h"; set_hn "Dev Box_01"
+lin_run "$h" --service >/dev/null
+check "name linux: spaces and symbols become hyphens" [ "$(lin_name "$h")" = cueferry-dev-box-01 ]
+h="$tmp/n-lin3"; mkdir -p "$h"; set_hn "ホスト"
+lin_run "$h" --service >/dev/null
+check "name linux: a host name with no ASCII falls back" [ "$(lin_name "$h")" = cueferry-soloist ]
+h="$tmp/n-lin4"; mkdir -p "$h"; rm -f "$tmp/hn"
+lin_run "$h" --service >/dev/null
+check "name linux: no host name falls back" [ "$(lin_name "$h")" = cueferry-soloist ]
+h="$tmp/n-lin5"; mkdir -p "$h"; set_hn "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+lin_run "$h" --service >/dev/null
+long_name=$(lin_name "$h")
+check "name linux: at most 32 characters, not empty" bash -c '[ "${#1}" -gt 8 ] && [ "${#1}" -le 32 ]' _ "$long_name"
+set_hn "aaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbb"; h="$tmp/n-lin5b"; mkdir -p "$h"
+lin_run "$h" --service >/dev/null
+check "name linux: no trailing hyphen after cutting" bash -c '[ "${1%-}" = "$1" ] && [ "$1" = cueferry-aaaaaaaaaaaaaaaaaaaaaa ]' _ "$(lin_name "$h")"
+h="$tmp/n-lin6"; mkdir -p "$h"
+out=$(lin_run "$h" --service --dry-run --name desk)
+check "name linux: dry-run writes nothing" [ ! -e "$h/.config" ]
+check "name linux: dry-run names the drop-in" grep -q 'cueferryd.service.d/name.conf' <<<"$out"
+
+for bad in "a b" "-x" "a_b" "" "$(printf 'a%.0s' $(seq 1 33))"; do
+  lin_run "$tmp/n-bad" --service --dry-run --name "$bad" >/dev/null; code=$?
+  check "name: '$bad' is rejected (exit 2)" [ "$code" -eq 2 ]
+done
+lin_run "$tmp/n-bad" --dry-run --name desk >/dev/null; code=$?
+check "name: --name needs --service" [ "$code" -eq 2 ]
+lin_run "$tmp/n-bad" --service --dry-run --name >/dev/null; code=$?
+check "name: --name needs a value" [ "$code" -eq 2 ]
+
+# macOS: LocalHostName first, then hostname -s
+h="$tmp/n-mac1"; mkdir -p "$h"; rm -f "$mac_state" "$tmp/hn"; set_lhn "Yohei-MacBook"
+out=$(mac_run "$h" --service)
+check "name mac: from LocalHostName" [ "$(mac_name "$h")" = cueferry-yohei-macbook ]
+check "name mac: the name is shown" grep -q 'device name: cueferry-yohei-macbook' <<<"$out"
+check "name mac: no placeholder left" bash -c '! grep -q "@[A-Z_]*@" "$0"' "$h/Library/LaunchAgents/$label.plist"
+set_lhn "Other"; mac_run "$h" --service >/dev/null
+check "name mac: a reinstall keeps the chosen name" [ "$(mac_name "$h")" = cueferry-yohei-macbook ]
+mac_run "$h" --service --name studio >/dev/null
+check "name mac: --name changes it" [ "$(mac_name "$h")" = studio ]
+sed 's/<string>studio<\/string>/<string>cueferry-soloist<\/string>/' "$h/Library/LaunchAgents/$label.plist" > "$tmp/p" \
+  && cp "$tmp/p" "$h/Library/LaunchAgents/$label.plist"
+mac_run "$h" --service >/dev/null
+check "name mac: the old default is replaced" [ "$(mac_name "$h")" = cueferry-other ]
+
+h="$tmp/n-mac2"; mkdir -p "$h"; rm -f "$mac_state" "$tmp/lhn"; set_hn "Foo"
+mac_run "$h" --service >/dev/null
+check "name mac: falls back to hostname -s" [ "$(mac_name "$h")" = cueferry-foo ]
+h="$tmp/n-mac3"; mkdir -p "$h"; rm -f "$mac_state" "$tmp/lhn" "$tmp/hn"
+mac_run "$h" --service >/dev/null
+check "name mac: no host name falls back" [ "$(mac_name "$h")" = cueferry-soloist ]
+rm -f "$tmp/hn" "$tmp/lhn"
+
 # 4. An invalid argument fails.
 scripts/install.sh --nope >/dev/null 2>&1
 check "invalid argument exits non-zero" [ "$?" -ne 0 ]

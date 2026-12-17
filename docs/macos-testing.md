@@ -22,6 +22,13 @@ git rev-parse --short HEAD      # include this in your report
 
 - **Client ID and redirect URI**: as in the README (`~/.config/cueferry/client_id.txt`, `http://127.0.0.1:8888/callback`).
 - **Soloist**: get the `osx_arm64` build from [Spotify's download page](https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates) and put it at `~/.local/bin/soloist` or `/usr/local/bin/soloist`. Then store the API key and pair, as in the README.
+- **Device name**: `scripts/install.sh --service` names the device `cueferry-<host name>` and prints it; `--name NAME` sets another one. Pair with that name, and stop the daemon first, because Soloist refuses to run twice on the same data directory:
+  ```
+  launchctl bootout gui/$(id -u)/io.github.yhsgw.cueferryd
+  soloist -n <the name> --pair
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.yhsgw.cueferryd.plist
+  ```
+  Your user ID is not always 501 (`id -u` shows it). Use `$(id -u)` as above rather than a number.
 - **Install**: `scripts/install.sh --setup-config --service`. This writes `~/Library/LaunchAgents/io.github.yhsgw.cueferryd.plist` and starts the daemon.
 - **Log in**: `cueferry login`, then `cueferry doctor`.
 

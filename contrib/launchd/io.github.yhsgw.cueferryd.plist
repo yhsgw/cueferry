@@ -17,7 +17,7 @@
     <key>CUEFERRY_SOLOIST_BIN</key>
     <string>@SOLOIST@</string>
     <key>CUEFERRY_SOLOIST_NAME</key>
-    <string>cueferry-soloist</string>
+    <string>@NAME@</string>
     <key>PATH</key>
     <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
 @EXTRA_ENV@

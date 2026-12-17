@@ -5,15 +5,16 @@
 #   scripts/install.sh --service            + install and enable the service (systemd user unit; LaunchAgent on macOS)
 #   scripts/install.sh --service --restart  + restart a running cueferryd (playback pauses briefly)
 #   scripts/install.sh --soloist /path      + set the Soloist path in the service (needs --service)
+#   scripts/install.sh --name NAME          + set the Spotify device name (default: cueferry-<host name>; needs --service)
 #   scripts/install.sh --setup-config       + ask for the Client ID and save it (mode 600) if there is none
 #   scripts/install.sh --dry-run            only print what would run; change nothing
 set -eu
 
 usage() {
-  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
 }
 
-service=0 restart=0 dry=0 setup_config=0 soloist=""
+service=0 restart=0 dry=0 setup_config=0 soloist="" name="" name_given=0
 while [ $# -gt 0 ]; do
   case $1 in
     --service) service=1 ;;
@@ -23,6 +24,9 @@ while [ $# -gt 0 ]; do
     --soloist)
       [ $# -ge 2 ] || { echo "error: --soloist needs a path" >&2; exit 2; }
       soloist=$2; shift ;;
+    --name)
+      [ $# -ge 2 ] || { echo "error: --name needs a device name" >&2; exit 2; }
+      name=$2; name_given=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -45,6 +49,14 @@ if [ -n "$soloist" ]; then
       *[[:space:]\"\'\\\$%]*) echo "error: --soloist path contains an unsupported character" >&2; exit 2 ;;
     esac
   fi
+fi
+if [ "$name_given" -eq 1 ]; then
+  [ "$service" -eq 1 ] || { echo "error: --name must be used with --service" >&2; exit 2; }
+  # It is written into the service definition and passed to `soloist -n`, so keep it plain.
+  case $name in
+    ""|-*|*[!A-Za-z0-9-]*) echo "error: --name must be letters, digits and hyphens, and not start with a hyphen" >&2; exit 2 ;;
+  esac
+  [ "${#name}" -le 32 ] || { echo "error: --name must be at most 32 characters" >&2; exit 2; }
 fi
 [ "$restart" -eq 0 ] || [ "$service" -eq 1 ] || { echo "error: --restart must be used with --service" >&2; exit 2; }
 
@@ -69,6 +81,29 @@ fi
 run cargo install --path crates/cueferryd --locked
 run cargo install --path crates/cueferry --locked
 
+# The default device name: cueferry-<host name>, so that several machines on one network differ.
+# Letters are lowercased, anything else becomes a hyphen, and the whole name is at most 32 characters.
+default_device_name() {
+  local host=""
+  if [ "$(uname -s)" = Darwin ] && command -v scutil >/dev/null 2>&1; then
+    host=$(scutil --get LocalHostName 2>/dev/null || true)
+  fi
+  [ -n "$host" ] || host=$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)
+  host=$(printf '%s' "$host" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -c 'a-z0-9' '-' | LC_ALL=C tr -s '-' | cut -c1-23 | sed -e 's/^-*//' -e 's/-*$//')
+  if [ -n "$host" ]; then echo "cueferry-$host"; else echo "cueferry-soloist"; fi
+}
+
+# Pick the name: --name, else the one already installed (unless it is the old default), else the default.
+choose_device_name() { # choose_device_name <name already installed, or empty>
+  if [ "$name_given" -eq 1 ]; then return 0; fi
+  if [ -n "$1" ] && [ "$1" != cueferry-soloist ]; then name=$1; else name=$(default_device_name); fi
+}
+
+report_device_name() {
+  echo "device name: $name"
+  echo "  If you change it, pair again so that Spotify shows it:  soloist -n $name --pair"
+}
+
 install_systemd() {
   command -v systemctl >/dev/null 2>&1 || { echo "error: systemctl not found" >&2; exit 1; }
   unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
@@ -88,6 +123,16 @@ install_systemd() {
     if [ "$dry" -eq 0 ]; then
       printf '[Service]\nEnvironment=CUEFERRY_SOLOIST_BIN=%s\n' "$soloist" > "$dropin"
     fi
+  fi
+
+  dropin_name="$unit_dir/cueferryd.service.d/name.conf"
+  installed_name=""
+  [ ! -f "$dropin_name" ] || installed_name=$(sed -n 's/^Environment=CUEFERRY_SOLOIST_NAME=//p' "$dropin_name")
+  choose_device_name "$installed_name"
+  run mkdir -p "$unit_dir/cueferryd.service.d"
+  echo "+ write $dropin_name"
+  if [ "$dry" -eq 0 ]; then
+    printf '[Service]\nEnvironment=CUEFERRY_SOLOIST_NAME=%s\n' "$name" > "$dropin_name"
   fi
 
   # Check before enabling: `enable --now` starts a stopped service with the new binary,
@@ -113,13 +158,14 @@ xml_escape() {
   printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
 }
 
-# Fill contrib/launchd/*.plist. Uses $daemon, $soloist_xml, $log and $extra_env (all already escaped).
+# Fill contrib/launchd/*.plist. Uses $daemon, $soloist_xml, $name, $log and $extra_env ($name is plain letters, digits and hyphens; the rest is escaped).
 render_plist() {
   local line
   while IFS= read -r line; do
     case $line in
       *@DAEMON@*) printf '%s\n' "${line%%@DAEMON@*}$daemon${line#*@DAEMON@}" ;;
       *@SOLOIST@*) printf '%s\n' "${line%%@SOLOIST@*}$soloist_xml${line#*@SOLOIST@}" ;;
+      *@NAME@*) printf '%s\n' "${line%%@NAME@*}$name${line#*@NAME@}" ;;
       *@LOG@*) printf '%s\n' "${line%%@LOG@*}$log${line#*@LOG@}" ;;
       @EXTRA_ENV@) [ -z "$extra_env" ] || printf '%s\n' "$extra_env" ;;
       *) printf '%s\n' "$line" ;;
@@ -162,6 +208,12 @@ install_launchd() {
     [ -x "$found" ] || found=$(command -v soloist || echo "$found")
     soloist_xml=$(xml_escape "$found")
   fi
+
+  installed_name=""
+  if [ -f "$plist" ]; then
+    installed_name=$(sed -n '/<key>CUEFERRY_SOLOIST_NAME<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$plist")
+  fi
+  choose_device_name "$installed_name"
 
   # A config directory set only in the shell would not reach the daemon.
   extra_env=""
@@ -238,6 +290,7 @@ fi
 
 if [ "$service" -eq 1 ]; then
   if [ "$(uname -s)" = Darwin ]; then install_launchd; else install_systemd; fi
+  report_device_name
 fi
 
 case ":$PATH:" in
