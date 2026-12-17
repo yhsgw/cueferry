@@ -69,6 +69,7 @@ cmd-unknown-cause = unbekannte Ursache
 cmd-playlist-collaborative = , gemeinsam
 cmd-playlist-unreadable = , Inhalt nicht abrufbar
 cmd-no-runtime-dir = Fehler: XDG_RUNTIME_DIR ist nicht gesetzt (den Socket kannst du mit CUEFERRY_SOCKET angeben)
+cmd-socket-path-too-long = Fehler: Der Socket-Pfad ist zu lang ({ $path }); das Limit ist { $max } Byte
 
 ## `cueferry doctor` lines
 
@@ -128,7 +129,7 @@ tui-searching = Suche läuft…
 tui-hint-open-spotify = In Spotify öffnen
 tui-opening-spotify = Wird in Spotify geöffnet…
 tui-open-nothing = Es läuft nichts, was sich in Spotify öffnen ließe
-tui-open-failed = xdg-open konnte nicht gestartet werden, die Seite wurde nicht geöffnet
+tui-open-failed = { $program } konnte nicht gestartet werden, die Seite wurde nicht geöffnet
 tui-search-empty = Keine Ergebnisse für „{ $query }“
 tui-search-retry = Suche fehlgeschlagen. Enter zum Wiederholen
 tui-device-already-active = { $name } ist bereits das Wiedergabegerät
@@ -219,7 +220,7 @@ tui-kind-hint = { "  " }Mit [ ] wechselst du die Art
 tui-banner-disconnected = [Getrennt] Verbindung zu cueferryd nicht möglich. Die Anzeige ist möglicherweise veraltet{ " " }
 tui-banner-no-backend = [Soloist nicht verbunden]{ " " }
 tui-guide-daemon-down = cueferryd läuft nicht.
-tui-guide-daemon-down-next = Als Nächstes: systemctl --user start cueferryd (README: Running as a service)
+tui-guide-daemon-down-next = Als Nächstes: { $command } (README: Running as a service)
 tui-guide-client-id = Es ist keine Client-ID gesetzt.
 tui-guide-client-id-next = Als Nächstes: in ~/.config/cueferry/client_id.txt (Modus 600) speichern oder CUEFERRY_CLIENT_ID setzen
 tui-guide-login = Du bist nicht bei Spotify angemeldet.
@@ -231,7 +232,7 @@ tui-guide-scopes-next = Als Nächstes: `cueferry login` erneut ausführen und im
 tui-guide-soloist-expired = Der Soloist-Build ist abgelaufen.
 tui-guide-soloist-expired-next = Als Nächstes: neuen Soloist-Build installieren und cueferryd neu starten
 tui-guide-soloist-crashed = Soloist wurde beendet und startet neu.
-tui-guide-soloist-crashed-next = Als Nächstes: `journalctl --user -u cueferryd` ansehen oder `cueferry doctor` ausführen
+tui-guide-soloist-crashed-next = Als Nächstes: `{ $command }` ansehen oder `cueferry doctor` ausführen
 tui-guide-backend = Soloist ist nicht verbunden.
 tui-guide-backend-next = Als Nächstes: `cueferry doctor` ausführen; Soloist muss installiert und gekoppelt sein (README, Schritte 2-4)
 
@@ -477,3 +478,6 @@ help-album-tracks--offset = Start-Offset.
 help-library-albums--offset = Start-Offset.
 help-playlist-delete--yes = Bestätige den Vorgang.
 help-library-remove--yes = Bestätige den Vorgang.
+daemon-media-key-not-target = cueferryd: Eine Medientaste wurde ignoriert, weil dieser Mac nicht das Wiedergabeziel ist
+daemon-log-nowplaying-started = cueferryd: Now Playing und Medientasten gestartet
+daemon-log-nowplaying-disabled = cueferryd: Now Playing und Medientasten sind deaktiviert (CUEFERRY_NOW_PLAYING)

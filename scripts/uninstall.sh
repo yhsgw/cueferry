@@ -53,22 +53,43 @@ if [ "$purge" -eq 1 ] && [ "$yes" -eq 0 ] && [ "$dry" -eq 0 ]; then
 fi
 
 # Log out first: the daemon holds the tokens, so it has to be running.
-if [ "$purge" -eq 1 ] && command -v cueferry >/dev/null 2>&1; then
-  try cueferry logout
+logout_failed=0
+if [ "$purge" -eq 1 ]; then
+  if command -v cueferry >/dev/null 2>&1; then
+    echo "+ cueferry logout"
+    [ "$dry" -eq 1 ] || cueferry logout || logout_failed=1
+  else
+    logout_failed=1
+  fi
 fi
 
-if command -v systemctl >/dev/null 2>&1; then
-  try systemctl --user disable --now cueferryd
-fi
+mac=0
+[ "$(uname -s)" != Darwin ] || mac=1
 
-run rm -f "$unit_dir/cueferryd.service" "$unit_dir/cueferryd.service.d/soloist.conf"
-[ -d "$unit_dir/cueferryd.service.d" ] && try rmdir "$unit_dir/cueferryd.service.d"
-if command -v systemctl >/dev/null 2>&1; then
-  try systemctl --user daemon-reload
-fi
+if [ "$mac" -eq 1 ]; then
+  label=io.github.yhsgw.cueferryd
+  plist="$HOME/Library/LaunchAgents/$label.plist"
+  if command -v launchctl >/dev/null 2>&1; then
+    try launchctl bootout "gui/$(id -u)/$label"
+  fi
+  run rm -f "$plist"
+  if [ -f "$plist.bak" ]; then
+    echo "note: kept $plist.bak (your earlier agent); delete it if you do not need it."
+  fi
+else
+  if command -v systemctl >/dev/null 2>&1; then
+    try systemctl --user disable --now cueferryd
+  fi
 
-if [ -f "$unit_dir/cueferryd.service.bak" ]; then
-  echo "note: kept $unit_dir/cueferryd.service.bak (your earlier unit); delete it if you do not need it."
+  run rm -f "$unit_dir/cueferryd.service" "$unit_dir/cueferryd.service.d/soloist.conf"
+  [ -d "$unit_dir/cueferryd.service.d" ] && try rmdir "$unit_dir/cueferryd.service.d"
+  if command -v systemctl >/dev/null 2>&1; then
+    try systemctl --user daemon-reload
+  fi
+
+  if [ -f "$unit_dir/cueferryd.service.bak" ]; then
+    echo "note: kept $unit_dir/cueferryd.service.bak (your earlier unit); delete it if you do not need it."
+  fi
 fi
 
 if command -v cargo >/dev/null 2>&1; then
@@ -79,8 +100,16 @@ fi
 
 if [ "$purge" -eq 1 ]; then
   run rm -rf "$cfg_dir"
+  if [ "$mac" -eq 1 ]; then
+    run rm -rf "$HOME/Library/Logs/cueferry" "$HOME/Library/Caches/cueferry"
+  fi
 else
   echo "note: kept your login and settings ($cfg_dir). Run again with --purge to delete them."
 fi
 
+if [ "$logout_failed" -eq 1 ]; then
+  echo "warning: could not log out, so the tokens may still be stored." >&2
+  echo "  Delete the 'cueferry' entry from your keyring (Keychain Access on macOS)." >&2
+  exit 1
+fi
 echo "Done."

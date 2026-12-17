@@ -466,10 +466,15 @@ async fn login_fails_fast_when_the_daemon_forgot_the_attempt() {
         .await;
     });
     let started = std::time::Instant::now();
-    let o = cueferry(&dir.join(SOCKET_NAME), &["login"]).await;
+    // The opener "succeeds", so no URL file is needed and the runtime directory of this machine plays no part.
+    let o = cueferry_with_opener(&dir.join(SOCKET_NAME), &["login"], Box::new(|_| true)).await;
     task.abort();
-    // The opener always returns false, so the URL file is written. Even with XDG_RUNTIME_DIR unset, it fails on idle.
     assert_ne!(o.code, 0);
+    assert!(
+        o.stderr.contains("login attempt was lost"),
+        "stderr: {}",
+        o.stderr
+    );
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 

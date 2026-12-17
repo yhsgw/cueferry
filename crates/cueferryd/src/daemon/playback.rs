@@ -378,6 +378,32 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         hub.is_some_and(|h| h.snapshot().2["is_active"].as_bool() == Some(true))
     }
 
+    /// A media key (Now Playing): a Soloist operation only. Unlike `playback.*`, it is never sent to another device, even if
+    /// the playback target moved after the key was accepted. Skips wait for a running `playback.skip_to`, and the target
+    /// is checked again after that wait.
+    pub async fn soloist_media_key(&self, method: &str) -> Result<(), String> {
+        let command = match method {
+            "playback.play" => "play",
+            "playback.pause" => "pause",
+            "playback.next" => "skip_next",
+            "playback.prev" => "skip_prev",
+            _ => return Err(format!("unsupported media key operation: {method}")),
+        };
+        let _one_at_a_time = match command {
+            "skip_next" | "skip_prev" => Some(self.skip_lock.lock().await),
+            _ => None,
+        };
+        if let Some(r) = &self.remote {
+            let (_, _, soloist) = r.soloist_hub.snapshot();
+            if soloist["is_active"].as_bool() != Some(true) {
+                return Err(ts!("daemon-media-key-not-target").to_string());
+            }
+        }
+        self.backend_cmd(command, json!({}))
+            .await
+            .map_err(|(_, msg)| msg)
+    }
+
     pub(super) async fn backend_cmd(
         &self,
         command: &str,

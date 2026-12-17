@@ -328,7 +328,21 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 self.queue_add(uri).await
             }
             "device.list" => {
-                let devices = self.api()?.devices().await.map_err(map_api_error)?;
+                let mut devices = self.api()?.devices().await.map_err(map_api_error)?;
+                // Spotify's list can lag behind. This Mac's Soloist, when it is the target, knows its own volume:
+                // show the same value as the playback line. Other devices keep the listed one.
+                if let Some(hub) = &self.hub {
+                    let (_, _, st) = hub.snapshot();
+                    if st["control"] == "soloist"
+                        && st["is_active"].as_bool() == Some(true)
+                        && let (Some(name), Some(vol)) =
+                            (st["device_name"].as_str(), st["volume"].as_u64())
+                    {
+                        for d in devices.iter_mut().filter(|d| d.name == name) {
+                            d.volume_percent = Some(vol.min(100) as u8);
+                        }
+                    }
+                }
                 Ok(json!({"devices": devices}))
             }
             "playback.play" => self.playback_play(p).await,

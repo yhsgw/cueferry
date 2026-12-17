@@ -24,7 +24,15 @@ for tool in cargo systemctl cueferry; do
   printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n' "$tool" "$calls" > "$fake/$tool"
   chmod +x "$fake/$tool"
 done
-export PATH="$fake:$PATH"
+for os in Linux Darwin; do
+  mkdir -p "$tmp/os-$os"
+  printf '#!/usr/bin/env bash\necho %s\n' "$os" > "$tmp/os-$os/uname"
+  chmod +x "$tmp/os-$os/uname"
+done
+printf '#!/usr/bin/env bash\necho "launchctl $*" >> "%s"\n' "$calls" > "$fake/launchctl"
+chmod +x "$fake/launchctl"
+real_path=$PATH
+export PATH="$tmp/os-Linux:$fake:$PATH"
 
 setup() { # an installed state: unit, drop-in, backup, and a config directory
   rm -rf "$HOME" "$calls"
@@ -94,6 +102,37 @@ echo unit > "$tmp/xdg/systemd/user/cueferryd.service"
 XDG_CONFIG_HOME="$tmp/xdg" scripts/uninstall.sh --purge --yes >/dev/null 2>&1
 check "xdg: unit removed" [ ! -e "$tmp/xdg/systemd/user/cueferryd.service" ]
 check "xdg: config removed" [ ! -e "$tmp/xdg/cueferry" ]
+
+# 7b. macOS: unload the agent and remove its plist; --purge also removes the logs and the runtime directory.
+label=io.github.yhsgw.cueferryd
+agents="$HOME/Library/LaunchAgents"
+mac_setup() {
+  setup
+  mkdir -p "$agents" "$HOME/Library/Logs/cueferry" "$HOME/Library/Caches/cueferry"
+  echo plist > "$agents/$label.plist"
+}
+mac() { PATH="$tmp/os-Darwin:$fake:$real_path" scripts/uninstall.sh "$@" 2>&1; }
+
+mac_setup
+out=$(mac); code=$?
+check "mac: exit 0" [ "$code" -eq 0 ]
+check "mac: agent unloaded" ran 'launchctl bootout'
+check "mac: plist removed" [ ! -e "$agents/$label.plist" ]
+check "mac: no systemctl" bash -c '! grep -q systemctl "$0"' "$calls"
+check "mac: config and logs kept" [ -f "$cfg/lang" -a -d "$HOME/Library/Logs/cueferry" ]
+
+mac_setup
+mac --purge --yes >/dev/null
+check "mac purge: logs removed" [ ! -e "$HOME/Library/Logs/cueferry" ]
+check "mac purge: runtime directory removed" [ ! -e "$HOME/Library/Caches/cueferry" ]
+
+# 7c. A logout that fails is reported: the tokens may still be stored.
+setup
+printf '#!/usr/bin/env bash\nexit 1\n' > "$fake/cueferry"
+out=$(scripts/uninstall.sh --purge --yes 2>&1); code=$?
+check "failed logout: non-zero exit" [ "$code" -ne 0 ]
+check "failed logout: says the tokens may remain" grep -q 'tokens may still be stored' <<<"$out"
+check "failed logout: still uninstalls" [ ! -e "$unit_dir/cueferryd.service" ]
 
 # 8. Bad arguments.
 scripts/uninstall.sh --nope >/dev/null 2>&1

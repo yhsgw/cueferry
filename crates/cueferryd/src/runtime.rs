@@ -39,11 +39,9 @@ impl std::fmt::Display for StartError {
 
 impl std::error::Error for StartError {}
 
-/// This process's effective UID. If it cannot be obtained, return a value that allows no connection.
+/// This process's effective UID.
 pub fn own_uid() -> u32 {
-    std::fs::metadata("/proc/self")
-        .map(|m| m.uid())
-        .unwrap_or(u32::MAX)
+    rustix::process::geteuid().as_raw()
 }
 
 /// Whether the peer's UID is the same as this process's.

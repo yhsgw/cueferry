@@ -1,6 +1,7 @@
 use super::*;
 use crate::tui::app::{Cmd, Item};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use cueferry_proto::paths::Os;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serde_json::json;
@@ -514,6 +515,50 @@ fn the_tab_bar_has_a_devices_tab() {
 }
 
 #[test]
+fn the_active_device_shows_the_live_volume_not_the_one_in_the_list() {
+    // The list is a snapshot from when the tab was opened; the playback line follows the live state (volume 40).
+    let mut a = app();
+    a.tab = Tab::Devices;
+    a.on_devices(vec![
+        dev("cueferry-soloist", true, false),
+        dev("Room", false, false),
+    ]);
+    let s = render(&a, 100, 20);
+    let line = |n: &str| {
+        s.lines()
+            .find(|l| l.contains(n) && l.contains("(Speaker)"))
+            .unwrap()
+            .to_string()
+    };
+    assert!(line("cueferry-soloist").contains(" 40%"), "{s}");
+    assert!(!line("cueferry-soloist").contains("24%"), "{s}");
+    assert!(
+        line("Room").contains(" 24%"),
+        "other devices keep the listed volume: {s}"
+    );
+
+    // The list's mark may lag behind the state: the device is found by name.
+    a.on_devices(vec![
+        dev("cueferry-soloist", false, false),
+        dev("Room", true, false),
+    ]);
+    let s = render(&a, 100, 20);
+    assert!(line("cueferry-soloist").contains(" 40%"), "{s}");
+}
+
+#[test]
+fn when_this_state_is_not_an_active_device_the_list_volume_is_used() {
+    let mut st = state();
+    st["is_active"] = json!(false);
+    let mut a = app();
+    a.set_state(&st);
+    a.tab = Tab::Devices;
+    a.on_devices(vec![dev("cueferry-soloist", false, false)]);
+    let s = render(&a, 100, 20);
+    assert!(s.contains("cueferry-soloist (Speaker) 24%"), "{s}");
+}
+
+#[test]
 fn the_devices_tab_lists_devices_marks_the_active_one_and_the_locked_ones() {
     let mut a = app();
     a.tab = Tab::Devices;
@@ -530,7 +575,7 @@ fn the_devices_tab_lists_devices_marks_the_active_one_and_the_locked_ones() {
             .to_string()
     };
     assert!(
-        line("cueferry-soloist").contains("* cueferry-soloist (Speaker) 24%"),
+        line("cueferry-soloist").contains("* cueferry-soloist (Speaker) 40%"),
         "{s}"
     );
     assert!(
@@ -853,13 +898,13 @@ fn blocked(b: Blocker) -> App {
 #[test]
 fn each_blocker_shows_what_is_wrong_and_the_next_step() {
     let cases = [
-        (Blocker::DaemonDown, "systemctl --user start cueferryd"),
+        (Blocker::DaemonDown, Os::CURRENT.start_daemon_command()),
         (Blocker::ClientIdUnset, "client_id.txt"),
         (Blocker::NotLoggedIn, "cueferry login"),
         (Blocker::LoginUnverifiable, "keyring"),
         (Blocker::ScopesMissing, "cueferry login"),
         (Blocker::SoloistExpired, "new Soloist"),
-        (Blocker::SoloistCrashed, "journalctl"),
+        (Blocker::SoloistCrashed, Os::CURRENT.daemon_log_command()),
         (Blocker::BackendDisconnected, "cueferry doctor"),
     ];
     let mut seen = Vec::new();

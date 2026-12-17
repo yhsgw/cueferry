@@ -12,6 +12,7 @@ Type=simple
 ExecStart=%h/.cargo/bin/cueferryd
 # cueferryd starts and restarts Soloist. If you do not want that, delete this line (and run Soloist yourself).
 Environment=CUEFERRY_SOLOIST_BIN=%h/.local/bin/soloist
+# scripts/install.sh --service overrides the name with cueferry-<host name> (a drop-in); set your own with --name.
 Environment=CUEFERRY_SOLOIST_NAME=cueferry-soloist
 Restart=on-failure
 RestartSec=3

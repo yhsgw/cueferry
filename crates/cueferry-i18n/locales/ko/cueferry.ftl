@@ -69,6 +69,7 @@ cmd-unknown-cause = 원인 불명
 cmd-playlist-collaborative = , 공동 작업
 cmd-playlist-unreadable = , 내용을 읽을 수 없음
 cmd-no-runtime-dir = 오류: XDG_RUNTIME_DIR이 설정되어 있지 않습니다(CUEFERRY_SOCKET으로 소켓을 지정할 수 있습니다)
+cmd-socket-path-too-long = 오류: 소켓 경로가 너무 깁니다({ $path }). 최대 { $max }바이트입니다
 
 ## `cueferry doctor` lines
 
@@ -128,7 +129,7 @@ tui-searching = 검색 중…
 tui-hint-open-spotify = Spotify에서 열기
 tui-opening-spotify = Spotify에서 여는 중…
 tui-open-nothing = Spotify에서 열 수 있는 재생 중인 곡이 없습니다
-tui-open-failed = xdg-open을 실행하지 못해 페이지를 열 수 없습니다
+tui-open-failed = { $program }을 실행하지 못해 페이지를 열 수 없습니다
 tui-search-empty = "{ $query }"에 대한 결과가 없습니다
 tui-search-retry = 검색에 실패했습니다. Enter로 다시 시도
 tui-device-already-active = { $name }은(는) 이미 재생 기기입니다
@@ -219,7 +220,7 @@ tui-kind-hint = { "  " }[ ] 키로 종류를 바꿉니다
 tui-banner-disconnected = [연결 끊김] cueferryd에 연결할 수 없습니다. 표시된 내용이 오래되었을 수 있습니다{ " " }
 tui-banner-no-backend = [Soloist 연결 안 됨]{ " " }
 tui-guide-daemon-down = cueferryd가 실행 중이 아닙니다.
-tui-guide-daemon-down-next = 다음 단계: systemctl --user start cueferryd (README: 서비스로 실행)
+tui-guide-daemon-down-next = 다음 단계: { $command } (README: 서비스로 실행)
 tui-guide-client-id = Client ID가 설정되지 않았습니다.
 tui-guide-client-id-next = 다음 단계: ~/.config/cueferry/client_id.txt(모드 600)에 저장하거나 CUEFERRY_CLIENT_ID를 설정
 tui-guide-login = Spotify에 로그인하지 않았습니다.
@@ -231,7 +232,7 @@ tui-guide-scopes-next = 다음 단계: `cueferry login`을 다시 실행하고 �
 tui-guide-soloist-expired = Soloist 빌드가 만료되었습니다.
 tui-guide-soloist-expired-next = 다음 단계: 새 Soloist 빌드를 설치하고 cueferryd를 재시작
 tui-guide-soloist-crashed = Soloist가 멈춰 다시 시작하는 중입니다.
-tui-guide-soloist-crashed-next = 다음 단계: `journalctl --user -u cueferryd`를 보거나 `cueferry doctor` 실행
+tui-guide-soloist-crashed-next = 다음 단계: `{ $command }`를 보거나 `cueferry doctor` 실행
 tui-guide-backend = Soloist에 연결되지 않았습니다.
 tui-guide-backend-next = 다음 단계: `cueferry doctor` 실행. Soloist 설치와 페어링 필요 (README 2~4단계)
 
@@ -477,3 +478,6 @@ help-album-tracks--offset = 시작 오프셋.
 help-library-albums--offset = 시작 오프셋.
 help-playlist-delete--yes = 작업을 확인합니다.
 help-library-remove--yes = 작업을 확인합니다.
+daemon-media-key-not-target = cueferryd: 이 Mac이 재생 대상이 아니므로 미디어 키를 무시했습니다
+daemon-log-nowplaying-started = cueferryd: Now Playing과 미디어 키를 시작했습니다
+daemon-log-nowplaying-disabled = cueferryd: Now Playing과 미디어 키가 비활성화되었습니다 (CUEFERRY_NOW_PLAYING)

@@ -8,7 +8,7 @@ cueferry is an unofficial tool. It is not affiliated with, endorsed by, or spons
 
 ## Scope
 - Audience: a single user, within the limits of Spotify's Personal tier (formerly Development Mode). Each user registers their own Spotify app and uses their own Client ID.
-- Platform: Linux (an environment with PipeWire and a Secret Service keyring).
+- Platform: Linux (an environment with PipeWire and a Secret Service keyring), and macOS on Apple Silicon (macOS 13 or later, as Soloist requires; tokens go to the Keychain). Intel Macs and Windows are not supported. macOS-specific notes are marked "macOS" below; testers are welcome: see [docs/macos-testing.md](docs/macos-testing.md).
 - What it does: playback control, choosing where to play (Connect devices), search, queue add and view, browsing (artists, albums, recent plays), favorites, playlist and library operations, a TUI, and script-friendly subcommands (`--json`, `--format`, exit codes).
 - What it does not do: downloading or recording tracks, multiple users, commercial use.
 
@@ -21,18 +21,19 @@ Everything under Usage is implemented. Not implemented: a librespot-based backen
 - Playback: Spotify Soloist (the official headless Connect client), started by `cueferryd` as a child process. It coexists with the official desktop app as a separate Connect device.
 
 ## Setup
-1. **Register a Spotify app** (developer dashboard). The redirect URI is `http://127.0.0.1:8888/callback`. Put the Client ID in `~/.config/cueferry/client_id.txt` (mode 600, directory 700). The environment variable `CUEFERRY_CLIENT_ID` also works and takes precedence over the file (for example in a systemd drop-in). No Client Secret is needed (PKCE).
-2. **Get Soloist** (you accept its terms yourself; it is not redistributed here). Put the executable at `~/.local/bin/soloist` (no root needed) or install it as the official guide does (`/usr/local/bin/soloist`, on your `PATH`). `cueferryd` uses `CUEFERRY_SOLOIST_BIN` (the unit sets `~/.local/bin/soloist`) if that file exists, and otherwise the first executable named `soloist` on `PATH`; `cueferry doctor` shows which file it runs. A build expires after about 90 days; replace the same file you run.
+1. **Register a Spotify app** (developer dashboard). The redirect URI is `http://127.0.0.1:8888/callback`. Put the Client ID in `~/.config/cueferry/client_id.txt` (mode 600, directory 700). The environment variable `CUEFERRY_CLIENT_ID` also works and takes precedence over the file (for example in a systemd drop-in, or the `EnvironmentVariables` of the macOS LaunchAgent). No Client Secret is needed (PKCE).
+2. **Get Soloist** (you accept its terms yourself; it is not redistributed here). On macOS take the `osx_arm64` build. Put the executable at `~/.local/bin/soloist` (no root needed) or install it as the official guide does (`/usr/local/bin/soloist`, on your `PATH`). `cueferryd` uses `CUEFERRY_SOLOIST_BIN` (the unit sets `~/.local/bin/soloist`) if that file exists, and otherwise the first executable named `soloist` on `PATH`; `cueferry doctor` shows which file it runs. A build expires after about 90 days; replace the same file you run.
 3. **Store the Soloist API key** (pass it on standard input so it does not appear in the arguments, and do not save it to a file; Soloist keeps it in its own data directory):
    ```
    read -rs KEY && printf %s "$KEY" | soloist setup-api-key; unset KEY
    # or, from a password manager:  pass show soloist | soloist setup-api-key
    ```
-4. **Pair** (first time only). Run `soloist -n cueferry-soloist --pair`, then pick `cueferry-soloist` in the device list of a Spotify app. The streaming quality (lossless, for example) is set per device in the settings of the official Spotify app, not in cueferry.
+4. **Pair** (first time only). The device name is `cueferry-<host name>` (for example `cueferry-my-laptop`), so that several machines on one network differ; `scripts/install.sh --service` writes it into the service and prints it, and `--name NAME` sets another one. `scripts/install.sh --service --pair` pairs on a terminal before the service starts (it refuses if the service is already up). By hand: pairing fails while the daemon (and so its Soloist) is running: stop the service first, run `soloist -n <that name> --pair`, and start the service again (`scripts/install.sh --service` prints these commands). Then pick the name in the device list of a Spotify app. The streaming quality (lossless, for example) is set per device in the settings of the official Spotify app, not in cueferry.
 5. **Build and install** (from the repository root; if `cargo` is not on `PATH`, the script loads `~/.cargo/env` when it exists):
    ```
    scripts/install.sh             # build and install cueferryd and cueferry into ~/.cargo/bin
-   scripts/install.sh --service   # + install and enable the systemd user service (see "Running as a service")
+   scripts/install.sh --service   # + install and enable the service: a systemd user unit on Linux, a LaunchAgent on macOS (see "Running as a service")
+   scripts/install.sh --service --pair   # + pair Soloist on the terminal before the service starts
    scripts/install.sh --setup-config   # + ask for the Client ID (hidden input) and save it to ~/.config/cueferry/client_id.txt (mode 600) if it is not there yet
    scripts/install.sh --help      # all options; --dry-run only prints what would run
    scripts/uninstall.sh           # stop and remove the service and the binaries (keeps your login and settings)
@@ -119,6 +120,12 @@ The output of `cueferry`, its errors, `--help`, the TUI, and the error messages 
 - `cueferryd` keeps running even if it cannot connect to the bus (it logs the reason at startup). To disable MPRIS, start it with `CUEFERRY_MPRIS=0`.
 - To check: `busctl --user get-property org.mpris.MediaPlayer2.cueferry /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player PlaybackStatus`
 
+## Media keys (macOS)
+On macOS, `cueferryd` shows the current track in the system's Now Playing display (Control Center) and takes the media keys (play/pause, next, previous) while this Mac's Soloist is the playback target.
+- When another device is the target, nothing is shown and the keys do nothing: they are never sent to another device. No extra Web API requests are made for it.
+- The artwork is not shown.
+- To turn it off, run `scripts/install.sh --service --no-now-playing --restart` (`--now-playing` turns it on again); the choice is kept on a reinstall. By hand, set `CUEFERRY_NOW_PLAYING=0` in the plist.
+
 ## Running as a service (systemd user service)
 `scripts/install.sh --service` installs the unit, runs `daemon-reload`, and runs `enable --now` (if Soloist is neither at `~/.local/bin/soloist` nor on your `PATH`, add `--soloist /absolute/path`; it writes a drop-in). A running `cueferryd` is not restarted, so playback is not interrupted (`--restart` restarts it). If an existing unit differs, it is saved as `.bak`. To do it by hand:
 ```
@@ -131,13 +138,20 @@ systemctl --user daemon-reload && systemctl --user enable --now cueferryd
 - To keep it running while you are logged out, run `loginctl enable-linger $USER` (a system setting change; run it yourself if you need it).
 - The unit does not use sandboxing (`ProtectSystem` and so on): where AppArmor restricts user namespaces (the default on Ubuntu 24.04 and later), the service fails to start (`218/CAPABILITIES`).
 
+### macOS (LaunchAgent)
+`scripts/install.sh --service` writes `~/Library/LaunchAgents/io.github.yhsgw.cueferryd.plist` (with absolute paths, since launchd has a minimal `PATH`) and starts it at login. A running `cueferryd` is not restarted unless you add `--restart` (playback pauses briefly); if the existing plist differs, it is saved as `.bak`. If Soloist is neither at `~/.local/bin/soloist` nor on your `PATH`, add `--soloist /absolute/path`. `--name NAME` sets the Spotify device name (default `cueferry-<host name>`; an earlier choice is kept on a reinstall).
+- Stop: `launchctl bootout gui/$(id -u)/io.github.yhsgw.cueferryd` (this also stops Soloist). Start again: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.yhsgw.cueferryd.plist`. Restarting with `kickstart` does not read a changed plist; reload it with `bootout` and `bootstrap`.
+- Status: `launchctl print gui/$(id -u)/io.github.yhsgw.cueferryd`. Log: `~/Library/Logs/cueferry/cueferryd.log`.
+- Files: the socket in `~/Library/Caches/cueferry/`, Soloist's data in `~/Library/Application Support/soloist`.
+- `scripts/uninstall.sh` removes the agent; `--purge` also removes the log and cache directories.
+- macOS may ask for permission to use the Keychain the first time `cueferryd` runs, and again after it is rebuilt.
 ## Updating Soloist
 A build expires after about 90 days (exit code 10). `cueferry doctor` warns when 14 days or fewer remain. Replace it with a new build and restart `cueferryd`.
 
 ## Handling secrets
 - Never commit the Client ID, the API key, or tokens. Before each commit, the pre-commit hook (`.githooks/pre-commit`) scans with `gitleaks` (configured in `.gitleaks.toml`, which includes rules for the Spotify Client ID and tokens). Enable it with `git config core.hooksPath .githooks`, and install `gitleaks` ([releases](https://github.com/gitleaks/gitleaks/releases); verify the checksum). To scan everything: `gitleaks git .` and `gitleaks dir .`.
-- Tokens are stored in the OS keyring (Secret Service). If that fails, they are not moved to a plaintext file automatically.
-- The socket is created in `$XDG_RUNTIME_DIR/cueferry/` (0700) with mode 0600, and the peer's UID is checked.
+- Tokens are stored in the OS keyring (Secret Service on Linux, the Keychain on macOS). If that fails, they are not moved to a plaintext file automatically.
+- The socket is created in `$XDG_RUNTIME_DIR/cueferry/` (0700) on Linux and in `~/Library/Caches/cueferry/` (0700) on macOS, with mode 0600, and the peer's UID is checked.
 - Accepted risks: when the browser is opened, the authorization URL (which contains the Client ID) is visible as an argument in the process list. Soloist's WebSocket has no authentication (`127.0.0.1` only). Both assume a single-user machine.
 
 ## Development

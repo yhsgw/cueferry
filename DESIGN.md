@@ -6,7 +6,7 @@ cueferry is an unofficial tool. It is not affiliated with, endorsed by, or spons
 
 ## 1. Goals and non-goals
 
-- Control Spotify playback from a terminal (CLI and TUI) on a Linux machine, including a machine with no desktop session.
+- Control Spotify playback from a terminal (CLI and TUI) on a Linux machine, including a machine with no desktop session, or on an Apple Silicon Mac (macOS 13 or later, the range Soloist supports).
 - Keep all Spotify tokens in one process, and keep the clients small.
 - Stay inside Spotify's Development Mode limits: one user, one registered app, the user's own Client ID.
 - Non-goals: downloading or recording tracks, multiple users, commercial use, and redistributing Soloist.
@@ -54,7 +54,7 @@ The Web API does not stream audio; playback means sending commands to a Connect 
 
 ### How `cueferryd` runs Soloist
 
-- If `CUEFERRY_SOLOIST_BIN` is set, `cueferryd` starts Soloist (that file, or the first executable named `soloist` on `PATH` when the file does not exist; `status` reports the path in `soloist.path`) as a child process with `-n <device name> --ws 127.0.0.1:0 -D <data dir>` and restarts it with exponential backoff when it exits. The device name defaults to `cueferry-soloist` (`CUEFERRY_SOLOIST_NAME`) so it is not confused with the official desktop app. The child's output is discarded, so no account name is kept.
+- If `CUEFERRY_SOLOIST_BIN` is set, `cueferryd` starts Soloist (that file, or the first executable named `soloist` on `PATH` when the file does not exist; `status` reports the path in `soloist.path`) as a child process with `-n <device name> --ws 127.0.0.1:0 -D <data dir>` and restarts it with exponential backoff when it exits. The device name comes from `CUEFERRY_SOLOIST_NAME` and defaults to `cueferry-soloist`, so it is not confused with the official desktop app. `scripts/install.sh --service` writes `cueferry-<host name>` instead (or the `--name` value, or the name already installed), so that several machines on one network differ. The child's output is discarded, so no account name is kept.
 - Soloist picks the WebSocket port; `cueferryd` reads `ws.addr` and `ws.port` from the data directory and connects, retrying if the files are stale.
 - Soloist holds an exclusive lock on `.lock` in its data directory. If the lock is held, `cueferryd` assumes another Soloist (started by hand, or left behind by a crashed `cueferryd`) is running, does not start a second one, and uses that one.
 - A Soloist build expires 90 days after it was built and exits with code 10. `cueferryd` reads the build time from `soloist --version` (`build <UNIX seconds>`, else the `(YYYYMMDD)` date), reports the expiry in `cueferry doctor`, and warns when 14 days or fewer remain. Exit code 10 is not restarted. Updating is manual.
@@ -81,22 +81,22 @@ Observed with Soloist 1.4.0.23 and the public documentation. A later build may d
 - No Client Secret; the user's own Client ID is read from the `CUEFERRY_CLIENT_ID` environment variable if it is set, otherwise from `~/.config/cueferry/client_id.txt`. The Soloist API key is never stored by cueferry; it is passed to `soloist setup-api-key` on standard input.
 - The redirect URI is `http://127.0.0.1:8888/callback`, fixed in the code. Spotify requires a loopback IP literal (not `localhost`) for such a redirect URI, and the dashboard did not accept one without a port, so a fixed port is used. The authorization request, the listener, and the token exchange all use exactly this string. If port 8888 is in use, login fails with an error that shows the cause.
 - Each attempt generates its own random `state` and `code_verifier` (`S256`). The listener binds to loopback first, then checks path, method, deadline, and `state`; a valid response is consumed once, and the listener is open only during an attempt.
-- `cueferry login` opens the authorization URL with `xdg-open`. Only if that fails, it writes the URL to a 0600 file, `$XDG_RUNTIME_DIR/cueferry-login-url`, shows the path, and deletes the file when the login ends. Logging in from another machine needs a port forward of 8888 (not specially supported).
+- `cueferry login` opens the authorization URL with `xdg-open` (`open` on macOS, where the exit code is awaited for up to 5 seconds, since `open` can fail after it has started). Only if that fails, it writes the URL to a 0600 file, `cueferry-login-url` in the runtime base directory (`$XDG_RUNTIME_DIR` on Linux, `~/Library/Caches` on macOS), shows the path, and deletes the file when the login ends. Logging in from another machine needs a port forward of 8888 (not specially supported).
 - Scopes: `user-read-playback-state`, `user-modify-playback-state`, `user-read-currently-playing`, `user-read-recently-played`, `user-follow-read`, `playlist-read-private`, `playlist-read-collaborative`, `playlist-modify-public`, `playlist-modify-private`, `user-library-read`, `user-library-modify`, `user-top-read`. Adding a scope requires a new login; `cueferry doctor` lists the ones that are missing.
 
 ### Tokens
 
-- Stored with the OS keyring (Secret Service). If it is locked or unavailable, cueferry reports that; tokens are never moved to a plaintext file automatically. (The Soloist API key, which Soloist keeps itself, and the temporary login URL file above are plaintext files.)
+- Stored with the OS keyring (Secret Service on Linux, the Keychain on macOS). On macOS, rebuilding the binary changes its signature, so the system may ask again for permission to use the Keychain. If it is locked or unavailable, cueferry reports that; tokens are never moved to a plaintext file automatically. (The Soloist API key, which Soloist keeps itself, and the temporary login URL file above are plaintext files.)
 - Refresh is single-flight per authorization generation: concurrent requests share one refresh, a 401 caused by a stale token is retried once with the new one, and a result is dropped if the generation changed (a logout or re-login happened meanwhile). A rotated refresh token replaces the old one; otherwise the old one is kept. `invalid_grant` for the current generation asks for a new login and is kept distinct from network and storage failures. The refresh runs as its own task, so a caller's timeout cannot lose a rotated token.
 - A refresh token lives for 6 months from authorization, and refreshing does not extend it.
 
 ### The socket
 
-The Unix socket is created with mode 0600 in a 0700 runtime directory (`$XDG_RUNTIME_DIR/cueferry`) whose owner is verified and which must not be a symbolic link, and the peer UID is checked with `peer_cred`. A leftover socket is reclaimed only after taking the single-instance lock.
+The Unix socket is created with mode 0600 in a 0700 runtime directory (`$XDG_RUNTIME_DIR/cueferry` on Linux; `~/Library/Caches/cueferry` on macOS, always, and never `$XDG_RUNTIME_DIR`, so that a daemon started by launchd and a CLI started from a shell cannot disagree) whose owner is verified and which must not be a symbolic link, and the peer UID is checked with `peer_cred`. A leftover socket is reclaimed only after taking the single-instance lock.
 
 ### Environment variables
 
-`CUEFERRY_SOLOIST_BIN` (enables supervision), `CUEFERRY_SOLOIST_NAME`, and `CUEFERRY_SOLOIST_DATA_DIR` (otherwise `$STATE_DIRECTORY`, then `$XDG_DATA_HOME/soloist`, then `~/.local/share/soloist`) are read by `cueferryd`; `CUEFERRY_SOCKET` by `cueferry`; `CUEFERRY_MPRIS` (`0`, `off`, or `false` disables MPRIS), `CUEFERRY_LANG`, `CUEFERRY_CONTRAST` (`high` for the high-contrast look of the TUI), and `CUEFERRY_COVER` (`off` turns the cover art off) by their respective components.
+`CUEFERRY_SOLOIST_BIN` (enables supervision), `CUEFERRY_SOLOIST_NAME`, and `CUEFERRY_SOLOIST_DATA_DIR` (otherwise `$STATE_DIRECTORY`, then `$XDG_DATA_HOME/soloist`, then `~/.local/share/soloist`) are read by `cueferryd`; `CUEFERRY_SOCKET` by `cueferry`; `CUEFERRY_MPRIS` (`0`, `off`, or `false` disables MPRIS), `CUEFERRY_NOW_PLAYING` (the same values disable Now Playing and the media keys on macOS), `CUEFERRY_LANG`, `CUEFERRY_CONTRAST` (`high` for the high-contrast look of the TUI), and `CUEFERRY_COVER` (`off` turns the cover art off) by their respective components.
 
 ### Secrets policy for contributors
 
@@ -108,7 +108,7 @@ The Unix socket is created with mode 0600 in a 0700 runtime directory (`$XDG_RUN
 
 ### Accepted risks
 
-The authorization URL (it contains the Client ID, `state`, and the PKCE challenge, but no secret) is visible in the arguments of `xdg-open`. Soloist's WebSocket is unauthenticated on loopback. Both assume a single-user machine.
+The authorization URL (it contains the Client ID, `state`, and the PKCE challenge, but no secret) is visible in the arguments of `xdg-open` (`open` on macOS). Soloist's WebSocket is unauthenticated on loopback. Both assume a single-user machine.
 
 ## 5. Spotify API constraints
 
@@ -153,6 +153,7 @@ Read on 2026-12-12: the Developer Terms last updated 2026-12-08 and the Develope
 - `cover.current` returns the cover of the playing track as `{url, width, height, data}` (`data` is base64 RGB, at most 96 px on a side). It takes no parameters: the daemon reads the URL from its own state (`track.cover_url`, present for the playing track only and left out when there is none), so a caller cannot choose what is fetched. `NotFound` when there is no cover, `Unavailable` when it cannot be fetched.
 - `playback.play_tracks` takes 1 to 50 track or episode URIs. Another device gets them in one `PUT /me/player/play` with `uris`. Soloist's `play` accepts one URI (its error text says it needs "a valid playable Spotify URI"), so for Soloist `cueferryd` plays the first and sends `add_to_queue` (a WebSocket command, so no Web API quota) for each of the rest, one at a time and under the same lock as `playback.skip_to`; the first failure stops it and the error says how many were queued. Nothing can be removed from a queue, so tracks that were queued by hand play first.
 - MPRIS (`mpris.rs`, bus name `org.mpris.MediaPlayer2.cueferry`, off with `CUEFERRY_MPRIS=0`) reads the same subscription and sends operations to the same handler as IPC. `Stop` is treated as pause. `Position` is interpolated on each read and `Seeked` is emitted only when the position deviates from the prediction by more than 2 seconds. Do not enable zbus's `tokio` feature: the keyring dependency uses `zbus::blocking`, which panics inside the tokio runtime when the features are unified; D-Bus runs on async-io and is bridged into tokio (a test guards this).
+- Now Playing and media keys (macOS: `nowplaying.rs` for the logic on every OS, `nowplaying_macos.rs` for the system calls). The system's display and remote commands must be used from the main thread's run loop, so on macOS `main` runs that loop and the daemon runs on its own thread; the daemon's end is handed back with `finish`, which clears the display, releases the keys and exits on the main thread. It reads Soloist's own state (`soloist_hub`), not the screens' hub, so it adds no Web API polling. Something is shown, and keys are accepted, only while this Mac's Soloist is connected, logged in and the playback target. A key handler only queues a press (8 at most; one older than 3 seconds is dropped) and returns at once. Keys use `soloist_media_key`, a Soloist-only path that checks the target again after waiting for a running skip and is never sent to another device. The position is shown with a rate of 1.0 only while really playing (0.0 while buffering or paused). Artwork is not shown.
 
 ## 7. Client behavior
 
@@ -179,7 +180,8 @@ Tests are written first, and build, tests, and lint (`cargo clippy -- -D warning
 4. Fake Soloist (WebSocket): events, `command_result`, `error`, disconnects, reading `ws.port`.
 5. Integration over real sockets: concurrent refreshes collapse into one, a stale refresh does not overwrite a re-login, recovery after a restart, a gap, or a slow subscriber, and no double send after a lost response.
 6. TUI: ratatui's `TestBackend`, and key-handling tests that need no terminal. The key hints and the launcher were reorganized into one table after a before-and-after comparison of both for 13 states (tab, list open or not, mode) showed no difference; the table's own tests check that launcher keys are unique, that a hint without a launcher row is one of the bar-only keys, and that the row starts with `q` and `?` (and the keys alone survive a very narrow screen). `playback.play_tracks` is tested over a real socket against a fake Soloist that records the commands (the order, a failure partway, bad lists); the other-device path is tested against a fake Spotify (one request with every URI in order, nothing queued one by one, a bad list refused before anything is sent, Spotify's refusal reported with its kind, and no Web API request while Soloist is the target).
-7. Scripts: `scripts/test-install.sh` and `scripts/test-uninstall.sh` with fake `cargo`, `systemctl`, and `cueferry`.
+7. Scripts: `scripts/test-install.sh` and `scripts/test-uninstall.sh` with fake `cargo`, `systemctl`, `launchctl`, `uname`, `hostname`, `scutil`, `soloist`, and `cueferry`, so both the Linux and the macOS branches run on either OS (the CI job `test-macos` runs them under bash 3.2).
+7a. OS differences (runtime directory, socket length, data directory, the commands the setup guide names) are decided by pure functions that take the OS and the environment (`cueferry-proto/src/paths.rs`), so the macOS side is tested on Linux. What the system itself does on macOS (Keychain, launchd, Now Playing, the media keys) is checked by hand on a Mac (`docs/macos-testing.md`).
 8. Manual (not in CI): a checklist against a real account, including anything that writes (use a temporary playlist).
 ## 9. Limitations and not implemented
 
@@ -194,5 +196,5 @@ Tests are written first, and build, tests, and lint (`cargo clippy -- -D warning
 - **No other backend**: a librespot-based backend is not implemented and not planned.
 - **Login**: fixed port 8888, no pasting a callback URL, and the refresh token's 6-month expiry is not shown; `cueferry status` only reports whether you are logged in.
 - **Switching** does not wait for the transfer to take effect; the Devices tab compensates by reloading.
-- **Platform**: Linux with a Secret Service keyring and PipeWire (or PulseAudio).
+- **Platform**: Linux with a Secret Service keyring and PipeWire (or PulseAudio), or an Apple Silicon Mac with macOS 13 or later (Soloist's range; the Keychain, Core Audio). Intel Macs and Windows are not supported. A socket path longer than the OS allows (103 bytes on macOS, 107 on Linux) is reported at start. On macOS the media keys work only while this Mac's Soloist is the target (above), and the daemon runs as a LaunchAgent (`KeepAlive` only on failure; `kickstart` does not re-read a changed plist, so a change needs `bootout` and `bootstrap`).
 - **Daemon**: requests on one connection are handled one at a time (the CLI sends one at a time). Stopping `cueferryd` with SIGKILL leaves Soloist running with a stale `ws.port`; the next start refreshes it. The systemd unit does not use sandboxing options such as `ProtectSystem`, because where AppArmor restricts unprivileged user namespaces (the default on recent Ubuntu) they make the service fail with `218/CAPABILITIES`.

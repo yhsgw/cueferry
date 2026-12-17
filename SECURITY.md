@@ -22,16 +22,17 @@ This is a personal project maintained in spare time. Reports are handled on a be
 
 ## What is in scope
 
-- Handling of tokens and credentials (the keyring, the login flow, the local callback listener on `127.0.0.1:8888`).
-- The Unix socket of `cueferryd`: its directory and file permissions, the peer-UID check, and the checks on incoming requests.
+- Handling of tokens and credentials (the keyring on Linux and the Keychain on macOS, the login flow, the local callback listener on `127.0.0.1:8888`).
+- The Unix socket of `cueferryd`: its directory and file permissions (on Linux under `$XDG_RUNTIME_DIR`, on macOS under `~/Library/Caches`), the peer-UID check, and the checks on incoming requests.
+- The local media-control entry points that send operations to the daemon (MPRIS on Linux, the media keys and Now Playing on macOS); a key must never reach a device other than this machine's Soloist on macOS.
 - Text from Spotify that reaches the terminal (control characters, escape sequences).
-- The scripts in `scripts/` and the CI workflows.
+- The scripts in `scripts/` (including the LaunchAgent and the systemd drop-ins they write) and the CI workflows.
 
 ## What is not in scope
 
 These are documented, accepted risks for a single-user machine (see "Handling secrets" in the README and `DESIGN.md`):
 
 - Any process of the same user can control Soloist over its local WebSocket (it has no authentication and is bound to `127.0.0.1`).
-- While the browser is opened for login, the authorization URL (which contains the Client ID) is visible in the process list.
+- While the browser is opened for login, the authorization URL (which contains the Client ID) is visible in the process list (as an argument of `xdg-open`, or of `open` on macOS).
 
 Problems in Spotify's services or in Soloist itself should be reported to Spotify. Soloist is not part of this repository.

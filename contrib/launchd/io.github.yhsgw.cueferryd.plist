@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent for cueferryd (macOS). scripts/install.sh with the "service" option fills in the placeholders
+  (launchd expands neither ~ nor variables) and writes it to ~/Library/LaunchAgents.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.yhsgw.cueferryd</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@DAEMON@</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>CUEFERRY_SOLOIST_BIN</key>
+    <string>@SOLOIST@</string>
+    <key>CUEFERRY_SOLOIST_NAME</key>
+    <string>@NAME@</string>
+    <key>PATH</key>
+    <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+@EXTRA_ENV@
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- Restart after a failure only. -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <!-- The login Keychain needs the graphical session. -->
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>StandardOutPath</key>
+  <string>@LOG@</string>
+  <key>StandardErrorPath</key>
+  <string>@LOG@</string>
+</dict>
+</plist>
