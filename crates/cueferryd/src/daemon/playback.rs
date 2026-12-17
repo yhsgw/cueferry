@@ -269,6 +269,12 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
 
     pub(super) async fn remote_op(&self, op: Op) -> Result<Value, HandlerError> {
         let api = self.api()?;
+        // What to keep on screen once Spotify accepts it (the next fetch may still carry the old value).
+        let (shuffle, repeat) = match &op {
+            Op::Shuffle(on) => (Some(*on), None),
+            Op::Repeat(mode) => (None, Some(*mode)),
+            _ => (None, None),
+        };
         match op {
             Op::Play(uri) => api.player_play(uri.as_deref()).await,
             Op::PlayUris(uris) => api.player_play_uris(&uris).await,
@@ -283,7 +289,23 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         .map_err(map_api_error)?;
         // Reflect the result of the operation on screen (fetch again right away).
         if let Some(r) = &self.remote {
+            r.handle.note_options(shuffle, repeat);
             r.handle.refresh();
+            // Do not return before the screen state shows the change: a `now` right after the command would
+            // otherwise read the state from before it. Bounded, so a failing fetch cannot hold the command.
+            if (shuffle.is_some() || repeat.is_some())
+                && let Some(hub) = &self.hub
+            {
+                let shown = |st: &Value| {
+                    st["control"] == "remote"
+                        && shuffle.is_none_or(|on| st["shuffle"].as_bool() == Some(on))
+                        && repeat.is_none_or(|m| st["repeat"].as_str() == Some(m))
+                };
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+                while !shown(&hub.snapshot().2) && tokio::time::Instant::now() < deadline {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            }
         }
         Ok(json!({}))
     }

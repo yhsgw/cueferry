@@ -934,3 +934,104 @@ async fn a_change_of_the_target_does_not_poll_when_nobody_watches() {
         "no subscriber, no polling"
     );
 }
+
+#[tokio::test]
+async fn an_accepted_shuffle_or_repeat_stays_in_the_state_while_spotify_still_reports_the_old_value()
+ {
+    // Spotify's GET /me/player lags right after a change: it keeps saying shuffle off, repeat off.
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    for p in ["/me/player/shuffle", "/me/player/repeat"] {
+        Mock::given(method("PUT"))
+            .and(path(p))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+    }
+    let env = start(&server, false, 0).await;
+    // Someone is watching, so the poller keeps fetching the stale value.
+    let _sub = env.out.subscribe();
+    wait_state(&env.out, |s| s["control"] == "remote").await;
+    let mut c = Client::new(env.path.clone());
+    c.mutate("playback.shuffle", json!({"enabled": true}))
+        .await
+        .unwrap();
+    c.mutate("playback.repeat", json!({"mode": "context"}))
+        .await
+        .unwrap();
+    wait_state(&env.out, |s| {
+        s["shuffle"] == true && s["repeat"] == "context"
+    })
+    .await;
+    // Several more polls of the stale value must not undo it.
+    let polls = hits(&server, "GET", "/me/player").await;
+    for _ in 0..200 {
+        if hits(&server, "GET", "/me/player").await >= polls + 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(hits(&server, "GET", "/me/player").await >= polls + 3);
+    let s = env.out.snapshot().2;
+    assert_eq!(s["shuffle"], true, "shuffle after stale polls");
+    assert_eq!(s["repeat"], "context", "repeat after stale polls");
+}
+
+#[tokio::test]
+async fn the_accepted_value_is_in_the_state_even_when_nobody_is_watching() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    Mock::given(method("PUT"))
+        .and(path("/me/player/repeat"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    Client::new(env.path.clone())
+        .mutate("playback.repeat", json!({"mode": "track"}))
+        .await
+        .unwrap();
+    let s = wait_state(&env.out, |s| s["control"] == "remote").await;
+    assert_eq!(
+        s["repeat"], "track",
+        "no polling, but the refresh after the change"
+    );
+}
+
+#[tokio::test]
+async fn the_state_already_shows_the_change_when_the_command_returns() {
+    // The fetch after a change is slow; a `now` right after the command must still see the new value.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/me/player"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(echo_player())
+                .set_delay(Duration::from_millis(150)),
+        )
+        .mount(&server)
+        .await;
+    for p in ["/me/player/shuffle", "/me/player/repeat"] {
+        Mock::given(method("PUT"))
+            .and(path(p))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+    }
+    let env = start(&server, false, 0).await;
+    let mut c = Client::new(env.path.clone());
+    c.mutate("playback.shuffle", json!({"enabled": true}))
+        .await
+        .unwrap();
+    let s = env.out.snapshot().2;
+    assert_eq!(s["control"], "remote", "control right after shuffle");
+    assert_eq!(s["shuffle"], true, "shuffle right after the command");
+    c.mutate("playback.repeat", json!({"mode": "track"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        env.out.snapshot().2["repeat"],
+        "track",
+        "repeat right after the command"
+    );
+}
