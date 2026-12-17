@@ -101,7 +101,7 @@ choose_device_name() { # choose_device_name <name already installed, or empty>
 
 report_device_name() {
   echo "device name: $name"
-  echo "  Not paired yet? The service is running Soloist now, and pairing fails while it is. Stop the service first:"
+  echo "  Not paired yet? The service has started Soloist, and pairing fails while it is up. Stop the service first:"
   if [ "$(uname -s)" = Darwin ]; then
     echo "    launchctl bootout gui/$(id -u)/io.github.yhsgw.cueferryd"
     echo "    soloist -n $name --pair"
