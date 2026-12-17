@@ -28,7 +28,7 @@ Everything under Usage is implemented. Not implemented: a librespot-based backen
    read -rs KEY && printf %s "$KEY" | soloist setup-api-key; unset KEY
    # or, from a password manager:  pass show soloist | soloist setup-api-key
    ```
-4. **Pair** (first time only). The device name is `cueferry-<host name>` (for example `cueferry-my-laptop`), so that several machines on one network differ; `scripts/install.sh --service` writes it into the service and prints it, and `--name NAME` sets another one. Run `soloist -n <that name> --pair` (with the daemon stopped), then pick the name in the device list of a Spotify app. The streaming quality (lossless, for example) is set per device in the settings of the official Spotify app, not in cueferry.
+4. **Pair** (first time only). The device name is `cueferry-<host name>` (for example `cueferry-my-laptop`), so that several machines on one network differ; `scripts/install.sh --service` writes it into the service and prints it, and `--name NAME` sets another one. Pairing fails while the daemon (and so its Soloist) is running: stop the service first, run `soloist -n <that name> --pair`, and start the service again (`scripts/install.sh --service` prints these commands). Then pick the name in the device list of a Spotify app. The streaming quality (lossless, for example) is set per device in the settings of the official Spotify app, not in cueferry.
 5. **Build and install** (from the repository root; if `cargo` is not on `PATH`, the script loads `~/.cargo/env` when it exists):
    ```
    scripts/install.sh             # build and install cueferryd and cueferry into ~/.cargo/bin

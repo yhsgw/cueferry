@@ -101,7 +101,16 @@ choose_device_name() { # choose_device_name <name already installed, or empty>
 
 report_device_name() {
   echo "device name: $name"
-  echo "  The first time, pair with this name:  soloist -n $name --pair"
+  echo "  Not paired yet? The service is running Soloist now, and pairing fails while it is. Stop the service first:"
+  if [ "$(uname -s)" = Darwin ]; then
+    echo "    launchctl bootout gui/$(id -u)/io.github.yhsgw.cueferryd"
+    echo "    soloist -n $name --pair"
+    echo "    launchctl bootstrap gui/$(id -u) $HOME/Library/LaunchAgents/io.github.yhsgw.cueferryd.plist"
+  else
+    echo "    systemctl --user stop cueferryd"
+    echo "    soloist -n $name --pair"
+    echo "    systemctl --user start cueferryd"
+  fi
 }
 
 install_systemd() {
