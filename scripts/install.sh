@@ -6,16 +6,17 @@
 #   scripts/install.sh --service --restart  + restart a running cueferryd (playback pauses briefly)
 #   scripts/install.sh --soloist /path      + set the Soloist path in the service (needs --service)
 #   scripts/install.sh --name NAME          + set the Spotify device name (default: cueferry-<host name>; needs --service)
+#   scripts/install.sh --no-now-playing     + turn off the macOS media keys and Now Playing (kept on a reinstall; --now-playing turns them on)
 #   scripts/install.sh --pair               + pair Soloist as the device before the service starts (needs --service and a terminal)
 #   scripts/install.sh --setup-config       + ask for the Client ID and save it (mode 600) if there is none
 #   scripts/install.sh --dry-run            only print what would run; change nothing
 set -eu
 
 usage() {
-  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
 }
 
-service=0 restart=0 dry=0 setup_config=0 pair=0 paired=0 soloist="" name="" name_given=0
+service=0 restart=0 dry=0 setup_config=0 pair=0 paired=0 np_off=0 np_on=0 soloist="" name="" name_given=0
 while [ $# -gt 0 ]; do
   case $1 in
     --service) service=1 ;;
@@ -23,6 +24,8 @@ while [ $# -gt 0 ]; do
     --dry-run) dry=1 ;;
     --setup-config) setup_config=1 ;;
     --pair) pair=1 ;;
+    --no-now-playing) np_off=1 ;;
+    --now-playing) np_on=1 ;;
     --soloist)
       [ $# -ge 2 ] || { echo "error: --soloist needs a path" >&2; exit 2; }
       soloist=$2; shift ;;
@@ -60,6 +63,8 @@ if [ "$name_given" -eq 1 ]; then
   esac
   [ "${#name}" -le 32 ] || { echo "error: --name must be at most 32 characters" >&2; exit 2; }
 fi
+[ "$np_off" -eq 0 ] || [ "$np_on" -eq 0 ] || { echo "error: --no-now-playing and --now-playing cannot be used together" >&2; exit 2; }
+{ [ "$np_off" -eq 0 ] && [ "$np_on" -eq 0 ]; } || [ "$service" -eq 1 ] || { echo "error: --no-now-playing and --now-playing must be used with --service" >&2; exit 2; }
 [ "$pair" -eq 0 ] || [ "$service" -eq 1 ] || { echo "error: --pair must be used with --service" >&2; exit 2; }
 [ "$restart" -eq 0 ] || [ "$service" -eq 1 ] || { echo "error: --restart must be used with --service" >&2; exit 2; }
 
@@ -292,6 +297,21 @@ install_launchd() {
     <string>$(xml_escape "$XDG_CONFIG_HOME")</string>"
   fi
 
+  # Now Playing and the media keys: --no-now-playing / --now-playing, else what an earlier run chose.
+  np_current=""
+  if [ -f "$plist" ]; then
+    np_current=$(sed -n '/<key>CUEFERRY_NOW_PLAYING<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$plist")
+  fi
+  if [ "$np_off" -eq 0 ] && [ "$np_on" -eq 0 ]; then
+    case $np_current in 0|off|false) np_off=1 ;; esac
+  fi
+  if [ "$np_off" -eq 1 ]; then
+    [ -z "$extra_env" ] || extra_env="$extra_env
+"
+    extra_env="$extra_env    <key>CUEFERRY_NOW_PLAYING</key>
+    <string>0</string>"
+  fi
+
   loaded=0 running=0 changed=1
   if info=$(launchctl print "$domain/$label" 2>/dev/null); then
     loaded=1
@@ -362,6 +382,9 @@ fi
 
 if [ "$service" -eq 1 ]; then
   if [ "$(uname -s)" = Darwin ]; then install_launchd; else install_systemd; fi
+  if [ "$(uname -s)" != Darwin ] && { [ "$np_off" -eq 1 ] || [ "$np_on" -eq 1 ]; }; then
+    echo "note: --no-now-playing and --now-playing have no effect on Linux (MPRIS is turned off with CUEFERRY_MPRIS=0)"
+  fi
   report_device_name
 fi
 

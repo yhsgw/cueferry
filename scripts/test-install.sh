@@ -400,6 +400,35 @@ check "pair linux: paired before the unit was enabled" grep -q 'linux: inactive'
 check "pair linux: the unit is enabled afterwards" bash -c '[ "$(cat "$0")" = active ]' "$state"
 rm -f "$tmp/hn" "$tmp/lhn"
 
+# 3i. --no-now-playing / --now-playing: turn the macOS media keys off or on in the LaunchAgent, and keep the choice.
+np_val() { sed -n '/<key>CUEFERRY_NOW_PLAYING<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$1/Library/LaunchAgents/$label.plist"; }
+h="$tmp/np-mac"; mkdir -p "$h"; rm -f "$mac_state"
+mac_run "$h" --service >/dev/null
+check "no-now-playing: not set by default" [ -z "$(np_val "$h")" ]
+mac_run "$h" --service --no-now-playing >/dev/null
+check "no-now-playing: written as 0" [ "$(np_val "$h")" = 0 ]
+if command -v plutil >/dev/null 2>&1; then
+  check "no-now-playing: plist is valid" plutil -lint "$h/Library/LaunchAgents/$label.plist"
+else
+  check "no-now-playing: plist is valid XML" python3 -I -c 'import plistlib,sys; plistlib.load(open(sys.argv[1],"rb"))' "$h/Library/LaunchAgents/$label.plist"
+fi
+mac_run "$h" --service >/dev/null
+check "no-now-playing: a reinstall keeps it" [ "$(np_val "$h")" = 0 ]
+XDG_CONFIG_HOME=/x/cfg mac_run "$h" --service >/dev/null
+check "no-now-playing: kept next to XDG_CONFIG_HOME" bash -c '[ "$(sed -n "/<key>CUEFERRY_NOW_PLAYING<\\/key>/{n;s/.*<string>\\(.*\\)<\\/string>.*/\\1/p;}" "$0")" = 0 ] && grep -q "<string>/x/cfg</string>" "$0"' "$h/Library/LaunchAgents/$label.plist"
+mac_run "$h" --service --now-playing >/dev/null
+check "now-playing: turns it on again" [ -z "$(np_val "$h")" ]
+mac_run "$h" --service >/dev/null
+check "now-playing: and a reinstall keeps it on" [ -z "$(np_val "$h")" ]
+out=$(mac_run "$h" --service --no-now-playing --now-playing); code=$?
+check "now-playing: both flags are rejected" [ "$code" -eq 2 ]
+out=$(mac_run "$h" --no-now-playing); code=$?
+check "no-now-playing: needs --service" [ "$code" -eq 2 ]
+h="$tmp/np-lin"; mkdir -p "$h"; set_hn "np"
+out=$(lin_run "$h" --service --no-now-playing); code=$?
+check "no-now-playing on Linux: accepted" [ "$code" -eq 0 ]
+check "no-now-playing on Linux: says it has no effect" grep -q 'no effect' <<<"$out"
+
 # 4. An invalid argument fails.
 scripts/install.sh --nope >/dev/null 2>&1
 check "invalid argument exits non-zero" [ "$?" -ne 0 ]

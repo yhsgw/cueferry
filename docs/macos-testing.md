@@ -2,7 +2,7 @@
 
 macOS support is **experimental**. It builds and its tests pass in CI, but it needs testers on real hardware. This page is for them.
 
-Media keys and Now Playing are in, and also need testing (see "Media keys" below). They show and control playback only while this Mac's Soloist is the playback target, and `CUEFERRY_NOW_PLAYING=0` turns them off.
+Media keys and Now Playing are in, and also need testing (see "Media keys" below). They show and control playback only while this Mac's Soloist is the playback target, and `scripts/install.sh --service --no-now-playing` turns them off.
 
 ## What you need
 - An Apple Silicon Mac with macOS 13 or newer (Soloist does not run on Intel Macs).
@@ -72,7 +72,7 @@ Note pass or fail for each, and what you saw when it failed.
 18. Switch back, and press a key right away: does it work?
 19. Press a key several times quickly, then wait: does the daemon stay responsive (`cueferry status`), and is nothing played late?
 20. `scripts/install.sh --service --restart`, and `launchctl bootout` of the service: does the display disappear?
-21. Start the daemon with `CUEFERRY_NOW_PLAYING=0` in the plist: no display, no key handling, and the log says it is disabled.
+21. `scripts/install.sh --service --no-now-playing --restart` (it writes `CUEFERRY_NOW_PLAYING=0` into the plist): no display, no key handling, and the log says it is disabled. A later `scripts/install.sh --service --restart` keeps it off; `--now-playing` turns it on again.
 
 Do not paste track names or what Control Center shows.
 
