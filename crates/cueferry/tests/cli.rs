@@ -1123,6 +1123,23 @@ async fn a_scope_error_still_suggests_logging_in_again() {
     assert!(o.stderr.contains("cueferry login"), "{}", o.stderr);
 }
 
+#[tokio::test]
+async fn a_refusal_that_is_not_about_scopes_does_not_suggest_logging_in_again() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/me/following"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(
+            json!({"error": {"status": 403, "message": "Player command failed: Restriction violated"}}),
+        ))
+        .mount(&server)
+        .await;
+    let env = start(&server, true).await;
+    let o = cueferry(&env.socket, &["library", "artists"]).await;
+    assert_eq!(o.code, 73);
+    assert!(o.stderr.contains("Restriction violated"), "{}", o.stderr);
+    assert!(!o.stderr.contains("cueferry login"), "{}", o.stderr);
+}
+
 fn playing_state() -> Value {
     json!({
         "connected": true, "logged_in": true, "is_active": true,

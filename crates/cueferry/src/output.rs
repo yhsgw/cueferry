@@ -262,7 +262,9 @@ pub(crate) fn fail(json: bool, out: Out<'_>, err: Out<'_>, e: ClientError) -> i3
         if code == ErrorCode::Unauthenticated {
             let _ = writeln!(err, "{}", ts!("cmd-hint-login"));
         }
-        if code == ErrorCode::Forbidden {
+        // A 403 is also a device restriction or someone else's playlist: suggest logging in again only when
+        // Spotify says a scope is missing ("Insufficient client scope").
+        if code == ErrorCode::Forbidden && message.to_ascii_lowercase().contains("scope") {
             let _ = writeln!(err, "{}", ts!("cmd-hint-scope"));
         }
     }
