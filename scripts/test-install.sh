@@ -23,6 +23,9 @@ for os in Linux Darwin; do
   printf '#!/usr/bin/env bash\necho %s\n' "$os" > "$tmp/os-$os/uname"
   chmod +x "$tmp/os-$os/uname"
 done
+# The Linux branch needs a systemctl, which a Mac does not have (nothing is running: every query fails).
+printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/os-Linux/systemctl"
+chmod +x "$tmp/os-Linux/systemctl"
 real_path=$PATH
 export PATH="$tmp/os-Linux:$PATH"
 
