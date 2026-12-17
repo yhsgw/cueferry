@@ -193,6 +193,27 @@ impl PlaybackState {
         }
     }
 
+    /// Apply a command the backend accepted. Soloist answers `set_shuffle` and `set_repeat_*` with `command_result`
+    /// only and sends no `options_changed`, so the accepted value is taken as the new state. A later
+    /// `options_changed` or `playback_state` still overwrites it.
+    fn apply_accepted(&mut self, command: &Value) {
+        let on = command["enabled"].as_bool();
+        match (command["command"].as_str(), on) {
+            (Some("set_shuffle"), Some(on)) => self.shuffle = on,
+            (Some("set_repeat_context"), Some(on)) => self.set_repeat("context", on),
+            (Some("set_repeat_track"), Some(on)) => self.set_repeat("track", on),
+            _ => {}
+        }
+    }
+
+    fn set_repeat(&mut self, mode: &str, on: bool) {
+        if on {
+            self.repeat = mode.to_string();
+        } else if self.repeat == mode {
+            self.repeat = "off".to_string();
+        }
+    }
+
     fn apply_options(&mut self, o: &Value) {
         if let Some(b) = o["shuffle"].as_bool() {
             self.shuffle = b;
@@ -469,6 +490,8 @@ async fn session(
     struct Pending {
         reply: oneshot::Sender<Result<(), CommandError>>,
         command: String,
+        /// What was sent, to apply it to the state once accepted.
+        sent: Value,
         deadline: tokio::time::Instant,
     }
     let mut pending: Option<Pending> = None;
@@ -511,10 +534,13 @@ async fn session(
                 match ev["type"].as_str() {
                     // Match a result only to a wait whose name matches.
                     Some("command_result") => {
+                        let before = state.clone();
                         if pending.as_ref().is_some_and(|p| ev["command"].as_str() == Some(p.command.as_str()))
                             && let Some(p) = pending.take()
                         {
                             let _ = p.reply.send(Ok(()));
+                            state.apply_accepted(&p.sent);
+                            if *state != before { publish(hub, state); }
                         }
                     }
                     Some("error") => {
@@ -563,11 +589,13 @@ async fn session(
                     let _ = req.reply.send(Err(CommandError::Busy));
                     continue;
                 }
+                let sent = serde_json::from_str(&req.message).unwrap_or_default();
                 if sink.send(Message::text(req.message)).await.is_err() {
                     let _ = req.reply.send(Err(CommandError::Lost));
                     return SessionEnd::Disconnected;
                 }
                 pending = Some(Pending {
+                    sent,
                     reply: req.reply,
                     command: req.command,
                     deadline: tokio::time::Instant::now() + reply_timeout,
