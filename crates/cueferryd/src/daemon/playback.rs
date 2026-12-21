@@ -377,6 +377,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             // The target may have changed while waiting.
             if !self.soloist_is_active() {
                 self.api()?.add_to_queue(uri).await.map_err(map_api_error)?;
+                self.refresh_remote();
                 return Ok(json!({}));
             }
             match backend.command("add_to_queue", json!({"uri": uri})).await {
@@ -387,7 +388,15 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             }
         }
         self.api()?.add_to_queue(uri).await.map_err(map_api_error)?;
+        self.refresh_remote();
         Ok(json!({}))
+    }
+
+    /// Another device's queue is read only on a track change or a refresh: ask for one so an added row shows.
+    fn refresh_remote(&self) {
+        if let Some(r) = &self.remote {
+            r.handle.refresh();
+        }
     }
 
     /// Soloist's own state, not the merged one (where `is_active` can be another device's).
