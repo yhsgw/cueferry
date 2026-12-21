@@ -1,6 +1,15 @@
 # Command line
 
+**On this page:** every `cueferry` command, the `--json` and `--format` output options, and the exit codes.
+
+- [Commands](#commands)
+- [Output options](#output-options)
+- [Playing something](#playing-something)
+- [Exit codes](#exit-codes)
+- [Safety rules](#safety-rules)
+
 ## Commands
+
 ```
 cueferry login | logout | status        # log in (approve in the browser), log out and delete the stored tokens, show the login state
 cueferry doctor                         # diagnose the settings (Client ID, file modes), cueferryd, login, the playback backend, and the Soloist expiry
@@ -19,10 +28,74 @@ cueferry artist albums <id|uri> | album tracks <id|uri>   # browse; play with `c
 cueferry recent [--limit N]             # recently played tracks
 cueferry completions bash|zsh|fish      # shell completion scripts
 ```
-- `--json` prints results and errors as JSON on standard output.
-- `--format <template>` formats `now`, `watch`, and every list (search, queue, library, playlists, artist albums, album tracks, recent). `now`/`watch`: `%t` title, `%a` artists, `%b` album, `%u` URI, `%U` web URL, `%s` status, `%d` device, `%v` volume, `%e` elapsed, `%l` length. Lists: `%i` number, `%n` name, `%a` detail, `%u` URI, `%U` web URL. `%%` is a percent sign; an unknown `%x` is printed as it is. With a format, totals and hints are not printed (one line per item, for scripts). `--json` ignores it. Example: `cueferry now --format '%t - %a'`.
-- `cueferry play --name "text"` searches (one result) and plays the first match; no match exits with 76.
-- Exit codes: 0 success, 1 usage error, 64 and above by kind (69 not logged in, 70 cannot reach `cueferryd`, 71 outcome unknown, 73 insufficient permission, 77 content unavailable (someone else's playlist), and so on; see `ErrorCode` in `crates/cueferry-proto`).
-- Irreversible operations (deletes) need `--yes`. Creating a playlist requires an explicit public/private choice.
 
+## Output options
+
+### `--json`
+
+Prints results and errors as JSON on standard output.
+
+### `--format <template>`
+
+Formats `now`, `watch`, and every list (search, queue, library, playlists, artist albums, album tracks, recent).
+
+For `now` and `watch`:
+
+| Code | Meaning |
+|---|---|
+| `%t` | title |
+| `%a` | artists |
+| `%b` | album |
+| `%u` | URI |
+| `%U` | web URL |
+| `%s` | status |
+| `%d` | device |
+| `%v` | volume |
+| `%e` | elapsed |
+| `%l` | length |
+
+For lists:
+
+| Code | Meaning |
+|---|---|
+| `%i` | number |
+| `%n` | name |
+| `%a` | detail |
+| `%u` | URI |
+| `%U` | web URL |
+
+- `%%` is a percent sign. An unknown `%x` is printed as it is.
+- With a format, totals and hints are not printed: one line per item, for scripts.
+- `--json` ignores `--format`.
+
+Example:
+
+```
+cueferry now --format '%t - %a'
+```
+
+## Playing something
+
+- `cueferry play --name "text"` searches (one result) and plays the first match. If nothing matches, it exits with 76.
 - A play URI can be a track, episode, album, artist, playlist, or show (`cueferry play spotify:album:...`).
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 1 | usage error |
+| 64 and above | by kind (see below) |
+| 69 | not logged in |
+| 70 | cannot reach `cueferryd` |
+| 71 | outcome unknown |
+| 73 | insufficient permission |
+| 76 | no match for `play --name` |
+| 77 | content unavailable (someone else's playlist) |
+
+The codes from 64 up are by kind, and there are more than the ones listed here: see `ErrorCode` in `crates/cueferry-proto`.
+
+## Safety rules
+
+> [!IMPORTANT]
+> Irreversible operations (deletes) need `--yes`. Creating a playlist requires an explicit public/private choice.

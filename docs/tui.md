@@ -1,23 +1,190 @@
 # The TUI
 
-Start it with `cueferry tui`.
+**On this page:** what the terminal UI shows and every key it answers to, tab by tab. Start it with `cueferry tui`.
 
 ![cueferry TUI demo: the Home, Queue, Search, and Devices tabs](img/demo.gif)
 
-- The bottom of the TUI always shows one line of key hints for what you can do here (key names in reverse video; the content changes by tab and while typing; on a narrow terminal, lower-priority hints are dropped first, and on a very narrow one only the keys `q` and `?` are shown). The transport keys (`n`, `p`, `+`, `-`, the arrows, `s`, `r`), `f`/`F`, `c`/`C` and `L` are not in the line; `?` lists them.
-- Search (`/`): the field is at the top of the Search tab, above the kinds and the results. `←`/`→`, `Home`/`End`, `Backspace` and `Delete` edit at the caret, `Ctrl-U` clears, and a paste goes in as one line (the search starts when you stop typing). When there is nothing to list, the tab says whether it is searching, found nothing for the term, or failed (`Enter` tries again).
-- Setup guide: when the TUI cannot reach `cueferryd`, or Soloist is not connected, the player area says what is wrong and the next step, one item at a time (the daemon is not running, no Client ID, not logged in, a login state that cannot be read, missing permissions, an expired or crashed Soloist, Soloist not connected), using the same checks as `cueferry doctor`. It looks again every few seconds and goes away by itself once playback can work. Registering the app, accepting the terms and getting Soloist stay your own steps.
-- Cover art (Kitty graphics only): in a terminal that draws Kitty graphics (kitty, WezTerm, Ghostty) and at least 60 columns by 18 rows, the album cover of the playing track is shown at the left of the player, unmodified (scaled to 8 x 4 cells, never cropped or covered), and `Spotify` is written at the end of the title row; `O` opens the playing track on Spotify's web player. The daemon fetches the image from Spotify's image CDN (`https://i.scdn.co/image/...` only, no token is sent) and keeps only the last one in memory; nothing is written to disk. It is off inside tmux or screen, and `CUEFERRY_COVER=off` turns it off anywhere. Other terminals show no cover.
-- The player at the top has no frame: the title (bold, in the accent color), the artists and album, the progress bar, and, when the terminal is at least 18 rows high, where it plays (`Playing on Kitchen`, `Paused on Kitchen`, or `Device: Kitchen` when it is stopped) with the volume, shuffle and repeat. A terminal of 12 to 17 rows leaves out that last line, and a shorter one shows the title and the progress bar only. Set `CUEFERRY_CONTRAST=high` for a high-contrast look (no dim text, a black-on-white progress bar).
+- [The screen](#the-screen)
+- [Keys](#keys)
+- [Home](#home)
+- [Search](#search)
+- [Queue](#queue)
+- [Library](#library)
+- [Opened lists, results, and playing a list](#opened-lists-results-and-playing-a-list)
+- [Favorites and adding to playlists](#favorites-and-adding-to-playlists)
+- [Cover art](#cover-art)
+- [Setup guide](#setup-guide)
 
-- TUI keys: `space` play/pause, `n`/`p` next/previous, `+`/`-` volume (1% steps), `←`/`→` (or `h`/`l`) seek 10s, `s` shuffle, `r` repeat, `j`/`k` move (`PageUp`/`PageDown` 10 rows, `Home`/`End` or `g`/`G` first/last), `Tab`/`1`–`5` tabs, `/` search (the previous term is kept for editing; `Ctrl-U` clears it), `?` menu of the keys that work now, `L` language list, `O` open the playing track on Spotify, `q` back (inside an opened list) or quit (`Ctrl-C` quits from anywhere). `=` is also volume up.
-  - Menu: `?` opens a launcher that lists the actions of the current tab with their keys, for screens too small to show every key hint. Type to filter, `↑`/`↓` (or `Ctrl-n`/`Ctrl-p`) to select, `Enter` to run, `Esc` to close. It runs the default key of the action, so it works the same after you rebind keys.
-  - Search: `/` starts typing. **Search runs automatically 0.4 seconds after you stop typing** (`Enter` confirms; `↑`/`↓` select results while typing).
-  - Opened lists: a playlist, an album, an artist's albums, saved albums, your top artists, and so on open **inside the tab you opened them from** (Home, Library, or Search), over that tab's own content; the title is shown above the rows, and `Esc` (or `q`) closes the list (one step at a time if you opened lists inside lists), putting the cursor back. Each tab keeps its lists when you leave it and come back; pressing the key of the tab you are on (`4` on Library) closes them. `Enter` plays a row, `a` queues a track, `o` opens an album, artist, or playlist.
-  - Kinds: `[` `]` (`Tab` while typing) switch between tracks, albums, artists, and playlists, searching again with the same terms.
-  - Library: `A` shows your saved albums, `R` your followed artists, `H` your recently played tracks (a track played several times in a row is listed once), and `t` your top artists (the last six months; one request each time you press it) in the results list (then `o` opens an album or an artist, `Enter` plays). `Enter` opens a playlist, `P` plays it. **Someone else's playlist (one you follow) cannot be read, because of a Spotify restriction**, so it is marked `[play only]` and `Enter` plays it without opening it (`cueferry playlist list` says "content unavailable").
-  - Home (`1`) is the tab the TUI starts on and shows only what you played recently: the albums of your recently played tracks, newest first, each album once (from the last 50 tracks played). The list is fetched once when the TUI connects to the daemon (one request), and again with `1` when it is more than a minute old. `Enter` plays an album, `o` opens its tracks (`Esc` comes back; in the opened album, `o` on a track opens its album again). Spotify's own mixes (Daily Mix and the like), recommendations, and featured playlists are not available to apps in Development Mode, so they are not shown.
-  - Queue: `j`/`k` select a row and `Enter` plays it. There is no "play this one" call in Spotify's API, so `cueferry` skips forward to it, the way the official apps do: the rows before it are skipped (and leave the queue). Up to the first 20 rows can be chosen (on this PC, rows 11 to 20 become choosable a moment after the queue changes). If the queue changed since the screen was drawn, nothing is skipped and you are asked to choose again; if a skip fails halfway, the message says how far it got. It works on this PC (Soloist) and on other devices (one Web API call per skipped row).
-  - Play a whole list: `P` in an opened list or in the search results plays from the selected row to the end (up to 50 tracks; rows that are not tracks are skipped). When this PC (Soloist) is the target, Soloist can start only one URI, so the first track plays and the rest are added to the queue in order (tracks already in the queue play before them, and a failure partway says how far it got). On another device, the whole list is sent in one request.
-  - Results: `Enter` plays (albums, artists, and playlists play as a context), `a` adds to the queue (tracks only), `o` opens a playlist, an album (its tracks), an artist (its albums), or, on a track, the album it is on; open an album from the artist's list with `o` again. The `?` menu offers only the actions that work for the selected row.
-- Favorites and adding to playlists (TUI): `f` adds or removes the **playing track** in Liked Songs (it toggles on each press; the player shows `♥` before the title if it is a favorite, `♡` if not). `F` does the same for the **selected track** in a list (search results, playlist contents, queue). `c` adds the playing track and `C` adds the selected track to a playlist (choose from the list and press `Enter`; `Esc` cancels). Only playlists you own or collaborate on can be chosen. Only tracks are supported (not episodes or albums). From the CLI, use `cueferry library save|remove` and `cueferry playlist add`.
+To choose where to play, see the Devices tab in [playback.md](playback.md). To rebind keys, see [configuration.md](configuration.md).
+
+## The screen
+
+### The player
+
+The player at the top has no frame. It shows:
+
+- the title (bold, in the accent color);
+- the artists and album;
+- the progress bar;
+- when the terminal is at least 18 rows high, where it plays (`Playing on Kitchen`, `Paused on Kitchen`, or `Device: Kitchen` when it is stopped), with the volume, shuffle and repeat.
+
+| Terminal height | What the player shows |
+|---|---|
+| 18 rows or more | everything above |
+| 12 to 17 rows | without the last line (where it plays, volume, shuffle, repeat) |
+| shorter | the title and the progress bar only |
+
+Set `CUEFERRY_CONTRAST=high` for a high-contrast look (no dim text, a black-on-white progress bar).
+
+### Key hints
+
+The bottom of the TUI always shows one line of key hints for what you can do here.
+
+- Key names are in reverse video.
+- The content changes by tab and while typing.
+- On a narrow terminal, lower-priority hints are dropped first. On a very narrow one only the keys `q` and `?` are shown.
+- The transport keys (`n`, `p`, `+`, `-`, the arrows, `s`, `r`), `f`/`F`, `c`/`C` and `L` are not in the line; `?` lists them.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `space` | play/pause |
+| `n` / `p` | next / previous |
+| `+` / `-` | volume (1% steps); `=` is also volume up |
+| `←` / `→` (or `h` / `l`) | seek 10 s |
+| `s` | shuffle |
+| `r` | repeat |
+| `j` / `k` | move |
+| `PageUp` / `PageDown` | move 10 rows |
+| `Home` / `End` or `g` / `G` | first / last |
+| `Tab`, `1`–`5` | tabs |
+| `/` | search (the previous term is kept for editing; `Ctrl-U` clears it) |
+| `?` | menu of the keys that work now |
+| `L` | language list |
+| `O` | open the playing track on Spotify |
+| `q` | back (inside an opened list) or quit |
+| `Ctrl-C` | quit from anywhere |
+
+### The `?` menu
+
+`?` opens a launcher that lists the actions of the current tab with their keys, for screens too small to show every key hint.
+
+- Type to filter.
+- `↑` / `↓` (or `Ctrl-n` / `Ctrl-p`) select.
+- `Enter` runs the action, `Esc` closes the menu.
+- It runs the default key of the action, so it works the same after you rebind keys.
+- It offers only the actions that work for the selected row.
+
+## Home
+
+`1` is the tab the TUI starts on. It shows only what you played recently: the albums of your recently played tracks, newest first, each album once (from the last 50 tracks played).
+
+- The list is fetched once when the TUI connects to the daemon (one request), and again with `1` when it is more than a minute old.
+- `Enter` plays an album. `o` opens its tracks (`Esc` comes back; in the opened album, `o` on a track opens its album again).
+
+> [!NOTE]
+> Spotify's own mixes (Daily Mix and the like), recommendations, and featured playlists are not available to apps in Development Mode, so they are not shown.
+
+## Search
+
+`/` starts typing. The field is at the top of the Search tab, above the kinds and the results.
+
+- **Search runs automatically 0.4 seconds after you stop typing.** `Enter` confirms; `↑` / `↓` select results while typing.
+- `←` / `→`, `Home` / `End`, `Backspace` and `Delete` edit at the caret. `Ctrl-U` clears.
+- A paste goes in as one line (the search starts when you stop typing).
+- `[` `]` (`Tab` while typing) switch between tracks, albums, artists, and playlists, searching again with the same terms.
+- When there is nothing to list, the tab says whether it is searching, found nothing for the term, or failed (`Enter` tries again).
+
+## Queue
+
+`j` / `k` select a row and `Enter` plays it.
+
+- There is no "play this one" call in Spotify's API, so `cueferry` skips forward to it, the way the official apps do: the rows before it are skipped (and leave the queue).
+- Up to the first 20 rows can be chosen. On this PC, rows 11 to 20 become choosable a moment after the queue changes.
+- If the queue changed since the screen was drawn, nothing is skipped and you are asked to choose again.
+- If a skip fails halfway, the message says how far it got.
+- It works on this PC (Soloist) and on other devices (one Web API call per skipped row).
+
+## Library
+
+| Key | Shows (in the results list) |
+|---|---|
+| `A` | your saved albums |
+| `R` | your followed artists |
+| `H` | your recently played tracks (a track played several times in a row is listed once) |
+| `t` | your top artists (the last six months; one request each time you press it) |
+
+In these lists, `o` opens an album or an artist, and `Enter` plays.
+
+Playlists: `Enter` opens a playlist, and `P` plays it.
+
+> [!WARNING]
+> **Someone else's playlist (one you follow) cannot be read, because of a Spotify restriction.** It is marked `[play only]`, and `Enter` plays it without opening it (`cueferry playlist list` says "content unavailable").
+
+## Opened lists, results, and playing a list
+
+### Opened lists
+
+A playlist, an album, an artist's albums, saved albums, your top artists, and so on open **inside the tab you opened them from** (Home, Library, or Search), over that tab's own content.
+
+- The title is shown above the rows.
+- `Esc` (or `q`) closes the list, one step at a time if you opened lists inside lists, putting the cursor back.
+- Each tab keeps its lists when you leave it and come back. Pressing the key of the tab you are on (`4` on Library) closes them.
+- `Enter` plays a row, `a` queues a track, `o` opens an album, artist, or playlist.
+
+### Results
+
+| Key | Action |
+|---|---|
+| `Enter` | plays (albums, artists, and playlists play as a context) |
+| `a` | adds to the queue (tracks only) |
+| `o` | opens a playlist, an album (its tracks), an artist (its albums), or, on a track, the album it is on; open an album from the artist's list with `o` again |
+
+### Play a whole list
+
+`P` in an opened list or in the search results plays from the selected row to the end (up to 50 tracks; rows that are not tracks are skipped).
+
+- **When this PC (Soloist) is the target**, Soloist can start only one URI. The first track plays and the rest are added to the queue in order. Tracks already in the queue play before them, and a failure partway says how far it got.
+- **On another device**, the whole list is sent in one request.
+
+## Favorites and adding to playlists
+
+| Key | Action |
+|---|---|
+| `f` | adds or removes the **playing track** in Liked Songs (it toggles on each press; the player shows `♥` before the title if it is a favorite, `♡` if not) |
+| `F` | the same for the **selected track** in a list (search results, playlist contents, queue) |
+| `c` | adds the playing track to a playlist |
+| `C` | adds the selected track to a playlist |
+
+For `c` and `C`, choose the playlist from the list and press `Enter`; `Esc` cancels.
+
+- Only playlists you own or collaborate on can be chosen.
+- Only tracks are supported (not episodes or albums).
+- From the CLI, use `cueferry library save|remove` and `cueferry playlist add`.
+
+## Cover art
+
+In a terminal that draws Kitty graphics (kitty, WezTerm, Ghostty) and at least 60 columns by 18 rows, the album cover of the playing track is shown at the left of the player.
+
+- The cover is unmodified (scaled to 8 x 4 cells, never cropped or covered), and `Spotify` is written at the end of the title row.
+- `O` opens the playing track on Spotify's web player.
+- The daemon fetches the image from Spotify's image CDN (`https://i.scdn.co/image/...` only, no token is sent) and keeps only the last one in memory. Nothing is written to disk.
+- It is off inside tmux or screen, and `CUEFERRY_COVER=off` turns it off anywhere.
+- Other terminals show no cover.
+
+## Setup guide
+
+When the TUI cannot reach `cueferryd`, or Soloist is not connected, the player area says what is wrong and the next step, one item at a time. It uses the same checks as `cueferry doctor`.
+
+It can report:
+
+- the daemon is not running
+- no Client ID
+- not logged in
+- a login state that cannot be read
+- missing permissions
+- an expired or crashed Soloist
+- Soloist not connected
+
+It looks again every few seconds and goes away by itself once playback can work. Registering the app, accepting the terms and getting Soloist stay your own steps.
