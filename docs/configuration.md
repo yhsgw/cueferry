@@ -1,0 +1,16 @@
+# Configuration
+
+Environment variables used at startup are listed in [DESIGN.md](../DESIGN.md) (section 4, "Environment variables").
+
+## Changing the TUI keys
+Put `action = key` lines in `~/.config/cueferry/keys.conf` (`$XDG_CONFIG_HOME/cueferry/keys.conf`); `#` starts a comment, and a key is one character or `space`. A rebound action no longer answers to its old key; the key hints and the `?` launcher show the rebound keys in place of the old ones. Typing mode, `Enter`, `Tab`, `1`-`5`, `?`, `j`, `k`, `P`, `=`, and the list commands `t`, `g`, `G`, `A`, `R`, `H`, `O` are fixed and cannot be bound. The arrows are fixed too: they keep seeking even when `seek_back`/`seek_forward` are rebound (only `h`/`l` move to the new keys). A mistake (an unknown action, a key used twice) is shown in the TUI, and the default keys are used.
+```
+next = e
+prev = b
+play_pause = space
+```
+Actions (default key): `play_pause` (space), `next` (n), `prev` (p), `quit` (q), `search` (/), `queue_add` (a), `open` (o), `favorite` (f), `favorite_selected` (F), `playlist_add` (c), `playlist_add_selected` (C), `shuffle` (s), `repeat` (r), `volume_up` (+), `volume_down` (-), `seek_back` (h), `seek_forward` (l), `kind_next` (]), `kind_prev` ([), `language` (L).
+
+## Display language
+
+The output of `cueferry`, its errors, `--help`, the TUI, and the error messages from `cueferryd` are available in English, Japanese, Korean, Spanish, German, and French (more can be added: see [CONTRIBUTING.md](../CONTRIBUTING.md)). The language is the first one that is determined, in this order: the `CUEFERRY_LANG` environment variable, the saved setting (`~/.config/cueferry/lang`), then `LC_ALL`, `LC_MESSAGES`, and `LANG`. The value is matched against the available languages by its name and then by its language part (`ja_JP.UTF-8` and `ja-JP` both select `ja`); anything else, or nothing, means English (for example `CUEFERRY_LANG=en cueferry --help`). A message that is not translated yet is shown in English. In the TUI, `L` opens a list of the languages, each by its own name, with `*` on the one in use. Choose with `↑`/`↓` (or `j`/`k`) and `Enter`, or press a digit `1`–`9` to choose that row at once; `Esc` (or `q`) cancels. The choice takes effect immediately and is saved for the next start (if `CUEFERRY_LANG` is set, it takes precedence, and the list says so). The error messages that `cueferryd` returns are produced in the language of the `cueferry` that sent the request, regardless of `cueferryd`'s own environment. Exceptions: the reasons a login flow fails (the browser-approval listener) and `cueferryd`'s own logs use `cueferryd`'s language. The approval-complete page shown in the browser is bilingual.

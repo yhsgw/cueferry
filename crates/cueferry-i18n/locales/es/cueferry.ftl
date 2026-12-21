@@ -220,7 +220,7 @@ tui-kind-hint = { "  " }[ ] cambia el tipo
 tui-banner-disconnected = [Desconectado] No se puede conectar con cueferryd. Puede que lo mostrado esté desactualizado{ " " }
 tui-banner-no-backend = [Soloist no conectado]{ " " }
 tui-guide-daemon-down = cueferryd no se está ejecutando.
-tui-guide-daemon-down-next = Siguiente: { $command } (README: Running as a service)
+tui-guide-daemon-down-next = Siguiente: { $command } (docs/service.md)
 tui-guide-client-id = No hay ningún Client ID.
 tui-guide-client-id-next = Siguiente: guárdalo en ~/.config/cueferry/client_id.txt (modo 600) o define CUEFERRY_CLIENT_ID
 tui-guide-login = No has iniciado sesión en Spotify.
@@ -234,7 +234,7 @@ tui-guide-soloist-expired-next = Siguiente: instala una versión nueva de Solois
 tui-guide-soloist-crashed = Soloist se detuvo y se está reiniciando.
 tui-guide-soloist-crashed-next = Siguiente: mira `{ $command }` o ejecuta `cueferry doctor`
 tui-guide-backend = Soloist no está conectado.
-tui-guide-backend-next = Siguiente: ejecuta `cueferry doctor`; Soloist debe estar instalado y emparejado (README, pasos 2-4)
+tui-guide-backend-next = Siguiente: ejecuta `cueferry doctor`; Soloist debe estar instalado y emparejado (docs/setup.md, pasos 2-4)
 
 ## Spotify Web API errors
 

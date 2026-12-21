@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        cueferry is for a single user and within Spotify's Development Mode limits (see "Scope" in the README).
+        cueferry is for a single user and within Spotify's Development Mode limits (see the README).
         Downloading or recording tracks, multiple users, and commercial use are out of scope.
   - type: textarea
     id: problem

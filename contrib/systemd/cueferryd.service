@@ -1,4 +1,4 @@
-# User service for cueferryd. See the README for installation.
+# User service for cueferryd. See docs/service.md for installation.
 #   mkdir -p ~/.config/systemd/user && cp contrib/systemd/cueferryd.service ~/.config/systemd/user/
 #   systemctl --user daemon-reload && systemctl --user enable --now cueferryd
 [Unit]

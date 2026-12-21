@@ -30,7 +30,7 @@ This is a personal project maintained in spare time. Reports are handled on a be
 
 ## What is not in scope
 
-These are documented, accepted risks for a single-user machine (see "Handling secrets" in the README and `DESIGN.md`):
+These are documented, accepted risks for a single-user machine (see "Handling secrets" in `docs/terms-and-secrets.md` and `DESIGN.md`):
 
 - Any process of the same user can control Soloist over its local WebSocket (it has no authentication and is bound to `127.0.0.1`).
 - While the browser is opened for login, the authorization URL (which contains the Client ID) is visible in the process list (as an argument of `xdg-open`, or of `open` on macOS).
