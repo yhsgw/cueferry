@@ -219,7 +219,7 @@ tui-kind-hint = { "  " }[ ] で種別を切り替え
 tui-banner-disconnected = [切断] cueferryd に接続できません。表示は古い情報です{ " " }
 tui-banner-no-backend = [Soloist 未接続]{ " " }
 tui-guide-daemon-down = cueferryd が動いていません。
-tui-guide-daemon-down-next = 次の一手: { $command }(README「サービスとして動かす」)
+tui-guide-daemon-down-next = 次の一手: { $command }(docs/service.md)
 tui-guide-client-id = Client ID が未設定です。
 tui-guide-client-id-next = 次の一手: ~/.config/cueferry/client_id.txt(モード 600)に保存、または CUEFERRY_CLIENT_ID を設定
 tui-guide-login = Spotify にログインしていません。
@@ -233,7 +233,7 @@ tui-guide-soloist-expired-next = 次の一手: 新しい Soloist を入れ、cue
 tui-guide-soloist-crashed = Soloist が止まり、再起動を待っています。
 tui-guide-soloist-crashed-next = 次の一手: `{ $command }` を見るか、`cueferry doctor` を実行
 tui-guide-backend = Soloist に接続できていません。
-tui-guide-backend-next = 次の一手: `cueferry doctor` を実行。Soloist の導入とペアリングが必要(README の手順 2〜4)
+tui-guide-backend-next = 次の一手: `cueferry doctor` を実行。Soloist の導入とペアリングが必要(docs/setup.md の手順 2〜4)
 
 ## Spotify Web API errors
 

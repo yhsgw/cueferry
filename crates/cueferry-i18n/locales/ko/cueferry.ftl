@@ -220,7 +220,7 @@ tui-kind-hint = { "  " }[ ] 키로 종류를 바꿉니다
 tui-banner-disconnected = [연결 끊김] cueferryd에 연결할 수 없습니다. 표시된 내용이 오래되었을 수 있습니다{ " " }
 tui-banner-no-backend = [Soloist 연결 안 됨]{ " " }
 tui-guide-daemon-down = cueferryd가 실행 중이 아닙니다.
-tui-guide-daemon-down-next = 다음 단계: { $command } (README: 서비스로 실행)
+tui-guide-daemon-down-next = 다음 단계: { $command } (docs/service.md)
 tui-guide-client-id = Client ID가 설정되지 않았습니다.
 tui-guide-client-id-next = 다음 단계: ~/.config/cueferry/client_id.txt(모드 600)에 저장하거나 CUEFERRY_CLIENT_ID를 설정
 tui-guide-login = Spotify에 로그인하지 않았습니다.
@@ -234,7 +234,7 @@ tui-guide-soloist-expired-next = 다음 단계: 새 Soloist 빌드를 설치하�
 tui-guide-soloist-crashed = Soloist가 멈춰 다시 시작하는 중입니다.
 tui-guide-soloist-crashed-next = 다음 단계: `{ $command }`를 보거나 `cueferry doctor` 실행
 tui-guide-backend = Soloist에 연결되지 않았습니다.
-tui-guide-backend-next = 다음 단계: `cueferry doctor` 실행. Soloist 설치와 페어링 필요 (README 2~4단계)
+tui-guide-backend-next = 다음 단계: `cueferry doctor` 실행. Soloist 설치와 페어링 필요 (docs/setup.md 2~4단계)
 
 ## Spotify Web API errors
 

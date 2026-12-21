@@ -1,6 +1,6 @@
 # Design
 
-This document explains how cueferry is built and why. For what it does and how to use it, see `README.md`. What is described as cueferry's own behavior exists in the code; things that do not exist are listed in [§9](#9-limitations-and-not-implemented). §3 (Soloist) and §5 (Spotify) record external observations, which may be out of date.
+This document explains how cueferry is built and why. For what it does and how to use it, see `README.md` and the pages in `docs/`. What is described as cueferry's own behavior exists in the code; things that do not exist are listed in [§9](#9-limitations-and-not-implemented). §3 (Soloist) and §5 (Spotify) record external observations, which may be out of date.
 
 cueferry is an unofficial tool. It is not affiliated with, endorsed by, or sponsored by Spotify.
 
@@ -58,7 +58,7 @@ The Web API does not stream audio; playback means sending commands to a Connect 
 - Soloist picks the WebSocket port; `cueferryd` reads `ws.addr` and `ws.port` from the data directory and connects, retrying if the files are stale.
 - Soloist holds an exclusive lock on `.lock` in its data directory. If the lock is held, `cueferryd` assumes another Soloist (started by hand, or left behind by a crashed `cueferryd`) is running, does not start a second one, and uses that one.
 - A Soloist build expires 90 days after it was built and exits with code 10. `cueferryd` reads the build time from `soloist --version` (`build <UNIX seconds>`, else the `(YYYYMMDD)` date), reports the expiry in `cueferry doctor`, and warns when 14 days or fewer remain. Exit code 10 is not restarted. Updating is manual.
-- Pairing (`soloist -n <name> --pair`) and storing the API key (`soloist setup-api-key`, reading standard input) are done by the user once; see `README.md`. `cueferryd` does not handle the API key.
+- Pairing (`soloist -n <name> --pair`) and storing the API key (`soloist setup-api-key`, reading standard input) are done by the user once; see `docs/setup.md`. `cueferryd` does not handle the API key.
 - On shutdown the socket is removed first, then the lock is released, so a restarted `cueferryd` is not affected.
 
 ### Soloist behavior this design depends on
@@ -137,10 +137,10 @@ Read on 2026-12-12: the Developer Terms last updated 2026-12-08 and the Develope
 - **Caching and storing**: Terms IV.3 allows only temporary caching of metadata and cover art, and temporary storage of other Spotify Content only as long as it is essential. cueferry keeps lists in memory only, and the cover art is one image, in memory, in the daemon and the TUI, never on disk.
 - **AI-assisted development tools (Terms IV.4, new)**: documentation, sample materials and APIs may be given to such a tool; other Spotify Content may not (names, URIs, playlists, history, account data). So the output of cueferry against a real account is not given to one; tests and examples use made-up data. What is given must not be retained or used for training by the tool's provider.
 - **Agents and control methods (Policy III, new wording)**: no AI agent or assistant, and no app that lets a user control Spotify by voice, eyes, haptics, gestures or biological output. cueferry is operated by keyboard, commands and media keys and has no AI or voice feature; this reading is that the clause does not cover it, which the text does not say. cueferry adds no integration meant for AI agents.
-- **Attribution (Policy II.4, II.5)**: Spotify content must be attributed with the Spotify marks and linked back; playback must show the cover art, the metadata and the attribution (II.5 now names the attribution). A terminal cannot show the logo and the guidelines do not cover terminals, so this is a known gap (see the README). The TUI writes the word `Spotify` on the title row whenever it shows a track, and `O` opens the track's page: a text attribution and a link, not the mark. Where no cover is drawn (a terminal without Kitty graphics, tmux, a small window) the cover art is missing, and the CLI playback commands show nothing.
+- **Attribution (Policy II.4, II.5)**: Spotify content must be attributed with the Spotify marks and linked back; playback must show the cover art, the metadata and the attribution (II.5 now names the attribution). A terminal cannot show the logo and the guidelines do not cover terminals, so this is a known gap (see `docs/terms-and-secrets.md`). The TUI writes the word `Spotify` on the title row whenever it shows a track, and `O` opens the track's page: a text attribution and a link, not the mark. Where no cover is drawn (a terminal without Kitty graphics, tmux, a small window) the cover art is missing, and the CLI playback commands show nothing.
 - **Content classifications (Policy II.4, new)**: show age and content classifications where local law requires it. cueferry shows none, including the explicit flag.
 - **Visual differentiation (Policy VI, new)**: the look must not be mistaken for Spotify's. The TUI uses the terminal's own colors with a cyan accent and no Spotify typeface or logo.
-- **End user agreement and privacy policy (Terms V.11, V.12)**: written for developers who distribute an app to end users. Here each user registers their own app, and no app with embedded credentials is distributed, so these are read as not applying. The README says what is stored and that nothing leaves the machine except calls to Spotify.
+- **End user agreement and privacy policy (Terms V.11, V.12)**: written for developers who distribute an app to end users. Here each user registers their own app, and no app with embedded credentials is distributed, so these are read as not applying. `docs/terms-and-secrets.md` says what is stored and that nothing leaves the machine except calls to Spotify.
 
 ## 6. IPC contract
 
@@ -168,7 +168,7 @@ Read on 2026-12-12: the Developer Terms last updated 2026-12-08 and the Develope
 - **Favorites and playlist adds**: the current state of a track comes from `library.contains`, asked once per track, and an answer for another track is never used. The playlist chooser lists only playlists you can write to.
 - **Scripting**: `--json`, `--format` templates, `watch` (one JSON object per line), and exit codes by error kind. Deletes need `--yes`; creating a playlist requires an explicit public or private choice.
 - **Output safety**: names that other users can set (playlists, tracks) are printed with control characters replaced by spaces, so escape sequences and newlines cannot reach the terminal or split a line. `web_url` accepts only an ASCII alphanumeric ID of at most 40 characters.
-- **Language**: every message is a key in a per-language Fluent catalog (`crates/cueferry-i18n/locales/<code>/cueferry.ftl`, embedded in the binary); English is the reference and the fallback for any key a language lacks, so a language can be added without touching Rust code. The order of precedence is in `README.md`. The login listener's failure reasons and `cueferryd`'s logs use the daemon's own language.
+- **Language**: every message is a key in a per-language Fluent catalog (`crates/cueferry-i18n/locales/<code>/cueferry.ftl`, embedded in the binary); English is the reference and the fallback for any key a language lacks, so a language can be added without touching Rust code. The order of precedence is in `docs/configuration.md`. The login listener's failure reasons and `cueferryd`'s logs use the daemon's own language.
 
 ## 8. Testing
 

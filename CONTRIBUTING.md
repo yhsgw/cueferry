@@ -43,6 +43,18 @@ Please have a native speaker review a translation before sending it.
 - Write tests in English. `.cargo/config.toml` pins the display language of the tests to English, so assert on a stable part of the English message (for example `contains("not readable")`), not on a whole sentence. Use another language only to test that language: select it in the test (`with_lang(Lang::JA, ...)`), and keep the Japanese text to what the test is about (a translation, or the width of full-width characters).
 - In code, never write a user-facing string directly: add a key to `locales/en/cueferry.ftl` (and to `ja` if you can) and use `t!("key", name = value)` (a `String`), `ts!("key")` (a `&'static str`, for a message without values), or `t_in!(lang, "key", ...)` (in a given language). The tests fail if a key used in code is missing from English, or if an English key is unused.
 
+## Running the tests
+
+```
+cargo test --workspace      # all tests (they use a fake Spotify and a fake Soloist; no real account is touched)
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --check
+scripts/test-install.sh     # tests for the install script
+scripts/test-uninstall.sh   # tests for the uninstall script
+```
+
+The tests run in English: `.cargo/config.toml` sets `CUEFERRY_LANG=en` for cargo, so they do not depend on your locale or saved setting.
+
 ## Code map
 
 ```
@@ -81,7 +93,7 @@ The key hints at the bottom of the TUI and the `?` launcher are both made from o
 ## TUI code notes
 
 - **Keys.** Normal-mode keys are handled in `run_normal_key` (`tui/app/key_handlers.rs`). Typing, the launcher and the playlist picker have their own handlers; their key hints are in `mode_hint_rows` (`tui/actions.rs`).
-- **Fixed keys.** Keys that `keys.conf` cannot rebind are listed in `RESERVED` (`tui/keys.rs`). When you add a fixed key, add it there, to the test of that list, and to the README sentence about fixed keys. The arrow keys are always fixed.
+- **Fixed keys.** Keys that `keys.conf` cannot rebind are listed in `RESERVED` (`tui/keys.rs`). When you add a fixed key, add it there, to the test of that list, and to the sentence about fixed keys in `docs/configuration.md`. The arrow keys are always fixed.
 - **Tabs.** The order is Home (`1`), Search (`2`), Queue (`3`), Library (`4`), Devices (`5`), and it is written once: `Tab::ALL` (`tui/app.rs`). The Tab key, the number keys, the tab bar and the launcher rows follow it, and `Tab::label` has the message keys. A new tab needs its variant, an entry in `Tab::ALL`, a `Tab::label` arm, a number key in `RESERVED` (a test checks this), a loader in `goto`, and its drawing in `ui.rs`. `App::new()` starts on Search (many tests rely on it); `run` switches to Home with `start_on_home()`.
 - **Request numbers.** `last_search_id` is one number for searches and for "open a list" requests: an answer whose number is not the latest is dropped. While a search is in flight (`search_pending`), closing a list (`close_list`) or pressing the key of the current tab does not move the number. Asking for a list (`begin_open`) supersedes a search in flight and clears `sent`, so the same term can be sent again. Do not split the number in two without a plan for stale answers: the single number fails safe (it may drop an answer, but never shows an old one).
 - **Narrow screens.** Lines are cut by whole items (`fit_guide`, `visible_tabs`, the hint rows); wide characters count as two columns.

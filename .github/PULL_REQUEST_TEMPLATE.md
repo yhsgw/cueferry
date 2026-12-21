@@ -8,7 +8,7 @@
 - [ ] `cargo clippy --workspace --all-targets` and `cargo fmt --check` pass
 - [ ] No secrets, tokens, or Client ID in the diff
 - [ ] User-facing text is a message key (added to `locales/en/cueferry.ftl`), not a string in code
-- [ ] `README.md` / `DESIGN.md` are updated if behavior or a rule changed
+- [ ] `README.md`, `docs/` and `DESIGN.md` are updated if behavior or a rule changed
 
 ## Translations (only if you touched `locales/`)
 
