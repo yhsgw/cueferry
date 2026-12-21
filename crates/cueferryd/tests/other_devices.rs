@@ -442,6 +442,53 @@ async fn the_remote_queue_is_shown_and_fetched_only_when_the_track_changes() {
     assert_eq!(hits(&server, "GET", "/me/player/queue").await, 1);
 }
 
+#[tokio::test]
+async fn a_track_added_while_another_device_plays_shows_in_the_queue_at_once() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    // A queue that gains one row after the POST, like Spotify's.
+    let added = Arc::new(AtomicBool::new(false));
+    let seen = added.clone();
+    Mock::given(method("GET"))
+        .and(path("/me/player/queue"))
+        .respond_with(move |_: &wiremock::Request| {
+            let mut rows = vec![json!({"uri": "spotify:track:3X", "name": "old row",
+                "duration_ms": 90_000, "artists": [{"name": "A"}], "album": {"name": "Alb"}})];
+            if seen.load(Ordering::SeqCst) {
+                rows.push(json!({"uri": "spotify:track:4Y", "name": "new row",
+                    "duration_ms": 90_000, "artists": [{"name": "A"}], "album": {"name": "Alb"}}));
+            }
+            ResponseTemplate::new(200).set_body_json(json!({"queue": rows}))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/me/player/queue"))
+        .respond_with(move |_: &wiremock::Request| {
+            added.store(true, Ordering::SeqCst);
+            ResponseTemplate::new(204)
+        })
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    let _sub = env.out.subscribe();
+    wait_state(&env.out, |s| {
+        s["control"] == "remote" && s["queue"].as_array().is_some_and(|q| q.len() == 1)
+    })
+    .await;
+    Client::new(env.path.clone())
+        .mutate("queue.add", json!({"uri": "spotify:track:4Y"}))
+        .await
+        .unwrap();
+    // The track did not change, so only a refresh after the add can show the new row.
+    let s = wait_state(&env.out, |s| {
+        s["queue"].as_array().is_some_and(|q| q.len() == 2)
+    })
+    .await;
+    assert_eq!(s["queue"][1]["name"], "new row");
+}
+
 async fn mount_remote_queue(server: &MockServer) {
     let items: Vec<Value> = (0..3)
         .map(|i| {
