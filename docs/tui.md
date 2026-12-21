@@ -2,6 +2,8 @@
 
 Start it with `cueferry tui`.
 
+![cueferry TUI demo: the Home, Queue, Search, and Devices tabs](img/demo.gif)
+
 - The bottom of the TUI always shows one line of key hints for what you can do here (key names in reverse video; the content changes by tab and while typing; on a narrow terminal, lower-priority hints are dropped first, and on a very narrow one only the keys `q` and `?` are shown). The transport keys (`n`, `p`, `+`, `-`, the arrows, `s`, `r`), `f`/`F`, `c`/`C` and `L` are not in the line; `?` lists them.
 - Search (`/`): the field is at the top of the Search tab, above the kinds and the results. `←`/`→`, `Home`/`End`, `Backspace` and `Delete` edit at the caret, `Ctrl-U` clears, and a paste goes in as one line (the search starts when you stop typing). When there is nothing to list, the tab says whether it is searching, found nothing for the term, or failed (`Enter` tries again).
 - Setup guide: when the TUI cannot reach `cueferryd`, or Soloist is not connected, the player area says what is wrong and the next step, one item at a time (the daemon is not running, no Client ID, not logged in, a login state that cannot be read, missing permissions, an expired or crashed Soloist, Soloist not connected), using the same checks as `cueferry doctor`. It looks again every few seconds and goes away by itself once playback can work. Registering the app, accepting the terms and getting Soloist stay your own steps.

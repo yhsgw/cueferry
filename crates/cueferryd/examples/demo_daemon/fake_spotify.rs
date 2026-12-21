@@ -6,6 +6,7 @@
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -69,11 +70,15 @@ pub async fn mount(server: &MockServer) {
     // Shuffle is the one setting the demo keeps (the screen shows it right after the key).
     let shuffle = Arc::new(AtomicBool::new(false));
     let s = shuffle.clone();
+    let started = Instant::now();
     Mock::given(method("GET"))
         .and(path("/me/player"))
         .respond_with(move |_: &Request| {
             let mut p = player_json();
             p["shuffle_state"] = json!(s.load(Ordering::Relaxed));
+            // The track plays on from where the demo started (it stops short of the end).
+            let played = started.elapsed().as_millis() as u64;
+            p["progress_ms"] = json!((83_000 + played).min(200_000));
             ResponseTemplate::new(200).set_body_json(p)
         })
         .mount(server)

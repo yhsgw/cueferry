@@ -121,3 +121,19 @@ async fn a_shuffle_change_shows_in_the_next_player_read() {
     api.player_shuffle(false).await.unwrap();
     assert_eq!(api.player().await.unwrap().unwrap()["shuffle_state"], false);
 }
+
+#[tokio::test]
+async fn the_playing_track_moves_forward_with_time() {
+    let server = MockServer::start().await;
+    fake_spotify::mount(&server).await;
+    let (_mgr, api) = common::logged_in(&server);
+    let at = async || {
+        api.player().await.unwrap().unwrap()["progress_ms"]
+            .as_u64()
+            .unwrap()
+    };
+    let first = at().await;
+    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    let later = at().await;
+    assert!(later >= first + 1000, "{first} -> {later}");
+}
