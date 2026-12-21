@@ -33,6 +33,10 @@ q Quit  ? Menu  / Search  space Play/Pause  Enter Skip to this  Tab Tabs
 
 What it does not do: download or record tracks, support several users, remove or reorder queue items, or choose the audio quality (the APIs do not allow them). The full list is in [DESIGN.md](DESIGN.md) §9. It is for one user, within the limits of Spotify's Personal tier (formerly Development Mode).
 
+A short recording (searching, adding to the queue, switching tabs), with the same kind of made-up data and no cover:
+
+![cueferry TUI demo: the Home, Queue, Search, and Devices tabs](docs/img/demo.gif)
+
 ## How it works
 - `cueferryd` is a background daemon. It is the only process that holds tokens: it talks to Spotify's Web API, supervises Soloist (which plays the audio), and serves the clients over a Unix socket.
 - `cueferry` is the command line and the TUI. It holds no tokens and talks only to `cueferryd`.

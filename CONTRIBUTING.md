@@ -55,6 +55,10 @@ scripts/test-uninstall.sh   # tests for the uninstall script
 
 The tests run in English: `.cargo/config.toml` sets `CUEFERRY_LANG=en` for cargo, so they do not depend on your locale or saved setting.
 
+## Recording the demo GIF
+
+`docs/img/demo.gif` (in the README and `docs/tui.md`) is recorded against `cueferryd/examples/demo_daemon`: the real request handlers over a fake Spotify with made-up data, no cover, no account, and no network. The example is not installed and not part of a release. To record it again, install [vhs](https://github.com/charmbracelet/vhs) with `ttyd` and `ffmpeg` (take them from their official releases and check the checksums), then run `scripts/record-demo.sh` from the repository root. The script is `contrib/demo/demo.tape`; keep the GIF under 1 MB and look at a few frames before you commit it: no real names, no personal information. To look at the demo by hand, run `cargo run -p cueferryd --example demo_daemon -- <existing directory>` and point `CUEFERRY_SOCKET` at the socket path it prints.
+
 ## Code map
 
 ```
