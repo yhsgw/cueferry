@@ -9,7 +9,7 @@ pub mod keys;
 pub mod message;
 pub mod ui;
 
-use app::{App, Cmd, Device, Item, Kind, Link, Playlist};
+use app::{App, Browse, Cmd, Device, Item, Link, More, Next, Playlist, Rows, Source};
 use crossterm::event::{Event, EventStream, KeyEventKind};
 use cueferry_i18n::{t, ts};
 use cueferry_proto::client::{Client, Subscriber};
@@ -27,11 +27,13 @@ enum Msg {
     State(Value),
     Link(bool),
     Done(Result<String, String>),
-    Search(u64, Result<Vec<Item>, String>),
-    Playlists(Result<Vec<Playlist>, String>),
-    PlaylistItems(u64, String, Result<Vec<Item>, String>),
+    Search(u64, Result<Vec<Item>, String>, Option<More>),
+    Playlists(Result<Vec<Playlist>, String>, Option<More>),
+    PlaylistItems(u64, String, Result<Vec<Item>, String>, Option<More>),
+    /// The next page of a list: its token, the rows, and what is left.
+    More(u64, Result<(Rows, Option<More>), String>),
     /// An opened list (an album, an artist, or a list of yours): the token, the kind, the title, and the rows.
-    BrowseItems(u64, app::Browse, String, Result<Vec<Item>, String>),
+    BrowseItems(u64, Browse, String, Result<Vec<Item>, String>, Option<More>),
     Devices(Result<Vec<Device>, String>),
     /// The recently played albums for the Home tab.
     Home(Result<Vec<Item>, String>),
@@ -110,50 +112,125 @@ fn items_in(rows: &Value) -> Vec<Item> {
         .unwrap_or_default()
 }
 
-/// Search only reads, so run it in its own task (so it does not make mutating calls wait).
-fn spawn_search(socket: &Path, id: u64, query: String, kind: Kind, tx: mpsc::Sender<Msg>) {
+/// The rows of a `playlist.list` answer.
+fn playlists_of(v: &Value) -> Vec<Playlist> {
+    v["items"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| {
+                    Some(Playlist {
+                        id: p["id"].as_str()?.to_string(),
+                        name: p["name"].as_str()?.to_string(),
+                        total_items: p["total_items"].as_u64().map(|n| n as u32),
+                        readable: p["readable"].as_bool(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The rows of one page: Spotify's limits.
+const PAGE: u32 = 50;
+const SEARCH_PAGE: u32 = 10;
+/// A search can be read up to this row.
+const SEARCH_ROWS_MAX: u32 = 1000;
+
+/// What is left after the page of `source` that starts at `from`, whose answer is `v`. The next page starts after the rows
+/// that were asked for, not after those that came: the daemon leaves out rows that cannot be read.
+fn next_page(source: &Source, from: &Next, v: &Value) -> Option<More> {
+    let total = v["total"].as_u64().map(|n| n as u32);
+    let at = match from {
+        Next::Offset(n) => *n,
+        Next::After(_) => 0,
+    };
+    let next = match source {
+        // These have one page only.
+        Source::Browse(Browse::Recent | Browse::TopArtists, _) => return None,
+        Source::Browse(Browse::FollowedArtists, _) => Next::After(v["after"].as_str()?.to_string()),
+        // The answer has no total, so an empty page is the end.
+        Source::Search { .. } => {
+            let next = at + SEARCH_PAGE;
+            if v["items"].as_array().is_none_or(Vec::is_empty) || next >= SEARCH_ROWS_MAX {
+                return None;
+            }
+            Next::Offset(next)
+        }
+        _ => {
+            let next = at + PAGE;
+            if total.is_none_or(|t| next >= t) {
+                return None;
+            }
+            Next::Offset(next)
+        }
+    };
+    Some(More::new(source.clone(), next, total))
+}
+
+/// Fetch one page of a list, and tell what is left after it (a read).
+async fn fetch_page(
+    socket: &Path,
+    source: &Source,
+    from: &Next,
+) -> Result<(Value, Option<More>), String> {
+    let (method, mut params) = match source {
+        Source::Search { query, kind } => (
+            "search",
+            json!({"q": query, "kind": kind.as_str(), "limit": SEARCH_PAGE}),
+        ),
+        Source::Playlists => ("playlist.list", json!({"limit": PAGE})),
+        Source::Playlist(id) => ("playlist.items", json!({"id": id, "limit": PAGE})),
+        Source::Browse(kind, id) => (
+            match kind {
+                Browse::Album => "album.tracks",
+                Browse::Artist => "artist.albums",
+                Browse::SavedTracks => "library.list",
+                Browse::SavedAlbums => "library.albums",
+                Browse::FollowedArtists => "library.artists",
+                Browse::Recent => "history.recent",
+                Browse::TopArtists => "top.artists",
+            },
+            json!({"id": id, "limit": PAGE}),
+        ),
+    };
+    match from {
+        Next::Offset(0) => {}
+        Next::Offset(n) => params["offset"] = json!(n),
+        Next::After(id) => params["after"] = json!(id),
+    }
+    let v = Client::new(socket.to_path_buf())
+        .read(method, params)
+        .await
+        .map_err(|e| e.to_string())?;
+    let more = next_page(source, from, &v);
+    Ok((v, more))
+}
+
+/// Fetch a page in its own task (reads do not make mutating calls wait) and send what `msg` makes of it.
+fn spawn_page(
+    socket: &Path,
+    source: Source,
+    from: Next,
+    tx: mpsc::Sender<Msg>,
+    msg: impl FnOnce(Result<(Value, Option<More>), String>) -> Msg + Send + 'static,
+) {
     let socket = socket.to_path_buf();
     tokio::spawn(async move {
-        let mut client = Client::new(socket);
-        let r = client
-            .read(
-                "search",
-                json!({"q": query, "kind": kind.as_str(), "limit": 10}),
-            )
-            .await
-            .map(|v| items_of(&v))
-            .map_err(|e| e.to_string());
-        let _ = tx.send(Msg::Search(id, r)).await;
+        let r = fetch_page(&socket, &source, &from).await;
+        let _ = tx.send(msg(r)).await;
     });
 }
 
-/// Fetch the list of playlists (a read).
-fn spawn_load_playlists(socket: &Path, tx: mpsc::Sender<Msg>) {
-    let socket = socket.to_path_buf();
-    tokio::spawn(async move {
-        let r = Client::new(socket)
-            .read("playlist.list", json!({"limit": 50}))
-            .await
-            .map(|v| {
-                v["items"]
-                    .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|p| {
-                                Some(Playlist {
-                                    id: p["id"].as_str()?.to_string(),
-                                    name: p["name"].as_str()?.to_string(),
-                                    total_items: p["total_items"].as_u64().map(|n| n as u32),
-                                    readable: p["readable"].as_bool(),
-                                })
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            })
-            .map_err(|e| e.to_string());
-        let _ = tx.send(Msg::Playlists(r)).await;
-    });
+/// Split the first page into its rows and what is left.
+fn first_page<T>(
+    r: Result<(Value, Option<More>), String>,
+    rows: impl Fn(&Value) -> T,
+) -> (Result<T, String>, Option<More>) {
+    match r {
+        Ok((v, more)) => (Ok(rows(&v)), more),
+        Err(e) => (Err(e), None),
+    }
 }
 
 /// Fetch the recently played albums for the Home tab (a read).
@@ -297,64 +374,6 @@ fn spawn_load_devices(socket: &Path, tx: mpsc::Sender<Msg>) {
     });
 }
 
-/// Fetch a playlist's contents (a read).
-fn spawn_open_playlist(socket: &Path, token: u64, id: String, name: String, tx: mpsc::Sender<Msg>) {
-    let socket = socket.to_path_buf();
-    tokio::spawn(async move {
-        let r = Client::new(socket)
-            .read("playlist.items", json!({"id": id, "limit": 50}))
-            .await
-            .map(|v| items_of(&v))
-            .map_err(|e| e.to_string());
-        let _ = tx.send(Msg::PlaylistItems(token, name, r)).await;
-    });
-}
-
-/// The title of an opened list: the name, with "(shown/total)" added when only the first page is shown.
-fn browse_title(name: &str, shown: usize, total: Option<u64>) -> String {
-    match total {
-        Some(t) if t > shown as u64 => format!("{name} ({shown}/{t})"),
-        _ => name.to_string(),
-    }
-}
-
-/// Fetch an album's tracks or an artist's albums (a read).
-fn spawn_open_browse(
-    socket: &Path,
-    token: u64,
-    kind: app::Browse,
-    id: String,
-    name: String,
-    tx: mpsc::Sender<Msg>,
-) {
-    let socket = socket.to_path_buf();
-    tokio::spawn(async move {
-        let method = match kind {
-            app::Browse::Album => "album.tracks",
-            app::Browse::Artist => "artist.albums",
-            app::Browse::SavedTracks => "library.list",
-            app::Browse::SavedAlbums => "library.albums",
-            app::Browse::FollowedArtists => "library.artists",
-            app::Browse::Recent => "history.recent",
-            app::Browse::TopArtists => "top.artists",
-        };
-        let r = Client::new(socket)
-            .read(method, json!({"id": id, "limit": 50}))
-            .await
-            .map(|v| (items_of(&v), v["total"].as_u64()))
-            .map_err(|e| e.to_string());
-        // A list longer than one page shows how many of how many (the first 50 only).
-        let (r, name) = match r {
-            Ok((items, total)) => {
-                let name = browse_title(&name, items.len(), total);
-                (Ok(items), name)
-            }
-            Err(e) => (Err(e), name),
-        };
-        let _ = tx.send(Msg::BrowseItems(token, kind, name, r)).await;
-    });
-}
-
 /// The message shown after switching language (written in the new language). Even if saving the setting fails, the switch itself holds.
 /// If `CUEFERRY_LANG` is set, it takes priority on the next start, so that is mentioned too.
 fn switch_language_with(
@@ -387,8 +406,39 @@ fn dispatch(
             // The later display and requests to `cueferryd` (the response wording) use the new language.
             cueferry_i18n::set_process_lang(next);
         }
-        Cmd::Search { id, query, kind } => spawn_search(socket, id, query, kind, tx.clone()),
-        Cmd::LoadPlaylists => spawn_load_playlists(socket, tx.clone()),
+        Cmd::Search { id, query, kind } => {
+            let source = Source::Search { query, kind };
+            spawn_page(socket, source, Next::Offset(0), tx.clone(), move |r| {
+                let (r, more) = first_page(r, items_of);
+                Msg::Search(id, r, more)
+            });
+        }
+        Cmd::LoadPlaylists => {
+            spawn_page(
+                socket,
+                Source::Playlists,
+                Next::Offset(0),
+                tx.clone(),
+                |r| {
+                    let (r, more) = first_page(r, playlists_of);
+                    Msg::Playlists(r, more)
+                },
+            );
+        }
+        Cmd::LoadMore {
+            token,
+            source,
+            next,
+        } => {
+            let lists = source == Source::Playlists;
+            spawn_page(socket, source, next, tx.clone(), move |r| {
+                let rows = |v: Value| match lists {
+                    true => Rows::Playlists(playlists_of(&v)),
+                    false => Rows::Items(items_of(&v)),
+                };
+                Msg::More(token, r.map(|(v, more)| (rows(v), more)))
+            });
+        }
         Cmd::LoadDevices => spawn_load_devices(socket, tx.clone()),
         Cmd::LoadHome => spawn_load_home(socket, tx.clone()),
         Cmd::Diagnose => spawn_diagnose(socket, tx.clone()),
@@ -404,14 +454,24 @@ fn dispatch(
         }
         Cmd::CheckLiked(uri) => spawn_check_liked(socket, uri, tx.clone()),
         Cmd::OpenPlaylist { token, id, name } => {
-            spawn_open_playlist(socket, token, id, name, tx.clone())
+            let source = Source::Playlist(id);
+            spawn_page(socket, source, Next::Offset(0), tx.clone(), move |r| {
+                let (r, more) = first_page(r, items_of);
+                Msg::PlaylistItems(token, name, r, more)
+            });
         }
         Cmd::OpenBrowse {
             token,
             kind,
             id,
             name,
-        } => spawn_open_browse(socket, token, kind, id, name, tx.clone()),
+        } => {
+            let source = Source::Browse(kind, id);
+            spawn_page(socket, source, Next::Offset(0), tx.clone(), move |r| {
+                let (r, more) = first_page(r, items_of);
+                Msg::BrowseItems(token, kind, name, r, more)
+            });
+        }
         cmd => {
             // When the queue is full, ask the user to press again (do not silently drop it).
             if cmd_tx.try_send(cmd).is_err() {
@@ -510,6 +570,7 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             | Cmd::LoadCover
             | Cmd::OpenUrl(_)
             | Cmd::UseDevice(_)
+            | Cmd::LoadMore { .. }
             | Cmd::OpenPlaylist { .. }
             | Cmd::OpenBrowse { .. } => {
                 continue;
@@ -672,18 +733,19 @@ pub async fn run(socket: &Path) -> i32 {
                     }
                 }
                 Msg::Done(r) => app.on_command_done(r),
-                Msg::Playlists(Ok(l)) => app.on_playlists(l),
-                Msg::Playlists(Err(e)) => app.on_playlists_error(e),
+                Msg::Playlists(Ok(l), more) => app.on_playlists(l, more),
+                Msg::Playlists(Err(e), _) => app.on_playlists_error(e),
                 Msg::Home(r) => app.on_home(r),
                 Msg::Devices(Ok(l)) => app.on_devices(l),
                 Msg::Devices(Err(e)) => app.on_devices_error(e),
-                Msg::PlaylistItems(token, name, r) => app.on_playlist_items(token, &name, r),
-                Msg::BrowseItems(token, kind, name, r) => app.on_browse_items(token, kind, &name, r),
+                Msg::PlaylistItems(token, name, r, more) => app.on_playlist_items(token, &name, r, more),
+                Msg::More(token, r) => app.on_more(token, r),
+                Msg::BrowseItems(token, kind, name, r, more) => app.on_browse_items(token, kind, &name, r, more),
                 Msg::Diagnosis(b) => app.on_diagnosis(b),
                 Msg::Cover(c) => app.on_cover(c),
                 Msg::Liked(uri, saved) => app.on_liked(&uri, saved),
-                Msg::Search(id, Ok(items)) => app.on_search_result(id, items),
-                Msg::Search(id, Err(e)) => app.on_search_error(id, e),
+                Msg::Search(id, Ok(items), more) => app.on_search_result(id, items, more),
+                Msg::Search(id, Err(e), _) => app.on_search_error(id, e),
             },
             _ = tick.tick() => {}
         }
@@ -714,13 +776,6 @@ mod tests {
     fn only_high_asks_for_the_high_contrast_look() {
         assert!(high_contrast(Some("high")) && high_contrast(Some(" HIGH ")));
         assert!(!high_contrast(None) && !high_contrast(Some("")) && !high_contrast(Some("1")));
-    }
-
-    #[test]
-    fn a_browse_title_shows_how_much_of_a_long_list_is_visible() {
-        assert_eq!(super::browse_title("Box", 50, Some(120)), "Box (50/120)");
-        assert_eq!(super::browse_title("EP", 5, Some(5)), "EP");
-        assert_eq!(super::browse_title("EP", 5, None), "EP");
     }
 
     use super::*;
@@ -838,5 +893,62 @@ mod worker_tests {
             Cmd::Next,
         ];
         assert_eq!(run_order(cmds.clone()).await, cmds);
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+    use app::Kind;
+
+    fn next(source: Source, from: Next, reply: Value) -> Option<Next> {
+        next_page(&source, &from, &reply).map(|m| m.next().clone())
+    }
+
+    #[test]
+    fn the_next_page_starts_after_what_was_asked_for_not_after_what_came() {
+        // The daemon leaves out rows that cannot be read: 48 came, but 50 were asked for.
+        let reply = json!({"items": vec![json!({}); 48], "total": 120});
+        let list = Source::Playlist("P".into());
+        assert_eq!(
+            next(list.clone(), Next::Offset(0), reply.clone()),
+            Some(Next::Offset(50))
+        );
+        assert_eq!(next(list, Next::Offset(100), reply), None);
+    }
+
+    #[test]
+    fn followed_artists_go_on_from_the_cursor() {
+        let s = || Source::Browse(Browse::FollowedArtists, String::new());
+        let reply = json!({"items": [{}], "total": 60, "after": "A1"});
+        assert_eq!(
+            next(s(), Next::Offset(0), reply),
+            Some(Next::After("A1".into()))
+        );
+        let reply = json!({"items": [{}], "total": 60, "after": null});
+        assert_eq!(next(s(), Next::After("A1".into()), reply), None);
+    }
+
+    #[test]
+    fn a_search_goes_on_until_an_empty_page_or_spotifys_limit() {
+        let s = || Source::Search {
+            query: "x".into(),
+            kind: Kind::Playlist,
+        };
+        let some = || json!({"items": [{}]});
+        assert_eq!(next(s(), Next::Offset(0), some()), Some(Next::Offset(10)));
+        assert_eq!(next(s(), Next::Offset(10), json!({"items": []})), None);
+        assert_eq!(next(s(), Next::Offset(990), some()), None);
+    }
+
+    #[test]
+    fn the_history_and_the_top_artists_have_one_page() {
+        for kind in [Browse::Recent, Browse::TopArtists] {
+            let reply = json!({"items": [{}], "total": 90});
+            assert_eq!(
+                next(Source::Browse(kind, String::new()), Next::Offset(0), reply),
+                None
+            );
+        }
     }
 }

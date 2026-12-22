@@ -58,20 +58,23 @@ fn the_library_marks_playlists_whose_items_cannot_be_read() {
         crossterm::event::KeyCode::Char('4'),
         crossterm::event::KeyModifiers::NONE,
     ));
-    a.on_playlists(vec![
-        Playlist {
-            id: "a".into(),
-            name: "own".into(),
-            total_items: Some(3),
-            readable: Some(true),
-        },
-        Playlist {
-            id: "b".into(),
-            name: "followed".into(),
-            total_items: Some(9),
-            readable: Some(false),
-        },
-    ]);
+    a.on_playlists(
+        vec![
+            Playlist {
+                id: "a".into(),
+                name: "own".into(),
+                total_items: Some(3),
+                readable: Some(true),
+            },
+            Playlist {
+                id: "b".into(),
+                name: "followed".into(),
+                total_items: Some(9),
+                readable: Some(false),
+            },
+        ],
+        None,
+    );
     let s = render(&a, 100, 20);
     let line = |n: &str| s.lines().find(|l| l.contains(n)).unwrap().to_string();
     assert!(line("followed").contains("play only"), "{s}");
@@ -161,6 +164,7 @@ fn search_results_mark_the_selection() {
                 album: None,
             },
         ],
+        None,
     );
     a.selected = 1;
     let s = render(&a, 90, 20);
@@ -393,20 +397,23 @@ fn library_tab_lists_playlists_with_the_selection_marked() {
     use crate::tui::app::Playlist;
     let mut a = app();
     a.tab = Tab::Library;
-    a.on_playlists(vec![
-        Playlist {
-            id: "p1".into(),
-            name: "mix".into(),
-            total_items: Some(3),
-            readable: None,
-        },
-        Playlist {
-            id: "p2".into(),
-            name: "other".into(),
-            total_items: None,
-            readable: None,
-        },
-    ]);
+    a.on_playlists(
+        vec![
+            Playlist {
+                id: "p1".into(),
+                name: "mix".into(),
+                total_items: Some(3),
+                readable: None,
+            },
+            Playlist {
+                id: "p2".into(),
+                name: "other".into(),
+                total_items: None,
+                readable: None,
+            },
+        ],
+        None,
+    );
     a.selected = 1;
     let s = render(&a, 90, 20);
     assert!(s.contains("mix (3 tracks)"), "{s}");
@@ -646,11 +653,14 @@ fn the_picker_lists_writable_playlists_with_the_track_and_the_selection() {
         total_items: None,
         readable: r,
     };
-    a.on_playlists(vec![
-        p("a", "my mix", Some(true)),
-        p("b", "followed list", Some(false)),
-        p("c", "other mine", Some(true)),
-    ]);
+    a.on_playlists(
+        vec![
+            p("a", "my mix", Some(true)),
+            p("b", "followed list", Some(false)),
+            p("c", "other mine", Some(true)),
+        ],
+        None,
+    );
     let k = |c| {
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Char(c),
@@ -691,7 +701,13 @@ fn the_key_help_offers_esc_to_go_back_only_after_opening_from_the_library() {
         crossterm::event::KeyModifiers::NONE,
     ));
     let token = a.last_search_id;
-    a.on_browse_items(token, crate::tui::app::Browse::SavedAlbums, "", Ok(vec![]));
+    a.on_browse_items(
+        token,
+        crate::tui::app::Browse::SavedAlbums,
+        "",
+        Ok(vec![]),
+        None,
+    );
     let after = last_rows(&render(&a, 160, 20), 1);
     assert!(after.contains("Esc Back"), "{after}");
 }
@@ -733,7 +749,7 @@ fn a_list_opened_in_home_shows_its_title_and_the_hint() {
         detail: Some("Origa".into()),
         album: None,
     }];
-    a.on_browse_items(token, kind, "Album A", Ok(rows));
+    a.on_browse_items(token, kind, "Album A", Ok(rows), None);
     let s = render(&a, 90, 20);
     assert!(s.contains("Album A"), "{s}");
     assert!(s.contains("song — Origa"), "{s}");
@@ -761,6 +777,7 @@ fn a_list_in_the_library_is_drawn_and_tiny_screens_do_not_panic() {
             detail: None,
             album: None,
         }]),
+        None,
     );
     assert!(render(&a, 90, 20).contains("Alb"));
     for (w, h) in [(1, 1), (10, 3), (20, 8), (5, 40)] {
@@ -1127,7 +1144,7 @@ fn the_empty_area_says_what_is_going_on() {
     a.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(render(&a, 100, 24).contains("Searching"), "loading");
     let id = a.last_search_id;
-    a.on_search_result(id, vec![]);
+    a.on_search_result(id, vec![], None);
     let s = render(&a, 100, 24);
     assert!(s.contains("No results for \"x\""), "{s}");
     a.handle_key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
@@ -1278,4 +1295,33 @@ fn an_error_is_marked_with_a_sign_not_only_a_color() {
     assert!(render(&a, 100, 20).contains("✗ "));
     a.on_command_done(Ok("Added".into()));
     assert!(!render(&a, 100, 20).contains('✗'));
+}
+
+#[test]
+fn a_long_list_says_how_much_is_shown_and_that_more_is_coming() {
+    use crate::tui::app::{Browse, More, Next, Source};
+    let mut a = App::new();
+    a.tab = Tab::Library;
+    let row = Item {
+        name: "song".into(),
+        uri: "spotify:track:5".into(),
+        detail: None,
+        album: None,
+    };
+    let source = Source::Browse(Browse::SavedTracks, String::new());
+    let more = More::new(source, Next::Offset(50), Some(120));
+    a.handle_key(KeyEvent::new(KeyCode::Char('S'), KeyModifiers::NONE));
+    let id = a.last_search_id;
+    a.on_browse_items(id, Browse::SavedTracks, "", Ok(vec![row; 5]), Some(more));
+    let s = render(&a, 100, 20);
+    assert!(s.contains("Liked Songs (5/120)"), "{s}");
+    assert!(!s.contains("Loading"), "{s}");
+    let cmd = a.handle_key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::NONE));
+    let Some(Cmd::LoadMore { token, .. }) = cmd else {
+        panic!("{cmd:?}")
+    };
+    assert!(render(&a, 100, 20).contains("Loading"));
+    a.on_more(token, Ok((crate::tui::app::Rows::Items(vec![]), None)));
+    let s = render(&a, 100, 20);
+    assert!(!s.contains("Loading") && !s.contains("/120"), "{s}");
 }

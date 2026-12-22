@@ -1,7 +1,7 @@
 //! TUI drawing. It only reads the state (`App`) and does not change it.
 
 use super::actions::mode_hints;
-use super::app::{App, Item, Kind, Link, Mode, SearchState, Tab};
+use super::app::{App, Item, Kind, Link, Mode, More, SearchState, Tab};
 use super::cover::{COVER_COLS, COVER_ROWS};
 use crate::diagnosis::Blocker;
 use cueferry_proto::paths::Os;
@@ -491,7 +491,8 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             draw_search_field(f, app, parts[0]);
             draw_kinds(f, app, parts[1]);
             let area = parts[2];
-            let items: Vec<ListItem> = app.results.iter().map(|it| item_row(app, it)).collect();
+            let mut items: Vec<ListItem> = app.results.iter().map(|it| item_row(app, it)).collect();
+            push_loading(app, &mut items);
             let empty = match app.search_state() {
                 SearchState::Idle => ts!("tui-press-to-search").to_string(),
                 SearchState::Loading => ts!("tui-searching").to_string(),
@@ -561,7 +562,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             render_list(f, area, items, app.selected, empty);
         }
         Tab::Library => {
-            let items: Vec<ListItem> = app
+            let mut items: Vec<ListItem> = app
                 .playlists
                 .iter()
                 .map(|p| {
@@ -576,6 +577,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                     ListItem::new(s)
                 })
                 .collect();
+            push_loading(app, &mut items);
             render_list(f, area, items, app.selected, ts!("tui-playlists-none"));
         }
     }
@@ -589,14 +591,27 @@ fn draw_list_view(f: &mut Frame, app: &App, view: &crate::tui::app::ListView, ar
         .split(area);
     let spans = vec![
         Span::styled(
-            format!(" {} ", view.title),
+            match view.more.as_ref().and_then(More::total) {
+                Some(total) => format!(" {} ({}/{total}) ", view.title, view.items.len()),
+                None => format!(" {} ", view.title),
+            },
             Style::default().add_modifier(Modifier::REVERSED),
         ),
         Span::styled(ts!("tui-list-hint"), Style::default().fg(Color::DarkGray)),
     ];
     f.render_widget(Paragraph::new(Line::from(spans)), parts[0]);
-    let items: Vec<ListItem> = view.items.iter().map(|it| item_row(app, it)).collect();
+    let mut items: Vec<ListItem> = view.items.iter().map(|it| item_row(app, it)).collect();
+    push_loading(app, &mut items);
     render_list(f, parts[1], items, app.selected, ts!("tui-no-results"));
+}
+
+/// While the next page is on its way, say so below the last row (the cursor cannot go there).
+fn push_loading(app: &App, rows: &mut Vec<ListItem>) {
+    if app.more_here().is_some_and(More::loading) {
+        rows.push(
+            ListItem::new(ts!("tui-home-loading")).style(Style::default().fg(Color::DarkGray)),
+        );
+    }
 }
 
 /// A row of a list: the name and the detail. The track that is playing has the same sign as the player's last line.

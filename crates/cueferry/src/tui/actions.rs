@@ -385,6 +385,7 @@ mod tests {
                 detail: None,
                 album: None,
             }]),
+            None,
         );
         let keys: Vec<&str> = actions(&a)
             .iter()

@@ -85,7 +85,7 @@ Where things are:
 - Every IPC method name is in one `match`: `Handler::handle` in `crates/cueferryd/src/daemon.rs`. Each arm is short or calls a handler method: playback and device switching in `daemon/playback.rs`, playlists, library, browsing and history in `daemon/library.rs`, parameter checks in `daemon/params.rs`.
 - Web API calls are methods of `ApiClient` (`cueferry-core/src/api.rs`, with `api/player.rs`, `api/library.rs`, `api/discovery.rs`). The shared request path (token refresh on 401, no resend of a mutation) is `send` in `api.rs`.
 - CLI: the clap definitions and the dispatch are in `crates/cueferry/src/lib.rs`; `login.rs`, `doctor.rs`, `observe.rs` (`now`, `watch`), `playlists.rs` and `output.rs` hold the rest. `view.rs` is the display copy of the playback state, shared by the CLI and the TUI.
-- TUI: state and the request-number rules in `tui/app.rs`, keys in `tui/app/key_handlers.rs`, drawing in `tui/ui.rs`, the action table in `tui/actions.rs`, the I/O loop in `tui/mod.rs`.
+- TUI: state and the request-number rules in `tui/app.rs`, keys in `tui/app/key_handlers.rs`, reading long lists page by page in `tui/app/paging.rs`, drawing in `tui/ui.rs`, the action table in `tui/actions.rs`, the I/O loop in `tui/mod.rs`.
 - Tests: a unit test sits next to its module (`foo/tests.rs`). Integration tests are in `crates/cueferryd/tests/` (named by behavior; `common/` has the shared fixtures) and `crates/cueferry/tests/cli.rs`. They talk to a daemon over a real socket against a fake Spotify.
 
 ## Spotify URIs
