@@ -334,6 +334,7 @@ daemon-arg-id-required = id が必要です
 daemon-arg-uris-required = uris が必要です(配列)
 daemon-arg-uris-strings = uris は文字列の配列です
 daemon-arg-min-integer = { $key } は 0 以上の整数にしてください
+daemon-arg-boolean = { $key } は true か false で指定してください
 daemon-arg-string = { $key } は文字列にしてください
 daemon-arg-kind = kind が不正です
 daemon-no-login = ログインが未構成です

@@ -335,6 +335,7 @@ daemon-arg-id-required = id ist erforderlich
 daemon-arg-uris-required = uris ist erforderlich (ein Array)
 daemon-arg-uris-strings = uris muss ein Array aus Strings sein
 daemon-arg-min-integer = { $key } muss eine ganze Zahl ab 0 sein
+daemon-arg-boolean = { $key } muss true oder false sein
 daemon-arg-string = { $key } muss ein String sein
 daemon-arg-kind = Ungültiger Wert für „kind“
 daemon-no-login = Die Anmeldung ist nicht konfiguriert

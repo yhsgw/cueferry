@@ -136,7 +136,8 @@ impl App {
         let views = self.stacks.iter_mut().flat_map(|s| &mut s.levels);
         let mut lists = views
             .map(|l| (&mut l.view.items, &mut l.view.more))
-            .chain([(&mut self.results, &mut self.results_more)]);
+            .chain([(&mut self.results, &mut self.results_more)])
+            .chain(self.kept.iter_mut().map(|k| (&mut k.items, &mut k.more)));
         let (items, more) = match lists.find(|(_, m)| asked(m)) {
             Some((items, more)) => (Some(items), more),
             None if asked(&self.playlists_more) => (None, &mut self.playlists_more),

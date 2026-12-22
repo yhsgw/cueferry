@@ -3756,3 +3756,121 @@ fn b_opens_the_albums_of_the_artist_of_a_row() {
         Some(Cmd::OpenBrowse { kind: Browse::Artist, id, .. }) if id == "R2"
     ));
 }
+
+// ---- one search finds every kind ----
+
+impl App {
+    /// The answer of a search that has only the kind on screen.
+    pub(crate) fn on_search_result(&mut self, id: u64, items: Vec<Item>, more: Option<More>) {
+        self.on_search_kinds(id, vec![(self.kind, items, more)]);
+    }
+}
+
+/// A search for `q` that is in flight. Returns its number.
+fn searching(a: &mut App, q: &str) -> u64 {
+    a.input = q.into();
+    a.mode = Mode::Input;
+    match a.handle_key(code(KeyCode::Enter)) {
+        Some(Cmd::Search { id, .. }) => id,
+        other => panic!("a search is sent: {other:?}"),
+    }
+}
+
+/// `n` rows of `kind`, and more to read.
+fn found(kind: Kind, n: usize) -> (Kind, Vec<Item>, Option<More>) {
+    let query = "x".to_string();
+    (
+        kind,
+        rows(0, n),
+        more(Source::Search { query, kind }, 10, 100),
+    )
+}
+
+#[test]
+fn switching_the_kind_shows_what_the_search_already_found() {
+    let mut a = App::new();
+    let id = searching(&mut a, "x");
+    let all = vec![
+        found(Kind::Track, 10),
+        found(Kind::Album, 4),
+        found(Kind::Artist, 2),
+        (Kind::Playlist, vec![], None),
+    ];
+    assert_eq!(a.on_search_kinds(id, all), None);
+    a.selected = 3;
+    assert_eq!(a.handle_key(key(']')), None, "nothing to ask for");
+    assert_eq!((a.kind, a.results.len(), a.selected), (Kind::Album, 4, 0));
+    a.selected = 2;
+    assert_eq!(a.handle_key(key('[')), None);
+    assert_eq!((a.kind, a.results.len(), a.selected), (Kind::Track, 10, 3));
+    assert_eq!(a.handle_key(key('[')), None);
+    assert_eq!(
+        (a.kind, a.search_state()),
+        (Kind::Playlist, SearchState::Empty)
+    );
+    // The same while typing, as long as the text is the one that was searched.
+    a.handle_key(key('/'));
+    a.selected = 0;
+    assert_eq!(a.handle_key(code(KeyCode::BackTab)), None);
+    assert_eq!((a.kind, a.results.len()), (Kind::Artist, 2));
+    a.handle_key(key('y'));
+    assert!(matches!(
+        a.handle_key(code(KeyCode::Tab)),
+        Some(Cmd::Search { kind: Kind::Playlist, query, .. }) if query == "xy"
+    ));
+}
+
+#[test]
+fn a_switch_while_the_search_is_on_its_way_waits_for_it() {
+    let mut a = App::new();
+    let id = searching(&mut a, "x");
+    assert_eq!(a.handle_key(key(']')), None);
+    assert_eq!(a.search_state(), SearchState::Loading);
+    a.on_search_kinds(id, vec![found(Kind::Track, 10), found(Kind::Album, 4)]);
+    assert_eq!((a.kind, a.results.len()), (Kind::Album, 4));
+    // Another search starts over: nothing of the old one is shown under another kind.
+    let id = searching(&mut a, "z");
+    assert_eq!(a.handle_key(key('[')), None);
+    assert!(a.results.is_empty());
+    a.on_search_kinds(id, vec![found(Kind::Track, 1), found(Kind::Album, 1)]);
+    assert_eq!((a.kind, a.results.len()), (Kind::Track, 1));
+}
+
+#[test]
+fn a_kind_the_answer_does_not_have_is_searched_when_it_is_shown() {
+    // An older cueferryd answers only the kind that was asked for.
+    let mut a = App::new();
+    let id = searching(&mut a, "x");
+    a.on_search_kinds(id, vec![found(Kind::Track, 10)]);
+    assert!(matches!(
+        a.handle_key(key(']')),
+        Some(Cmd::Search {
+            kind: Kind::Album,
+            ..
+        })
+    ));
+    let mut a = App::new();
+    let id = searching(&mut a, "x");
+    a.handle_key(key(']'));
+    assert!(matches!(
+        a.on_search_kinds(id, vec![found(Kind::Track, 10)]),
+        Some(Cmd::Search {
+            kind: Kind::Album,
+            ..
+        })
+    ));
+    assert!(a.results.is_empty() && a.search_state() == SearchState::Loading);
+}
+
+#[test]
+fn a_late_page_goes_to_the_kind_it_was_asked_for() {
+    let mut a = App::new();
+    let id = searching(&mut a, "x");
+    a.on_search_kinds(id, vec![found(Kind::Track, 10), found(Kind::Album, 4)]);
+    let (token, _) = asked(a.handle_key(key('G')));
+    a.handle_key(key(']'));
+    a.on_more(token, Ok((Rows::Items(rows(10, 10)), None)));
+    assert_eq!(a.results.len(), 4);
+    a.handle_key(key('['));
+    assert_eq!((a.results.len(), a.selected), (20, 9));
+}

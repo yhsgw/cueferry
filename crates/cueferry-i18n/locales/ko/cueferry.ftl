@@ -335,6 +335,7 @@ daemon-arg-id-required = id가 필요합니다
 daemon-arg-uris-required = uris가 필요합니다(배열)
 daemon-arg-uris-strings = uris는 문자열 배열이어야 합니다
 daemon-arg-min-integer = { $key }은(는) 0 이상의 정수여야 합니다
+daemon-arg-boolean = { $key }은(는) true 또는 false여야 합니다
 daemon-arg-string = { $key }은(는) 문자열이어야 합니다
 daemon-arg-kind = 잘못된 kind
 daemon-no-login = 로그인이 설정되어 있지 않습니다

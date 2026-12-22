@@ -37,7 +37,9 @@ pub enum SearchKind {
 }
 
 impl SearchKind {
-    fn as_str(self) -> &'static str {
+    pub const ALL: [SearchKind; 4] = [Self::Track, Self::Album, Self::Artist, Self::Playlist];
+
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Track => "track",
             Self::Album => "album",
@@ -384,6 +386,22 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<SearchItem>, ApiError> {
+        let mut found = self.search_kinds(query, &[kind], limit, offset).await?;
+        found
+            .pop()
+            .map(|(_, items)| items)
+            .ok_or_else(|| ApiError::BadResponse(ts!("api-missing-items").into()))
+    }
+
+    /// Search several kinds with one request (`limit` and `offset` are for each kind). A kind that the answer does not
+    /// have is left out.
+    pub async fn search_kinds(
+        &self,
+        query: &str,
+        kinds: &[SearchKind],
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<(SearchKind, Vec<SearchItem>)>, ApiError> {
         if query.trim().is_empty() {
             return Err(ApiError::InvalidInput);
         }
@@ -394,20 +412,25 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         }
         let limit = limit.to_string();
         let offset = offset.to_string();
+        let types: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
         let url = self.url(
             "search",
             &[
                 ("q", query),
-                ("type", kind.as_str()),
+                ("type", &types.join(",")),
                 ("limit", &limit),
                 ("offset", &offset),
             ],
         )?;
         let reply = self.send(reqwest::Method::GET, url, false).await?;
-        let items = reply.body[kind.list_key()]["items"]
-            .as_array()
-            .ok_or_else(|| ApiError::BadResponse(ts!("api-missing-items").into()))?;
-        Ok(items.iter().filter_map(|v| parse_item(kind, v)).collect())
+        Ok(kinds
+            .iter()
+            .filter_map(|&kind| {
+                let items = reply.body[kind.list_key()]["items"].as_array()?;
+                let items = items.iter().filter_map(|v| parse_item(kind, v)).collect();
+                Some((kind, items))
+            })
+            .collect())
     }
 
     /// The albums and singles of an artist (`GET /artists/{id}/albums`).

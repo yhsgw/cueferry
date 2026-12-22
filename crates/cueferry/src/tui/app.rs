@@ -70,6 +70,18 @@ impl Tab {
     }
 }
 
+/// The first rows a search found of one kind, and what is left of them.
+pub type Found = (Kind, Vec<Item>, Option<More>);
+
+/// What the last search found of a kind that is not on screen.
+#[derive(Debug, Clone)]
+struct Kept {
+    kind: Kind,
+    items: Vec<Item>,
+    more: Option<More>,
+    cursor: usize,
+}
+
 /// The kind of search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -401,6 +413,8 @@ pub struct App {
     search_failed: bool,
     pub results: Vec<Item>,
     results_more: Option<More>,
+    /// The other kinds of the same search.
+    kept: Vec<Kept>,
     /// The lists opened in the Search, Library, and Home tabs. Each tab keeps its own, so leaving and coming back finds them as they were.
     stacks: [Stack; 3],
     /// The tab the latest opened list was asked for (the answer is shown there even if the user has moved on).
@@ -493,6 +507,7 @@ impl App {
             search_failed: false,
             results: Vec::new(),
             results_more: None,
+            kept: Vec::new(),
             stacks: Default::default(),
             open_tab: Tab::Search,
             opening: None,
@@ -1032,23 +1047,49 @@ impl App {
             .collect()
     }
 
-    /// Receive search results. A result of an old search (its `id` is not the latest) is discarded.
-    pub fn on_search_result(&mut self, id: u64, items: Vec<Item>, more: Option<More>) {
+    /// Receive what a search found, kind by kind. The answer to an old search (its `id` is not the latest) is discarded.
+    /// The kind on screen is shown and the others are kept for `change_kind`. An older `cueferryd` answers only the kind
+    /// that was asked for: if another one was chosen meanwhile, it is searched now.
+    pub fn on_search_kinds(&mut self, id: u64, found: Vec<Found>) -> Option<Cmd> {
         if id != self.last_search_id {
-            return;
+            return None;
         }
         self.search_pending = false;
         self.search_failed = false;
-        self.results = items;
-        self.results_more = more;
+        self.kept = found
+            .into_iter()
+            .map(|(kind, items, more)| Kept {
+                kind,
+                items,
+                more,
+                cursor: 0,
+            })
+            .collect();
         // The new results are what the Search tab shows now; lists opened from the older ones are closed.
         self.stacks[0] = Stack::default();
+        let shown = self.take_kept();
+        let missing = shown.is_none();
+        let shown = shown.unwrap_or_default();
+        self.results = shown.0;
+        self.results_more = shown.1;
         if self.tab == Tab::Search {
             self.end_filter();
             self.selected = 0;
         }
         // An empty answer is said in the list area (`SearchState::Empty`), not twice.
         self.message = None;
+        if missing {
+            self.sent = None;
+            return self.submit_search();
+        }
+        None
+    }
+
+    /// Take what the last search found of the current kind: the rows, what is left of them, and the cursor.
+    fn take_kept(&mut self) -> Option<(Vec<Item>, Option<More>, usize)> {
+        let i = self.kept.iter().position(|k| k.kind == self.kind)?;
+        let k = self.kept.swap_remove(i);
+        Some((k.items, k.more, k.cursor))
     }
 
     /// Receive a search failure. A failure of an old search is ignored. A failed search can be redone with Enter.
@@ -1252,6 +1293,7 @@ impl App {
         }
         self.last_search_id += 1;
         self.search_pending = true;
+        self.kept.clear();
         self.search_failed = false;
         self.message = Some(ts!("tui-searching").into());
         self.sent = Some((self.kind, query.clone()));
@@ -1262,7 +1304,7 @@ impl App {
         })
     }
 
-    /// Switch the kind. If there is a search term, search again with the new kind (the old kind's results are cleared).
+    /// Switch the kind. One search finds every kind, so its rows are shown at once; with another term it searches again.
     /// `[` and `]` in normal mode. On an opened list there is no search to redo, so say so instead of changing the kind.
     fn change_kind_key(&mut self, forward: bool) -> Option<Cmd> {
         if self.tab == Tab::Search && self.list_open() {
@@ -1273,14 +1315,38 @@ impl App {
     }
 
     fn change_kind(&mut self, forward: bool) -> Option<Cmd> {
+        let from = self.kind;
         self.kind = self.kind.step(forward);
+        let query = self.input.trim().to_string();
+        let same = self.sent.as_ref().is_some_and(|(_, q)| *q == query);
+        if same && self.search_pending {
+            // The answer has every kind.
+            self.sent = Some((self.kind, query));
+            self.clear_results();
+            return None;
+        }
+        if same && let Some((items, more, cursor)) = self.take_kept() {
+            self.sent = Some((self.kind, query));
+            self.kept.push(Kept {
+                kind: from,
+                items: std::mem::replace(&mut self.results, items),
+                more: std::mem::replace(&mut self.results_more, more),
+                cursor: std::mem::replace(&mut self.selected, cursor),
+            });
+            self.message = None;
+            return None;
+        }
         let cmd = self.submit_search();
         if cmd.is_some() {
-            self.results.clear();
-            self.results_more = None;
-            self.selected = 0;
+            self.clear_results();
         }
         cmd
+    }
+
+    fn clear_results(&mut self) {
+        self.results.clear();
+        self.results_more = None;
+        self.selected = 0;
     }
 
     pub fn list_len(&self) -> usize {
