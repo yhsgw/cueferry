@@ -60,6 +60,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
                     detail: it.detail,
                     album: it.album,
                     artist: it.artist,
+                    duration_ms: it.duration_ms,
                 })
             })
             .collect();

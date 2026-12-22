@@ -158,6 +158,7 @@ fn search_results_mark_the_selection() {
                 album: None,
                 artist: None,
                 position: None,
+                duration_ms: None,
             },
             Item {
                 name: "second".into(),
@@ -166,12 +167,13 @@ fn search_results_mark_the_selection() {
                 album: None,
                 artist: None,
                 position: None,
+                duration_ms: None,
             },
         ],
         None,
     );
     a.selected = 1;
-    let s = render(&a, 90, 20);
+    let s = render(&a, 50, 20);
     assert!(s.contains("first — Art"), "{s}");
     let line = s.lines().find(|l| l.contains("second")).unwrap();
     assert!(line.contains("> second"), "{line}");
@@ -187,7 +189,7 @@ fn search_results_mark_the_selection() {
 fn queue_tab_lists_upcoming_tracks() {
     let mut a = app();
     a.tab = Tab::Queue;
-    let s = render(&a, 90, 20);
+    let s = render(&a, 50, 20);
     assert!(s.contains("next one — C"), "{s}");
     a.view.queue.clear();
     assert!(render(&a, 90, 20).contains("The queue is empty"));
@@ -474,9 +476,13 @@ fn home_shows_loading_empty_failed_and_ready_states() {
         album: None,
         artist: None,
         position: None,
+        duration_ms: None,
     }]));
     let ready = render(&r, 100, 20);
-    assert!(ready.contains("Album A — Artist"), "{ready}");
+    assert!(
+        ready.contains("Album A ") && ready.contains(" Artist"),
+        "{ready}"
+    );
 }
 
 #[test]
@@ -750,6 +756,7 @@ fn a_list_opened_in_home_shows_its_title_and_the_hint() {
         album: None,
         artist: None,
         position: None,
+        duration_ms: None,
     }]));
     let Some(Cmd::OpenBrowse { token, kind, .. }) =
         a.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE))
@@ -763,11 +770,12 @@ fn a_list_opened_in_home_shows_its_title_and_the_hint() {
         album: None,
         artist: None,
         position: None,
+        duration_ms: None,
     }];
     a.on_browse_items(token, kind, "Album A", Ok(rows), None);
     let s = render(&a, 90, 20);
     assert!(s.contains("Album A"), "{s}");
-    assert!(s.contains("song — Origa"), "{s}");
+    assert!(s.contains("song ") && s.contains(" Origa"), "{s}");
     assert!(!s.contains("group by album"), "{s}");
     assert!(s.contains("Esc"), "{s}");
     assert!(!s.contains("[ ] switches the kind"), "{s}");
@@ -793,6 +801,7 @@ fn a_list_in_the_library_is_drawn_and_tiny_screens_do_not_panic() {
             album: None,
             artist: None,
             position: None,
+            duration_ms: None,
         }]),
         None,
     );
@@ -1290,6 +1299,7 @@ fn the_row_of_the_playing_track_is_marked() {
         album: None,
         artist: None,
         position: None,
+        duration_ms: None,
     };
     let mut a = app();
     a.results = vec![
@@ -1328,6 +1338,7 @@ fn a_long_list_says_how_much_is_shown_and_that_more_is_coming() {
         album: None,
         artist: None,
         position: None,
+        duration_ms: None,
     };
     let source = Source::Browse(Browse::SavedTracks, String::new());
     let more = More::new(source, Next::Offset(50), Some(120));
@@ -1378,4 +1389,118 @@ fn a_filter_draws_the_matching_rows_and_says_how_many() {
         s.contains("No row matches") && s.contains("Filter: walkq (0/7)"),
         "{s}"
     );
+}
+
+// ---- Columns ----
+
+fn song(name: &str, artist: &str, album: &str, ms: u64) -> Item {
+    Item {
+        name: name.into(),
+        uri: format!("spotify:track:{name}"),
+        detail: Some(artist.into()),
+        album: Some((album.into(), "spotify:album:A".into())),
+        artist: None,
+        position: None,
+        duration_ms: Some(ms),
+    }
+}
+
+/// The column a text starts at on screen (a full-width character counts as two).
+fn column_of(screen: &str, text: &str) -> usize {
+    let line = screen.lines().find(|l| l.contains(text));
+    let line = line.unwrap_or_else(|| panic!("{text} is missing:\n{screen}"));
+    Span::raw(line[..line.find(text).unwrap()].to_string()).width()
+}
+
+#[test]
+fn a_wide_list_lines_up_the_artist_the_album_and_the_length() {
+    let mut a = app();
+    a.results = vec![
+        song("one", "Artist-a", "Album-a", 61_000),
+        song("夜の歌", "Artist-b", "Album-b", 754_000),
+    ];
+    let s = render(&a, 100, 20);
+    assert_eq!(column_of(&s, "Artist-a"), column_of(&s, "Artist-b"), "{s}");
+    assert_eq!(column_of(&s, "Album-a"), column_of(&s, "Album-b"), "{s}");
+    // The lengths end at the right edge.
+    let end = |text: &str| column_of(&s, text) + text.len();
+    assert_eq!((end("1:01"), end("12:34")), (100, 100), "{s}");
+}
+
+#[test]
+fn a_narrower_list_has_fewer_columns() {
+    let mut a = app();
+    a.results = vec![song("one", "Artist-a", "Album-a", 61_000)];
+    let s = render(&a, 80, 20);
+    assert!(s.contains("Artist-a") && s.contains("1:01"), "{s}");
+    assert!(!s.contains("Album-a") && !s.contains("one — "), "{s}");
+    let s = render(&a, 50, 20);
+    assert!(s.contains("one — Artist-a") && !s.contains("1:01"), "{s}");
+}
+
+#[test]
+fn a_long_text_is_cut_and_does_not_push_the_next_column() {
+    let mut a = app();
+    a.results = vec![
+        song("one", "Artist-a", "Album-a", 61_000),
+        song(&"long ".repeat(30), "Artist-b", "Album-b", 62_000),
+        song(&"長い名前".repeat(20), "Artist-c", "Album-c", 63_000),
+    ];
+    for w in [60, 61, 89, 90, 101] {
+        let s = render(&a, w, 20);
+        let at = column_of(&s, "Artist-a");
+        assert_eq!(at, column_of(&s, "Artist-b"), "{w}: {s}");
+        assert_eq!(at, column_of(&s, "Artist-c"), "{w}: {s}");
+        assert_eq!(s.matches('…').count(), 2, "{w}: {s}");
+        assert!(s.contains("1:03"), "{w}: {s}");
+    }
+}
+
+#[test]
+fn a_column_that_no_row_fills_is_left_out() {
+    // The tracks of an album do not say which album; an older daemon does not send the length.
+    let mut a = app();
+    let mut row = song(&"x".repeat(60), "Artist-a", "", 0);
+    (row.album, row.duration_ms) = (None, None);
+    a.results = vec![row.clone()];
+    let with_artist = render(&a, 100, 20);
+    row.detail = None;
+    a.results = vec![row];
+    let alone = render(&a, 100, 20);
+    assert!(column_of(&with_artist, "Artist-a") > 50, "{with_artist}");
+    assert!(alone.contains(&"x".repeat(60)), "{alone}");
+}
+
+#[test]
+fn a_filter_does_not_move_the_columns() {
+    use crate::tui::app::Browse;
+    let mut a = App::new();
+    a.tab = Tab::Library;
+    a.handle_key(KeyEvent::from(KeyCode::Char('S')));
+    let mut bare = song("bare", "Artist-b", "", 1_000);
+    bare.album = None;
+    let rows = vec![song("full", "Artist-a", "Album-a", 6_000_000), bare];
+    a.on_browse_items(a.last_search_id, Browse::SavedTracks, "", Ok(rows), None);
+    let before = column_of(&render(&a, 100, 20), "Artist-b");
+    a.handle_key(KeyEvent::from(KeyCode::Char('v')));
+    for c in "bare".chars() {
+        a.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    let s = render(&a, 100, 20);
+    assert!(!s.contains("Album-a"), "{s}");
+    assert_eq!(before, column_of(&s, "Artist-b"), "{s}");
+}
+
+#[test]
+fn the_queue_has_the_same_columns() {
+    let mut a = app();
+    a.tab = Tab::Queue;
+    a.view.queue[0].duration_ms = 61_000;
+    a.view.queue[0].album = Some("Album-q".into());
+    let s = render(&a, 100, 20);
+    assert!(s.contains("next one ") && s.contains("Album-q"), "{s}");
+    assert_eq!(column_of(&s, "1:01"), 96, "{s}");
+    // A length of zero means that it is not known.
+    a.view.queue[0].duration_ms = 0;
+    assert!(!render(&a, 100, 20).contains("0:00"));
 }

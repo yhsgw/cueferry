@@ -145,6 +145,7 @@ Inside an opened playlist, `Enter` plays from the selected track on, and `i` pla
 A playlist, an album, an artist's albums, saved albums, your top artists, and so on open **inside the tab you opened them from** (Home, Library, or Search), over that tab's own content.
 
 - The title is shown above the rows.
+- The artist, the album and the length of the tracks line up in columns, here, in the search results, on Home and in the queue. A list narrower than 90 columns leaves out the album, and one narrower than 60 shows `title — artist`. A column that no row has anything for is left out (the tracks of an album do not repeat its name).
 - `Esc` (or `q`) closes the list, one step at a time if you opened lists inside lists, putting the cursor back.
 - Each tab keeps its lists when you leave it and come back. Pressing the key of the tab you are on (`4` on Library) closes them.
 - `Enter` on a track plays it and goes on with the rest of the list; `i` plays only that track. `Enter` on an album, artist, or playlist plays it.

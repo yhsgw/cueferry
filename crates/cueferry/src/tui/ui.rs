@@ -1,9 +1,13 @@
 //! TUI drawing. It only reads the state (`App`) and does not change it.
 
+mod columns;
+
 use super::actions::mode_hints;
 use super::app::{App, Browse, Item, Kind, Link, Mode, More, SearchState, Tab};
 use super::cover::{COVER_COLS, COVER_ROWS};
 use crate::diagnosis::Blocker;
+use crate::view::Track;
+use columns::{Cells, Columns};
 use cueferry_proto::paths::Os;
 
 /// Spotify's name, shown next to its metadata and cover art (a terminal cannot show the logo).
@@ -491,7 +495,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             draw_search_field(f, app, parts[0]);
             draw_kinds(f, app, parts[1]);
             let area = parts[2];
-            let mut items: Vec<ListItem> = app.results.iter().map(|it| item_row(app, it)).collect();
+            let mut items = item_rows(app, area.width, &app.results, 0..app.results.len());
             push_loading(app, &mut items);
             let empty = match app.search_state() {
                 SearchState::Idle => ts!("tui-press-to-search").to_string(),
@@ -529,18 +533,12 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             render_list(f, area, items, app.selected, ts!("tui-devices-none"));
         }
         Tab::Queue => {
+            let columns = Columns::new(area.width, app.view.queue.iter().map(queue_cells));
             let items: Vec<ListItem> = app
                 .view
                 .queue
                 .iter()
-                .map(|t| {
-                    let mut s = t.title();
-                    if !t.artists.is_empty() {
-                        s.push_str(" — ");
-                        s.push_str(&t.artists.join(", "));
-                    }
-                    ListItem::new(s)
-                })
+                .map(|t| ListItem::new(columns.line(&queue_cells(t))))
                 .collect();
             // While another device is playing, the queue is not fetched (it is not empty).
             let empty = if app.view.control == "remote" {
@@ -551,7 +549,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             render_list(f, area, items, app.selected, empty);
         }
         Tab::Home => {
-            let items: Vec<ListItem> = app.home.iter().map(|it| item_row(app, it)).collect();
+            let items = item_rows(app, area.width, &app.home, 0..app.home.len());
             let empty = if app.home_loading() {
                 ts!("tui-home-loading")
             } else if app.home_failed() {
@@ -623,10 +621,7 @@ fn draw_list_view(f: &mut Frame, app: &App, view: &crate::tui::app::ListView, ar
     ];
     f.render_widget(Paragraph::new(Line::from(spans)), parts[0]);
     let rows = app.visible_rows();
-    let mut items: Vec<ListItem> = rows
-        .iter()
-        .map(|&n| item_row(app, &view.items[n]))
-        .collect();
+    let mut items = item_rows(app, area.width, &view.items, rows.iter().copied());
     push_loading(app, &mut items);
     let empty = no_match(app).unwrap_or(ts!("tui-no-results"));
     render_list(f, parts[1], items, cursor_in(app, &rows), empty);
@@ -657,22 +652,42 @@ fn push_loading(app: &App, rows: &mut Vec<ListItem>) {
     }
 }
 
-/// A row of a list: the name and the detail. The track that is playing has the same sign as the player's last line.
-fn item_row(app: &App, it: &Item) -> ListItem<'static> {
-    let mut s = String::new();
-    if app.is_current(&it.uri) {
-        s.push_str(if app.view.status == "playing" {
-            "▶ "
-        } else {
-            "⏸ "
-        });
+/// The rows `shown` of a list, in columns.
+fn item_rows(
+    app: &App,
+    width: u16,
+    items: &[Item],
+    shown: impl Iterator<Item = usize>,
+) -> Vec<ListItem<'static>> {
+    let columns = Columns::new(width, items.iter().map(|it| item_cells(app, it)));
+    shown
+        .map(|n| ListItem::new(columns.line(&item_cells(app, &items[n]))))
+        .collect()
+}
+
+/// What a row of a list shows. The track that is playing has the same sign as the player's last line.
+fn item_cells<'a>(app: &App, it: &'a Item) -> Cells<'a> {
+    let sign = match (app.is_current(&it.uri), app.view.status == "playing") {
+        (false, _) => "",
+        (true, true) => "▶ ",
+        (true, false) => "⏸ ",
+    };
+    Cells {
+        name: format!("{sign}{}", it.name),
+        by: it.detail.clone(),
+        album: it.album.as_ref().map(|(name, _)| name.as_str()),
+        ms: it.duration_ms,
     }
-    s.push_str(&it.name);
-    if let Some(d) = &it.detail {
-        s.push_str(" — ");
-        s.push_str(d);
+}
+
+/// What a row of the queue shows. The queue of this PC does not say the album, and a length of 0 is not known.
+fn queue_cells(t: &Track) -> Cells<'_> {
+    Cells {
+        name: t.title(),
+        by: (!t.artists.is_empty()).then(|| t.artists.join(", ")),
+        album: t.album.as_deref(),
+        ms: Some(t.duration_ms).filter(|&ms| ms > 0),
     }
-    ListItem::new(s)
 }
 
 /// The row for choosing the kind of search. The selected one is shown reversed.

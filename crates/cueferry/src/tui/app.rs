@@ -338,6 +338,8 @@ pub struct Item {
     pub artist: Option<(String, String)>,
     /// The 0-based row in the whole playlist. It can be more than the row on screen: unreadable rows are left out.
     pub position: Option<u32>,
+    /// The length of a track, when the answer had it.
+    pub duration_ms: Option<u64>,
 }
 
 /// Where the first of `Cmd::PlayTracks` is: Spotify can start an album or a playlist there and play all the rest of it.

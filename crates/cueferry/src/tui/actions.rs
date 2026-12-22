@@ -413,6 +413,7 @@ mod tests {
                 album: None,
                 artist: None,
                 position: None,
+                duration_ms: None,
             }]),
             None,
         );
@@ -442,6 +443,7 @@ mod tests {
             album: None,
             artist: None,
             position: None,
+            duration_ms: None,
         }]));
         assert!(!keys(&a).contains(&"t") && !keys(&a).contains(&"S"));
     }

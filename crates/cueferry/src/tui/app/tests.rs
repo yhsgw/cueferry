@@ -39,6 +39,7 @@ fn items() -> Vec<Item> {
             album: None,
             artist: None,
             position: None,
+            duration_ms: None,
         },
         Item {
             name: "an album".into(),
@@ -47,6 +48,7 @@ fn items() -> Vec<Item> {
             album: None,
             artist: None,
             position: None,
+            duration_ms: None,
         },
     ]
 }
@@ -1093,6 +1095,7 @@ fn playlists_in_results_play_with_enter_and_open_with_o() {
                 album: None,
                 artist: None,
                 position: None,
+                duration_ms: None,
             },
             Item {
                 name: "rise".into(),
@@ -1101,6 +1104,7 @@ fn playlists_in_results_play_with_enter_and_open_with_o() {
                 album: None,
                 artist: None,
                 position: None,
+                duration_ms: None,
             },
         ],
         None,
@@ -1143,6 +1147,7 @@ fn o_opens_an_album_or_an_artist_from_the_results() {
                 album: None,
                 artist: None,
                 position: None,
+                duration_ms: None,
             },
             Item {
                 name: "an artist".into(),
@@ -1151,6 +1156,7 @@ fn o_opens_an_album_or_an_artist_from_the_results() {
                 album: None,
                 artist: None,
                 position: None,
+                duration_ms: None,
             },
             Item {
                 name: "rise".into(),
@@ -1159,6 +1165,7 @@ fn o_opens_an_album_or_an_artist_from_the_results() {
                 album: None,
                 artist: None,
                 position: None,
+                duration_ms: None,
             },
         ],
         None,
@@ -1206,6 +1213,7 @@ fn opened_browse_items_are_shown_over_the_results_and_a_stale_answer_is_dropped(
         album: None,
         artist: None,
         position: None,
+        duration_ms: None,
     }];
     a.on_browse_items(token, Browse::Album, "an album", Ok(tracks.clone()), None);
     assert_eq!(a.shown_items().unwrap(), tracks.as_slice());
@@ -1270,6 +1278,7 @@ fn library_keys_open_saved_albums_followed_artists_and_history() {
         album: None,
         artist: None,
         position: None,
+        duration_ms: None,
     }];
     a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums.clone()), None);
     assert_eq!(a.tab, Tab::Library);
@@ -1287,6 +1296,7 @@ fn opened_from_library(a: &mut App) {
         album: None,
         artist: None,
         position: None,
+        duration_ms: None,
     }];
     a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums), None);
     assert_eq!(
@@ -1379,6 +1389,7 @@ fn searched_then_opened_album(a: &mut App) -> Vec<Item> {
         album: None,
         artist: None,
         position: None,
+        duration_ms: None,
     }];
     a.on_browse_items(token, Browse::Album, "an album", Ok(tracks), None);
     before
@@ -1422,6 +1433,7 @@ fn opening_in_steps_goes_back_in_steps() {
         album: None,
         artist: None,
         position: None,
+        duration_ms: None,
     }];
     let step = |a: &mut App, rows: Vec<Item>| {
         a.handle_key(key('o'));
@@ -1435,6 +1447,7 @@ fn opening_in_steps_goes_back_in_steps() {
         album: None,
         artist: None,
         position: None,
+        duration_ms: None,
     }];
     let third = items();
     step(&mut a, second.clone());
@@ -2076,6 +2089,7 @@ fn albums() -> Vec<Item> {
             album: None,
             artist: None,
             position: None,
+            duration_ms: None,
         },
         Item {
             name: "Album Two".into(),
@@ -2084,6 +2098,7 @@ fn albums() -> Vec<Item> {
             album: None,
             artist: None,
             position: None,
+            duration_ms: None,
         },
     ]
 }
@@ -2483,6 +2498,7 @@ fn track_with_album() -> Vec<Item> {
             album: Some(("Al7".into(), "spotify:album:A7".into())),
             artist: None,
             position: None,
+            duration_ms: None,
         },
         Item {
             name: "bare".into(),
@@ -2491,6 +2507,7 @@ fn track_with_album() -> Vec<Item> {
             album: None,
             artist: None,
             position: None,
+            duration_ms: None,
         },
     ]
 }
@@ -2585,6 +2602,7 @@ fn three_tracks() -> Vec<Item> {
             album: None,
             artist: None,
             position: None,
+            duration_ms: None,
         })
         .collect()
 }
@@ -2636,6 +2654,7 @@ fn p_is_limited_to_the_most_the_daemon_accepts() {
             album: None,
             artist: None,
             position: None,
+            duration_ms: None,
         })
         .collect();
     a.on_search_result(1, many, None);
@@ -2800,6 +2819,7 @@ fn p_never_sends_a_uri_the_daemon_would_refuse() {
         album: None,
         artist: None,
         position: None,
+        duration_ms: None,
     })
     .collect();
     a.on_browse_items(token, kind, "", Ok(rows), None);
@@ -3294,6 +3314,7 @@ fn rows(from: usize, n: usize) -> Vec<Item> {
             album: None,
             artist: None,
             position: None,
+            duration_ms: None,
         })
         .collect()
 }
@@ -3463,6 +3484,7 @@ fn opened_playlist(tracks: &[u32]) -> App {
     };
     let row = |(i, n): (usize, &u32)| Item {
         position: Some(10 + i as u32),
+        duration_ms: None,
         uri: format!("spotify:track:T{n}"),
         ..three_tracks().remove(0)
     };
