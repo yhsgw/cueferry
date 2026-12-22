@@ -141,13 +141,29 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return Some(Cmd::Quit);
         }
-        match self.mode {
+        // An error that has been on screen for a while is taken as read.
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|m| m.is_error() && m.is_old(self.now_ms))
+        {
+            self.message = None;
+        }
+        let cmd = match self.mode {
             Mode::Input => self.handle_input_key(key),
             Mode::Pick => self.handle_pick_key(key),
             Mode::Menu => self.handle_menu_key(key),
             Mode::Language => self.handle_language_key(key),
             Mode::Normal => self.handle_normal_key(key),
+        };
+        // These start a track (perhaps the same one) somewhere else than the last seek.
+        if let Some(
+            Cmd::Play(Some(_)) | Cmd::PlayTracks(_) | Cmd::Next | Cmd::Prev | Cmd::SkipTo { .. },
+        ) = cmd
+        {
+            self.held_seek = None;
         }
+        cmd
     }
 
     pub(super) fn handle_input_key(&mut self, key: KeyEvent) -> Option<Cmd> {
@@ -259,18 +275,13 @@ impl App {
             }),
             KeyCode::Char('n') => Some(Cmd::Next),
             KeyCode::Char('p') => Some(Cmd::Prev),
-            // Even on rapid presses, use the value sent just before as the base (advance the apparent value until the server state arrives).
-            KeyCode::Char('+') | KeyCode::Char('=') => {
-                // Advance only the display for now (the next state corrects it to the real value).
-                self.view.volume = self.view.volume.saturating_add(VOLUME_STEP as u8).min(100);
-                Some(Cmd::VolumeDelta(VOLUME_STEP))
-            }
-            KeyCode::Char('-') => {
-                self.view.volume = self.view.volume.saturating_sub(VOLUME_STEP as u8);
-                Some(Cmd::VolumeDelta(-VOLUME_STEP))
-            }
-            KeyCode::Left | KeyCode::Char('h') => Some(Cmd::SeekMs(self.seek_target(-10_000))),
-            KeyCode::Right | KeyCode::Char('l') => Some(Cmd::SeekMs(self.seek_target(10_000))),
+            KeyCode::Char('+') | KeyCode::Char('=') => Some(self.volume_by(VOLUME_STEP)),
+            KeyCode::Char('-') => Some(self.volume_by(-VOLUME_STEP)),
+            KeyCode::Char('>') => Some(self.volume_by(VOLUME_BIG_STEP)),
+            KeyCode::Char('<') => Some(self.volume_by(-VOLUME_BIG_STEP)),
+            KeyCode::Char('m') => self.toggle_mute(),
+            KeyCode::Left | KeyCode::Char('h') => Some(self.seek_by(-10_000)),
+            KeyCode::Right | KeyCode::Char('l') => Some(self.seek_by(10_000)),
             KeyCode::Char('s') => {
                 self.view.shuffle = !self.view.shuffle;
                 Some(Cmd::Shuffle(self.view.shuffle))
@@ -375,11 +386,12 @@ impl App {
                 self.selected = self.list_len().saturating_sub(1);
                 None
             }
-            // In the library, open your saved albums, followed artists, history, or top artists in the Library tab.
-            KeyCode::Char(c @ ('A' | 'R' | 'H' | 't'))
+            // In the library, open your Liked Songs, saved albums, followed artists, history, or top artists in the Library tab.
+            KeyCode::Char(c @ ('S' | 'A' | 'R' | 'H' | 't'))
                 if self.tab == Tab::Library && !self.list_open() =>
             {
                 let kind = match c {
+                    'S' => Browse::SavedTracks,
                     'A' => Browse::SavedAlbums,
                     'R' => Browse::FollowedArtists,
                     't' => Browse::TopArtists,
@@ -431,26 +443,29 @@ impl App {
             KeyCode::Enter if self.tab == Tab::Devices => {
                 let d = self.devices.get(self.selected)?;
                 if d.is_active {
-                    self.message = Some(t!("tui-device-already-active", name = d.name));
+                    self.message = Some(t!("tui-device-already-active", name = d.name).into());
                     return None;
                 }
                 if d.is_restricted {
-                    self.message = Some(t!("tui-device-restricted", name = d.name));
+                    self.message = Some(t!("tui-device-restricted", name = d.name).into());
                     return None;
                 }
-                self.message = Some(t!("tui-device-switching", name = d.name));
+                self.message = Some(t!("tui-device-switching", name = d.name).into());
                 Some(Cmd::UseDevice(d.name.clone()))
             }
             KeyCode::Enter if self.tab == Tab::Queue => {
                 let t = self.view.queue.get(self.selected)?;
                 if self.selected >= cueferry_proto::SKIP_TO_MAX_ROWS {
-                    self.message = Some(t!(
-                        "tui-skip-rows-limit",
-                        rows = cueferry_proto::SKIP_TO_MAX_ROWS
-                    ));
+                    self.message = Some(
+                        t!(
+                            "tui-skip-rows-limit",
+                            rows = cueferry_proto::SKIP_TO_MAX_ROWS
+                        )
+                        .into(),
+                    );
                     return None;
                 }
-                self.message = Some(t!("tui-skip-ahead", name = t.title()));
+                self.message = Some(t!("tui-skip-ahead", name = t.title()).into());
                 Some(Cmd::SkipTo {
                     index: self.selected,
                     uri: t.uri.clone(),

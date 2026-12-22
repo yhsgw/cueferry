@@ -1,8 +1,9 @@
 //! TUI state and key handling. Independent of the terminal (unit-testable).
 
 use super::cover::{Cover, MIN_HEIGHT, MIN_WIDTH};
+use super::message::Message;
 use crate::diagnosis::Blocker;
-use crate::view::View;
+use crate::view::{Track, View};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use cueferry_i18n::{t, ts};
 use cueferry_proto::uri::{valid_context_uri, valid_playable_uri, valid_track_uri};
@@ -109,6 +110,10 @@ impl Kind {
 
 /// The volume (%) moved by one `+`/`-` press.
 pub const VOLUME_STEP: i8 = 1;
+/// The volume (%) moved by one `<`/`>` press.
+pub const VOLUME_BIG_STEP: i8 = 5;
+/// How long the position of a seek is shown (and is the base of the next seek) before the state is believed again (milliseconds).
+const SEEK_HOLD_MS: u64 = 1_500;
 
 /// The wait (milliseconds) from when typing stops until a search is sent.
 pub const DEBOUNCE_MS: u64 = 400;
@@ -171,6 +176,8 @@ pub enum Browse {
     Album,
     /// The albums of an artist.
     Artist,
+    /// The saved tracks, Liked Songs (no ID).
+    SavedTracks,
     /// The saved albums (no ID).
     SavedAlbums,
     /// The followed artists (no ID).
@@ -202,6 +209,8 @@ pub enum Cmd {
     SeekMs(u64),
     /// A volume change (%). `cueferryd` decides it from the target's volume at the time of the operation, not from the value on screen.
     VolumeDelta(i8),
+    /// Set the volume (%): mute, and back to what it was.
+    VolumeSet(u8),
     Shuffle(bool),
     Repeat(&'static str),
     Search {
@@ -312,6 +321,14 @@ fn stack_index(t: Tab) -> Option<usize> {
     }
 }
 
+/// A seek whose result the state may not show yet.
+#[derive(Debug, Clone)]
+struct HeldSeek {
+    uri: String,
+    target_ms: u64,
+    at_ms: u64,
+}
+
 /// The state of choosing a playlist. The track to add is fixed when it opens (so it is not mixed up if the track changes meanwhile).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picker {
@@ -386,7 +403,10 @@ pub struct App {
     /// When the last diagnosis was asked for (`now_ms`).
     diagnosed_ms: Option<u64>,
     /// The latest result or error to display.
-    pub message: Option<String>,
+    pub message: Option<Message>,
+    held_seek: Option<HeldSeek>,
+    /// What `m` muted: the device, and the volume (%) it had.
+    muted: Option<(String, u8)>,
     pub now_ms: u64,
     /// The user's key settings (`keys.conf`). By default every key is as it is.
     pub keymap: super::keys::KeyMap,
@@ -443,6 +463,8 @@ impl App {
             diagnosing: false,
             diagnosed_ms: None,
             message: None,
+            held_seek: None,
+            muted: None,
             now_ms: 0,
             keymap: super::keys::KeyMap::default(),
         }
@@ -467,22 +489,49 @@ impl App {
             self.devices_retries = DEVICE_RELOAD_RETRIES;
             self.devices_reload_at = Some(self.now_ms + DEVICE_RELOAD_MS);
         }
-        // When the queue shrinks, keep the displayed cursor from going out of range.
+        // The queue moves up by itself as tracks play: keep the cursor on its track.
         if self.tab == Tab::Queue {
-            self.selected = self.selected.min(self.view.queue.len().saturating_sub(1));
+            self.selected = follow_queue(&before.queue, &self.view.queue, self.selected);
         }
     }
 
     pub fn position_now(&self) -> u64 {
-        self.view.position_at(self.now_ms)
+        let state = self.view.position_at(self.now_ms);
+        let (Some(held), Some(track)) = (&self.held_seek, &self.view.track) else {
+            return state;
+        };
+        let elapsed = self.now_ms.saturating_sub(held.at_ms);
+        if held.uri != track.uri || elapsed >= SEEK_HOLD_MS {
+            return state;
+        }
+        let moved = if self.view.status == "playing" {
+            (elapsed as f64 * self.view.speed) as u64
+        } else {
+            0
+        };
+        (held.target_ms + moved).min(track.duration_ms)
+    }
+
+    /// Receive the passing of time for the message: a plain one goes away by itself, an error waits for a key
+    /// (see `handle_key`), so that it is not missed.
+    pub fn on_message_tick(&mut self) {
+        let Some(m) = &mut self.message else { return };
+        m.tick(self.now_ms);
+        if !m.is_error() && m.is_old(self.now_ms) {
+            self.message = None;
+        }
     }
 
     /// Receive a command's result. A silent success does not clear the message being shown (searching, an error).
     pub fn on_command_done(&mut self, r: Result<String, String>) {
         match r {
             Ok(t) if t.is_empty() => {}
-            Ok(t) => self.message = Some(t),
-            Err(e) => self.message = Some(t!("tui-error", e = e)),
+            Ok(t) => self.message = Some(t.into()),
+            Err(e) => {
+                // It may have been the seek that failed.
+                self.held_seek = None;
+                self.message = Some(Message::error(t!("tui-error", e = e)));
+            }
         }
     }
 
@@ -530,7 +579,7 @@ impl App {
             }
             Err(e) => {
                 self.home_failed = true;
-                self.message = Some(t!("tui-home-failed", e = e));
+                self.message = Some(Message::error(t!("tui-home-failed", e = e)));
             }
         }
     }
@@ -560,11 +609,11 @@ impl App {
     }
 
     pub fn on_devices_error(&mut self, e: String) {
-        self.message = Some(t!("tui-devices-failed", e = e));
+        self.message = Some(Message::error(t!("tui-devices-failed", e = e)));
     }
 
     pub fn on_playlists_error(&mut self, e: String) {
-        self.message = Some(t!("tui-playlists-failed", e = e));
+        self.message = Some(Message::error(t!("tui-playlists-failed", e = e)));
     }
 
     /// Show the opened playlist's contents as a list in the tab it was opened from. Playing and queueing tracks then work as they are.
@@ -585,10 +634,12 @@ impl App {
         let message = match kind {
             Browse::Album => t!("tui-opened-album", name = name),
             Browse::Artist => t!("tui-opened-artist", name = name),
-            Browse::SavedAlbums => ts!("tui-opened-saved-albums").to_string(),
-            Browse::FollowedArtists => ts!("tui-opened-followed-artists").to_string(),
-            Browse::Recent => ts!("tui-opened-recent").to_string(),
-            Browse::TopArtists => ts!("tui-opened-top-artists").to_string(),
+            // A list of yours has no name of its own; `name` is only how much of it is shown (" (50/120)"), or empty.
+            Browse::SavedTracks => format!("{}{name}", ts!("tui-opened-saved-tracks")),
+            Browse::SavedAlbums => format!("{}{name}", ts!("tui-opened-saved-albums")),
+            Browse::FollowedArtists => format!("{}{name}", ts!("tui-opened-followed-artists")),
+            Browse::Recent => format!("{}{name}", ts!("tui-opened-recent")),
+            Browse::TopArtists => format!("{}{name}", ts!("tui-opened-top-artists")),
         };
         self.on_opened(token, message, r);
     }
@@ -599,14 +650,14 @@ impl App {
         }
         match r {
             Ok(items) => {
-                self.message = Some(message.clone());
+                self.message = Some(message.clone().into());
                 let view = ListView {
                     title: message,
                     items,
                 };
                 self.push_view(self.open_tab, view);
             }
-            Err(e) => self.message = Some(t!("tui-error", e = e)),
+            Err(e) => self.message = Some(Message::error(t!("tui-error", e = e))),
         }
     }
 
@@ -704,6 +755,11 @@ impl App {
     fn playing_uri(&self) -> Option<String> {
         let t = self.view.track.as_ref()?;
         valid_track_uri(&t.uri).then(|| t.uri.clone())
+    }
+
+    /// Whether `uri` is the track that is playing (or paused).
+    pub fn is_current(&self, uri: &str) -> bool {
+        !uri.is_empty() && self.view.track.as_ref().is_some_and(|t| t.uri == uri)
     }
 
     /// Receive the answer on whether it is a favorite. The answer is kept per track, and an old track's answer is not used for display.
@@ -881,7 +937,7 @@ impl App {
         self.search_pending = false;
         self.search_failed = true;
         self.sent = None;
-        self.message = Some(t!("tui-search-failed", e = e));
+        self.message = Some(Message::error(t!("tui-search-failed", e = e)));
     }
 
     /// The URL of the cover of the track that is playing, if it has one.
@@ -1153,6 +1209,42 @@ impl App {
         }
     }
 
+    /// Seek by `delta_ms` from the position on screen, and show the result at once: the state follows later, and the
+    /// next press has to build on this one.
+    fn seek_by(&mut self, delta_ms: i64) -> Cmd {
+        let target_ms = self.seek_target(delta_ms);
+        self.held_seek = self.view.track.as_ref().map(|t| HeldSeek {
+            uri: t.uri.clone(),
+            target_ms,
+            at_ms: self.now_ms,
+        });
+        Cmd::SeekMs(target_ms)
+    }
+
+    /// Change the volume by `step`. Only the display moves here (the next state corrects it to the real value).
+    fn volume_by(&mut self, step: i8) -> Cmd {
+        self.view.volume = self.view.volume.saturating_add_signed(step).min(100);
+        Cmd::VolumeDelta(step)
+    }
+
+    /// `m`: mute, or put back the volume that `m` took away. The volume belongs to its device: it is never set on another.
+    fn toggle_mute(&mut self) -> Option<Cmd> {
+        let volume = if self.view.volume > 0 {
+            self.muted = Some((self.view.device_name.clone(), self.view.volume));
+            0
+        } else {
+            match self.muted.take() {
+                Some((device, volume)) if device == self.view.device_name => volume,
+                _ => {
+                    self.message = Some(ts!("tui-unmute-unknown").into());
+                    return None;
+                }
+            }
+        };
+        self.view.volume = volume;
+        Some(Cmd::VolumeSet(volume))
+    }
+
     fn seek_target(&self, delta_ms: i64) -> u64 {
         let pos = self.position_now() as i64;
         let dur = self
@@ -1164,5 +1256,31 @@ impl App {
     }
 }
 
+/// Where the cursor on row `at` of the queue `old` goes when the queue becomes `new`: it stays on its track.
+fn follow_queue(old: &[Track], new: &[Track], at: usize) -> usize {
+    let last = new.len().saturating_sub(1);
+    let Some(track) = old.get(at) else {
+        return at.min(last);
+    };
+    // Tracks were played: `new` continues `old` from row `k`. A row can be without a URI for a moment and fits anything.
+    // This comes first because it tells the copies of a repeated track apart.
+    let played = (0..old.len()).find(|&k| {
+        let mut pairs = old[k..].iter().zip(new).peekable();
+        pairs.peek().is_some_and(|(o, n)| o.uri == n.uri)
+            && pairs.all(|(o, n)| o.uri == n.uri || o.uri.is_empty() || n.uri.is_empty())
+    });
+    let row = match played {
+        Some(k) => at.saturating_sub(k),
+        // Changed in another way (a track was added in the middle): the nearest row with the same track.
+        None => (0..new.len())
+            .filter(|&i| !track.uri.is_empty() && new[i].uri == track.uri)
+            .min_by_key(|&i| i.abs_diff(at))
+            .unwrap_or(at),
+    };
+    row.min(last)
+}
+
+#[cfg(test)]
+use super::message::MESSAGE_MS;
 #[cfg(test)]
 mod tests;

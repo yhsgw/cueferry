@@ -43,7 +43,11 @@ The bottom of the TUI always shows one line of key hints for what you can do her
 - Key names are in reverse video.
 - The content changes by tab and while typing.
 - On a narrow terminal, lower-priority hints are dropped first. On a very narrow one only the keys `q` and `?` are shown.
-- The transport keys (`n`, `p`, `+`, `-`, the arrows, `s`, `r`), `f`/`F`, `c`/`C` and `L` are not in the line; `?` lists them.
+- The transport keys (`n`, `p`, `+`, `-`, `>`, `<`, `m`, the arrows, `s`, `r`), `f`/`F`, `c`/`C` and `L` are not in the line; `?` lists them.
+
+### Messages
+
+The line above the key hints shows the result of what you did. It goes away after a few seconds. An error is marked with `✗` and stays until you press a key.
 
 ## Keys
 
@@ -52,6 +56,8 @@ The bottom of the TUI always shows one line of key hints for what you can do her
 | `space` | play/pause |
 | `n` / `p` | next / previous |
 | `+` / `-` | volume (1% steps); `=` is also volume up |
+| `>` / `<` | volume (5% steps) |
+| `m` | mute, and back to the volume it had |
 | `←` / `→` (or `h` / `l`) | seek 10 s |
 | `s` | shuffle |
 | `r` | repeat |
@@ -65,6 +71,10 @@ The bottom of the TUI always shows one line of key hints for what you can do her
 | `O` | open the playing track on Spotify |
 | `q` | back (inside an opened list) or quit |
 | `Ctrl-C` | quit from anywhere |
+
+You can hold a volume or seek key: the presses that wait for an answer are sent as one request.
+
+`m` remembers the volume per device: it never puts the volume of one device on another.
 
 ### The `?` menu
 
@@ -101,6 +111,7 @@ The bottom of the TUI always shows one line of key hints for what you can do her
 `j` / `k` select a row and `Enter` plays it.
 
 - There is no "play this one" call in Spotify's API, so `cueferry` skips forward to it, the way the official apps do: the rows before it are skipped (and leave the queue).
+- The cursor stays on its track when the queue moves up.
 - Up to the first 20 rows can be chosen. On this PC, rows 11 to 20 become choosable a moment after the queue changes.
 - If the queue changed since the screen was drawn, nothing is skipped and you are asked to choose again.
 - If a skip fails halfway, the message says how far it got.
@@ -110,12 +121,13 @@ The bottom of the TUI always shows one line of key hints for what you can do her
 
 | Key | Shows (in the results list) |
 |---|---|
+| `S` | your Liked Songs, newest first |
 | `A` | your saved albums |
 | `R` | your followed artists |
 | `H` | your recently played tracks (a track played several times in a row is listed once) |
 | `t` | your top artists (the last six months; one request each time you press it) |
 
-In these lists, `o` opens an album or an artist, and `Enter` plays.
+These lists show the first 50 rows; when there are more, the title says how many (`50/120`). In these lists, `o` opens an album or an artist, and `Enter` plays.
 
 Playlists: `Enter` opens a playlist, and `P` plays it.
 
@@ -134,6 +146,7 @@ A playlist, an album, an artist's albums, saved albums, your top artists, and so
 - `Esc` (or `q`) closes the list, one step at a time if you opened lists inside lists, putting the cursor back.
 - Each tab keeps its lists when you leave it and come back. Pressing the key of the tab you are on (`4` on Library) closes them.
 - `Enter` plays a row, `a` queues a track, `o` opens an album, artist, or playlist.
+- The track that is playing is marked with `▶` (`⏸` when paused), here, on Home and in the search results.
 
 ### Results
 

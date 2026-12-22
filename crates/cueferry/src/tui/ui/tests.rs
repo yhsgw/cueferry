@@ -1,5 +1,5 @@
 use super::*;
-use crate::tui::app::{Cmd, Item};
+use crate::tui::app::Cmd;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use cueferry_proto::paths::Os;
 use ratatui::Terminal;
@@ -1245,4 +1245,37 @@ fn a_queue_row_without_a_name_is_shown_as_unknown() {
     a.view.queue[0].artists.clear();
     let s = render(&a, 90, 20);
     assert!(s.contains("(unknown title)"), "{s}");
+}
+
+#[test]
+fn the_row_of_the_playing_track_is_marked() {
+    let row = |name: &str, uri: &str| Item {
+        name: name.into(),
+        uri: uri.into(),
+        detail: None,
+        album: None,
+    };
+    let mut a = app();
+    a.results = vec![
+        row("other song", "spotify:track:9"),
+        row("rise", "spotify:track:1"),
+    ];
+    let s = render(&a, 100, 20);
+    assert!(s.contains("▶ rise") && !s.contains("▶ other song"), "{s}");
+    a.view.status = "paused".into();
+    assert!(render(&a, 100, 20).contains("⏸ rise"));
+    // Nothing is playing: an empty URI marks nothing.
+    a.view.track = None;
+    a.results[0].uri = String::new();
+    let s = render(&a, 100, 20);
+    assert!(!s.contains("⏸ rise") && !s.contains("⏸ other"), "{s}");
+}
+
+#[test]
+fn an_error_is_marked_with_a_sign_not_only_a_color() {
+    let mut a = app();
+    a.on_command_done(Err("refused".into()));
+    assert!(render(&a, 100, 20).contains("✗ "));
+    a.on_command_done(Ok("Added".into()));
+    assert!(!render(&a, 100, 20).contains('✗'));
 }

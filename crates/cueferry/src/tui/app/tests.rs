@@ -399,10 +399,13 @@ fn seek_uses_the_interpolated_position_and_stays_in_range() {
         a.handle_key(code(KeyCode::Right)),
         Some(Cmd::SeekMs(65_000))
     );
-    assert_eq!(a.handle_key(key('h')), Some(Cmd::SeekMs(45_000)));
+    assert_eq!(a.handle_key(key('h')), Some(Cmd::SeekMs(55_000)));
+    a.now_ms = 60_000; // long after the last seek, the state is the base again
     a.view.position_ms = 3_000;
-    a.view.position_ts_ms = 6_000;
+    a.view.position_ts_ms = 60_000;
     assert_eq!(a.handle_key(key('h')), Some(Cmd::SeekMs(0)));
+    a.now_ms = 120_000;
+    a.view.position_ts_ms = 120_000;
     a.view.position_ms = 195_000;
     assert_eq!(a.handle_key(key('l')), Some(Cmd::SeekMs(200_000)));
 }
@@ -3043,4 +3046,177 @@ fn o_opens_the_playing_track_in_spotify_and_says_so_when_nothing_plays() {
     let mut idle = App::new();
     assert_eq!(idle.handle_key(key('O')), None);
     assert!(idle.message.is_some());
+}
+
+#[test]
+fn repeated_seeks_add_up_even_when_an_old_state_arrives_between_them() {
+    let mut a = app_playing(); // position 50_000
+    a.handle_key(key('l'));
+    a.set_state(&playing_state()); // fetched before the seek took effect
+    assert_eq!(a.position_now(), 60_000, "the screen does not jump back");
+    assert_eq!(a.handle_key(key('l')), Some(Cmd::SeekMs(70_000)));
+    a.now_ms += 1_000;
+    assert_eq!(a.position_now(), 71_000, "it keeps moving while playing");
+    a.now_ms += SEEK_HOLD_MS;
+    a.set_state(&playing_state());
+    assert_eq!(a.position_now(), a.view.position_at(a.now_ms));
+}
+
+#[test]
+fn a_held_seek_is_dropped_by_a_new_track_a_failure_or_another_transport_key() {
+    let seeked = || {
+        let mut a = app_playing();
+        a.handle_key(key('l'));
+        assert_eq!(a.position_now(), 60_000);
+        a
+    };
+    let mut a = seeked();
+    let mut next = playing_state();
+    next["track"]["uri"] = json!("spotify:track:7");
+    next["position_ms"] = json!(0);
+    a.set_state(&next);
+    assert_eq!(a.position_now(), 0);
+    let mut a = seeked();
+    a.on_command_done(Err("refused".into()));
+    assert_eq!(a.position_now(), 50_000);
+    let mut a = seeked();
+    a.handle_key(key('p')); // restarts the same track
+    assert_eq!(a.position_now(), 50_000);
+}
+
+#[test]
+fn the_big_volume_keys_move_five_percent() {
+    let mut a = app_playing(); // volume 40
+    assert_eq!(a.handle_key(key('>')), Some(Cmd::VolumeDelta(5)));
+    assert_eq!(a.view.volume, 45);
+    assert_eq!(a.handle_key(key('<')), Some(Cmd::VolumeDelta(-5)));
+    assert_eq!(a.view.volume, 40);
+}
+
+#[test]
+fn mute_toggles_back_to_the_volume_it_had() {
+    let mut a = app_playing(); // volume 40
+    assert_eq!(a.handle_key(key('m')), Some(Cmd::VolumeSet(0)));
+    assert_eq!(a.view.volume, 0);
+    assert_eq!(a.handle_key(key('m')), Some(Cmd::VolumeSet(40)));
+    assert_eq!(a.view.volume, 40);
+}
+
+#[test]
+fn unmute_never_puts_one_devices_volume_on_another() {
+    let mut a = app_playing();
+    a.handle_key(key('m'));
+    let mut other = playing_state();
+    other["device_name"] = json!("Room");
+    other["volume"] = json!(0);
+    a.set_state(&other);
+    assert_eq!(a.handle_key(key('m')), None);
+    assert!(a.message.is_some(), "the reason is shown");
+}
+
+fn queue_state(uris: &[&str]) -> Value {
+    let mut s = playing_state();
+    s["queue"] = uris
+        .iter()
+        .map(|u| json!({"uri": u, "name": format!("song {u}"), "artists": []}))
+        .collect();
+    s
+}
+
+fn on_queue(uris: &[&str], row: usize) -> App {
+    let mut a = app_playing();
+    a.set_state(&queue_state(uris));
+    a.tab = Tab::Queue;
+    a.selected = row;
+    a
+}
+
+#[test]
+fn the_queue_cursor_stays_on_its_song_when_the_queue_moves() {
+    // One song started: every row moves up.
+    let mut a = on_queue(&["a", "b", "c", "d"], 2);
+    a.set_state(&queue_state(&["b", "c", "d", "e"]));
+    assert_eq!(a.selected, 1);
+    // The selected song itself started: the cursor goes to the top.
+    let mut a = on_queue(&["a", "b", "c"], 1);
+    a.set_state(&queue_state(&["c"]));
+    assert_eq!(a.selected, 0);
+    // A song was put in before it.
+    let mut a = on_queue(&["a", "b", "c"], 2);
+    a.set_state(&queue_state(&["a", "x", "b", "c"]));
+    assert_eq!(a.selected, 3);
+    // The song is gone: the row stays, within the list.
+    let mut a = on_queue(&["a", "b", "c"], 2);
+    a.set_state(&queue_state(&["x", "y"]));
+    assert_eq!(a.selected, 1);
+}
+
+#[test]
+fn the_queue_cursor_follows_the_right_copy_of_a_repeated_song() {
+    let mut a = on_queue(&["a", "b", "a", "b"], 3);
+    a.set_state(&queue_state(&["b", "a", "b", "c"]));
+    assert_eq!(a.selected, 2);
+}
+
+#[test]
+fn rows_that_lost_their_uri_for_a_moment_do_not_move_the_queue_cursor() {
+    // Rows 11-20 come without a URI until the full queue is fetched again.
+    let mut a = on_queue(&["a", "b", "c", "d"], 3);
+    a.set_state(&queue_state(&["b", "c", ""]));
+    assert_eq!(a.selected, 2);
+    a.set_state(&queue_state(&["b", "c", "d"]));
+    assert_eq!(a.selected, 2);
+}
+
+#[test]
+fn a_plain_message_goes_away_and_an_error_waits_for_a_key() {
+    let mut a = app_playing();
+    a.on_command_done(Ok("Added to the queue".into()));
+    a.on_message_tick();
+    a.now_ms += MESSAGE_MS - 1;
+    a.on_message_tick();
+    assert!(a.message.is_some());
+    a.now_ms += 1;
+    a.on_message_tick();
+    assert_eq!(a.message, None);
+
+    a.on_command_done(Err("refused".into()));
+    assert!(a.message.as_ref().unwrap().is_error());
+    a.on_message_tick();
+    a.handle_key(key('j'));
+    assert!(a.message.is_some(), "a key right after it does not hide it");
+    a.now_ms += 60_000;
+    a.on_message_tick();
+    assert!(a.message.is_some(), "an error is not missed");
+    a.handle_key(key('j'));
+    assert_eq!(a.message, None);
+}
+
+#[test]
+fn the_same_message_again_is_shown_for_its_full_time() {
+    let mut a = app_playing();
+    a.on_command_done(Ok("Added".into()));
+    a.on_message_tick();
+    a.now_ms += MESSAGE_MS - 1;
+    a.on_command_done(Ok("Added".into()));
+    a.on_message_tick();
+    a.now_ms += 1;
+    a.on_message_tick();
+    assert!(a.message.is_some());
+}
+
+#[test]
+fn liked_songs_open_in_the_library_and_say_how_many_are_shown() {
+    let mut a = App::new();
+    a.tab = Tab::Library;
+    let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('S')) else {
+        panic!("S opens a list");
+    };
+    assert_eq!(kind, Browse::SavedTracks);
+    a.on_browse_items(token, kind, " (50/120)", Ok(items()));
+    let title = &a.list_view().unwrap().title;
+    assert!(
+        title.contains("Liked Songs") && title.contains("(50/120)"),
+        "{title}"
+    );
 }

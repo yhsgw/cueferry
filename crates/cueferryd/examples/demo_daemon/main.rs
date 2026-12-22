@@ -1,4 +1,5 @@
 //! A daemon with made-up data, to try or record the TUI without an account (the README's GIF).
+//! `scripts/demo.sh` builds it, starts it and opens the TUI on it.
 //!
 //! It runs the real request handlers against a fake Spotify on loopback (`fake_spotify.rs`). It reads and writes no
 //! token or file of yours, and sends nothing outside this machine. It is an example: it is not installed and not

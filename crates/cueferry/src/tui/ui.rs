@@ -1,7 +1,7 @@
 //! TUI drawing. It only reads the state (`App`) and does not change it.
 
 use super::actions::mode_hints;
-use super::app::{App, Kind, Link, Mode, SearchState, Tab};
+use super::app::{App, Item, Kind, Link, Mode, SearchState, Tab};
 use super::cover::{COVER_COLS, COVER_ROWS};
 use crate::diagnosis::Blocker;
 use cueferry_proto::paths::Os;
@@ -491,18 +491,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             draw_search_field(f, app, parts[0]);
             draw_kinds(f, app, parts[1]);
             let area = parts[2];
-            let items: Vec<ListItem> = app
-                .results
-                .iter()
-                .map(|it| {
-                    let mut s = it.name.clone();
-                    if let Some(d) = &it.detail {
-                        s.push_str(" — ");
-                        s.push_str(d);
-                    }
-                    ListItem::new(s)
-                })
-                .collect();
+            let items: Vec<ListItem> = app.results.iter().map(|it| item_row(app, it)).collect();
             let empty = match app.search_state() {
                 SearchState::Idle => ts!("tui-press-to-search").to_string(),
                 SearchState::Loading => ts!("tui-searching").to_string(),
@@ -561,18 +550,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             render_list(f, area, items, app.selected, empty);
         }
         Tab::Home => {
-            let items: Vec<ListItem> = app
-                .home
-                .iter()
-                .map(|it| {
-                    let mut s = it.name.clone();
-                    if let Some(d) = &it.detail {
-                        s.push_str(" — ");
-                        s.push_str(d);
-                    }
-                    ListItem::new(s)
-                })
-                .collect();
+            let items: Vec<ListItem> = app.home.iter().map(|it| item_row(app, it)).collect();
             let empty = if app.home_loading() {
                 ts!("tui-home-loading")
             } else if app.home_failed() {
@@ -617,19 +595,26 @@ fn draw_list_view(f: &mut Frame, app: &App, view: &crate::tui::app::ListView, ar
         Span::styled(ts!("tui-list-hint"), Style::default().fg(Color::DarkGray)),
     ];
     f.render_widget(Paragraph::new(Line::from(spans)), parts[0]);
-    let items: Vec<ListItem> = view
-        .items
-        .iter()
-        .map(|it| {
-            let mut s = it.name.clone();
-            if let Some(d) = &it.detail {
-                s.push_str(" — ");
-                s.push_str(d);
-            }
-            ListItem::new(s)
-        })
-        .collect();
+    let items: Vec<ListItem> = view.items.iter().map(|it| item_row(app, it)).collect();
     render_list(f, parts[1], items, app.selected, ts!("tui-no-results"));
+}
+
+/// A row of a list: the name and the detail. The track that is playing has the same sign as the player's last line.
+fn item_row(app: &App, it: &Item) -> ListItem<'static> {
+    let mut s = String::new();
+    if app.is_current(&it.uri) {
+        s.push_str(if app.view.status == "playing" {
+            "▶ "
+        } else {
+            "⏸ "
+        });
+    }
+    s.push_str(&it.name);
+    if let Some(d) = &it.detail {
+        s.push_str(" — ");
+        s.push_str(d);
+    }
+    ListItem::new(s)
 }
 
 /// The row for choosing the kind of search. The selected one is shown reversed.
@@ -709,8 +694,14 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         ));
     }
     // The key hints are always shown at the bottom (`draw_help`). Here, only the message.
-    if let Some(m) = &app.message {
-        spans.push(Span::raw(m.clone()));
+    match &app.message {
+        // The sign says it without the color.
+        Some(m) if m.is_error() => spans.push(Span::styled(
+            format!("✗ {}", &**m),
+            Style::default().fg(Color::Red),
+        )),
+        Some(m) => spans.push(Span::raw(m.to_string())),
+        None => {}
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }

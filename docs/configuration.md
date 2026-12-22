@@ -40,6 +40,9 @@ play_pause = space
 | `repeat` | r |
 | `volume_up` | + |
 | `volume_down` | - |
+| `volume_up_big` | > |
+| `volume_down_big` | < |
+| `mute` | m |
 | `seek_back` | h |
 | `seek_forward` | l |
 | `kind_next` | ] |
@@ -51,7 +54,7 @@ play_pause = space
 These are fixed:
 
 - Typing mode, `Enter`, `Tab`, `1`-`5`, `?`, `j`, `k`, `P`, `=`
-- The list commands `t`, `g`, `G`, `A`, `R`, `H`, `O`
+- The list commands `t`, `g`, `G`, `S`, `A`, `R`, `H`, `O`
 - The arrows: they keep seeking even when `seek_back` / `seek_forward` are rebound (only `h` / `l` move to the new keys)
 
 > [!NOTE]
