@@ -6,6 +6,7 @@ pub mod actions;
 pub mod app;
 pub mod cover;
 pub mod keys;
+pub mod message;
 pub mod ui;
 
 use app::{App, Cmd, Device, Item, Kind, Link, Playlist};
@@ -14,7 +15,9 @@ use cueferry_i18n::{t, ts};
 use cueferry_proto::client::{Client, Subscriber};
 use cueferry_proto::paths::Os;
 use futures_util::StreamExt;
+use message::Message;
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -329,6 +332,7 @@ fn spawn_open_browse(
         let method = match kind {
             app::Browse::Album => "album.tracks",
             app::Browse::Artist => "artist.albums",
+            app::Browse::SavedTracks => "library.list",
             app::Browse::SavedAlbums => "library.albums",
             app::Browse::FollowedArtists => "library.artists",
             app::Browse::Recent => "history.recent",
@@ -378,11 +382,8 @@ fn dispatch(
     match cmd {
         Cmd::Quit => return true,
         Cmd::SetLang(next) => {
-            app.message = Some(switch_language_with(
-                next,
-                cueferry_i18n::save,
-                app.lang_env_set,
-            ));
+            app.message =
+                Some(switch_language_with(next, cueferry_i18n::save, app.lang_env_set).into());
             // The later display and requests to `cueferryd` (the response wording) use the new language.
             cueferry_i18n::set_process_lang(next);
         }
@@ -395,7 +396,10 @@ fn dispatch(
         Cmd::OpenUrl(url) => {
             // The opener returns at once; if it cannot be started the user is told.
             if !open_browser(&url) {
-                app.message = Some(t!("tui-open-failed", program = Os::CURRENT.url_opener()));
+                app.message = Some(Message::error(t!(
+                    "tui-open-failed",
+                    program = Os::CURRENT.url_opener()
+                )));
             }
         }
         Cmd::CheckLiked(uri) => spawn_check_liked(socket, uri, tx.clone()),
@@ -411,17 +415,47 @@ fn dispatch(
         cmd => {
             // When the queue is full, ask the user to press again (do not silently drop it).
             if cmd_tx.try_send(cmd).is_err() {
-                app.message = Some(ts!("tui-busy").into());
+                app.message = Some(Message::error(ts!("tui-busy").into()));
             }
         }
     }
     false
 }
 
+/// How many operations may wait in the worker (the channel holds as many again; past that the user is told it is busy).
+const PENDING_MAX: usize = 32;
+
+/// Add `cmd` after the waiting ones, or into the last one when the two are one operation: a held volume or seek key must
+/// not send a request for every repeat (on another device each is two Web API calls).
+fn push_pending(pending: &mut VecDeque<Cmd>, cmd: Cmd) {
+    match (pending.back_mut(), &cmd) {
+        // Only in the same direction: up and then down at 100% is not the same as their sum.
+        (Some(Cmd::VolumeDelta(a)), Cmd::VolumeDelta(b)) if a.signum() == b.signum() => {
+            *a = a.saturating_add(*b).clamp(-100, 100);
+        }
+        (Some(Cmd::SeekMs(a)), Cmd::SeekMs(b)) => *a = *b,
+        _ => pending.push_back(cmd),
+    }
+}
+
+/// The next operation to run. A lone key press is run at once; those that came in meanwhile are merged by [`push_pending`].
+async fn next_cmd(rx: &mut mpsc::Receiver<Cmd>, pending: &mut VecDeque<Cmd>) -> Option<Cmd> {
+    if pending.is_empty() {
+        pending.push_back(rx.recv().await?);
+    }
+    while pending.len() < PENDING_MAX
+        && let Ok(cmd) = rx.try_recv()
+    {
+        push_pending(pending, cmd);
+    }
+    pending.pop_front()
+}
+
 /// Run mutating operations one at a time on a single connection, in the order they were pressed (so the order is not swapped).
 async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::Sender<Msg>) {
     let mut client = Client::new(socket.clone());
-    while let Some(cmd) = rx.recv().await {
+    let mut pending = VecDeque::new();
+    while let Some(cmd) = next_cmd(&mut rx, &mut pending).await {
         // Switching the playback target: on success, fetch the list again and update the mark (*).
         if let Cmd::UseDevice(name) = &cmd {
             let r = client
@@ -492,6 +526,7 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
                 ts!("tui-playing-chosen"),
             ),
             Cmd::SeekMs(ms) => ("playback.seek", json!({"position_ms": ms}), ""),
+            Cmd::VolumeSet(v) => ("playback.volume", json!({"volume": v}), ""),
             Cmd::VolumeDelta(d) => ("playback.volume", json!({"delta": d}), ""),
             Cmd::Shuffle(on) => ("playback.shuffle", json!({"enabled": on}), ""),
             Cmd::Repeat(m) => ("playback.repeat", json!({"mode": m}), ""),
@@ -593,7 +628,7 @@ pub async fn run(socket: &Path) -> i32 {
     match load_keymap() {
         Ok(Some(m)) => app.keymap = m,
         Ok(None) => {}
-        Err(e) => app.message = Some(t!("tui-keys-conf-invalid", e = e)),
+        Err(e) => app.message = Some(Message::error(t!("tui-keys-conf-invalid", e = e))),
     }
 
     let code = loop {
@@ -654,6 +689,7 @@ pub async fn run(socket: &Path) -> i32 {
         }
         // If the input has paused, send the search (incremental search).
         app.now_ms = now_ms();
+        app.on_message_tick();
         if let Some(cmd) = app.on_tick() {
             dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
         }
@@ -750,5 +786,57 @@ mod opener_tests {
         // The "URL" is the argument of `sleep`.
         assert!(!open_with("sleep", "5", Some(Duration::from_millis(100))));
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::*;
+
+    /// What the worker would run for keys that were pressed while it was busy.
+    async fn run_order(cmds: Vec<Cmd>) -> Vec<Cmd> {
+        let (tx, mut rx) = mpsc::channel(32);
+        for c in cmds {
+            tx.try_send(c).unwrap();
+        }
+        drop(tx);
+        let mut pending = VecDeque::new();
+        let mut out = Vec::new();
+        while let Some(c) = next_cmd(&mut rx, &mut pending).await {
+            out.push(c);
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn waiting_volume_and_seek_presses_become_one_request() {
+        assert_eq!(
+            run_order(vec![Cmd::VolumeDelta(1); 20]).await,
+            [Cmd::VolumeDelta(20)]
+        );
+        assert_eq!(
+            run_order(vec![Cmd::SeekMs(10), Cmd::SeekMs(20), Cmd::SeekMs(30)]).await,
+            [Cmd::SeekMs(30)]
+        );
+        // The daemon refuses a change beyond 100.
+        assert_eq!(
+            run_order(vec![Cmd::VolumeDelta(-5); 30]).await,
+            [Cmd::VolumeDelta(-100)]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_order_of_different_operations_is_kept() {
+        // Up then down is not merged: at 100% the sum would end somewhere else.
+        let cmds = vec![
+            Cmd::VolumeDelta(5),
+            Cmd::VolumeDelta(-5),
+            Cmd::SeekMs(10),
+            Cmd::Next,
+            Cmd::SeekMs(20),
+            Cmd::Next,
+            Cmd::Next,
+        ];
+        assert_eq!(run_order(cmds.clone()).await, cmds);
     }
 }

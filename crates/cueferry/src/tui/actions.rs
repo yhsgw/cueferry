@@ -58,6 +58,9 @@ pub fn actions(app: &App) -> Vec<Action> {
         act("p", ts!("tui-hint-prev"), Some(c('p')), None),
         act("+", ts!("tui-hint-volume"), Some(c('+')), None),
         act("-", ts!("tui-hint-volume"), Some(c('-')), None),
+        act(">", ts!("tui-hint-volume-big"), Some(c('>')), None),
+        act("<", ts!("tui-hint-volume-big"), Some(c('<')), None),
+        act("m", ts!("tui-hint-mute"), Some(c('m')), None),
         act("←", ts!("tui-hint-seek"), Some(KeyCode::Left), None),
         act("→", ts!("tui-hint-seek"), Some(KeyCode::Right), None),
         act("s", ts!("tui-hint-shuffle"), Some(c('s')), None),
@@ -154,11 +157,12 @@ pub fn actions(app: &App) -> Vec<Action> {
                     same(51, "P", ts!("tui-hint-play")),
                 ),
                 act(
-                    "A",
-                    ts!("tui-opened-saved-albums"),
-                    Some(c('A')),
-                    same(52, "A/R/H/t", ts!("tui-hint-library-lists")),
+                    "S",
+                    ts!("tui-opened-saved-tracks"),
+                    Some(c('S')),
+                    same(52, "S/A/R/H/t", ts!("tui-hint-library-lists")),
                 ),
+                act("A", ts!("tui-opened-saved-albums"), Some(c('A')), None),
                 act("R", ts!("tui-opened-followed-artists"), Some(c('R')), None),
                 act("H", ts!("tui-opened-recent"), Some(c('H')), None),
                 act("t", ts!("tui-hint-top-artists"), Some(c('t')), None),
@@ -212,7 +216,7 @@ pub fn actions(app: &App) -> Vec<Action> {
     v
 }
 
-/// The key hints, most important first. One row: the transport keys (`n`, `p`, `+`, `-`, `←`, `→`, `s`, `r`), `f`, `c` and `L`
+/// The key hints, most important first. One row: the transport keys (`n`, `p`, `+`, `-`, `<`, `>`, `m`, `←`, `→`, `s`, `r`), `f`, `c` and `L`
 /// are in the launcher (`?`) only, so that the row is the context: what to search, what Enter does here, how to go back.
 pub fn hint_row(app: &App) -> Vec<(&'static str, &'static str)> {
     let mut hints: Vec<Hint> = actions(app).into_iter().filter_map(|a| a.hint).collect();
@@ -345,7 +349,7 @@ mod tests {
     #[test]
     fn the_bar_leaves_out_what_the_launcher_has_and_still_offers_it_there() {
         let left_out = [
-            "n", "p", "+", "-", "←", "→", "s", "r", "f", "F", "c", "C", "L",
+            "n", "p", "+", "-", ">", "<", "m", "←", "→", "s", "r", "f", "F", "c", "C", "L",
         ];
         for tab in Tab::ALL {
             let a = app_on(tab);
@@ -407,7 +411,7 @@ mod tests {
             detail: None,
             album: None,
         }]));
-        assert!(!keys(&a).contains(&"t") && !keys(&a).contains(&"m"));
+        assert!(!keys(&a).contains(&"t") && !keys(&a).contains(&"S"));
     }
 
     #[test]

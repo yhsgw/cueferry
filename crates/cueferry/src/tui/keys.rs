@@ -2,7 +2,7 @@
 //!
 //! Format: one `action = key` per line; `#` starts a comment; `key` is one character or `space`.
 //! A rebound action stops responding to its default key. Typing mode, the playlist and language pickers, `Enter`, the arrows, `Tab`,
-//! the tab numbers `1`-`5`, `j`/`k`/`P`/`=`, and the list commands `m`/`t`/`d`/`w`/`v`/`g`/`G`/`A`/`R`/`H` are fixed and cannot be bound.
+//! the tab numbers `1`-`5`, `j`/`k`/`P`/`=`, and the list commands `t`/`g`/`G`/`S`/`A`/`R`/`H` are fixed and cannot be bound.
 //! The arrows always keep their own meaning, even when `seek_back`/`seek_forward` are rebound.
 
 use std::collections::{HashMap, HashSet};
@@ -24,6 +24,9 @@ pub const ACTIONS: &[(&str, char)] = &[
     ("repeat", 'r'),
     ("volume_up", '+'),
     ("volume_down", '-'),
+    ("volume_up_big", '>'),
+    ("volume_down_big", '<'),
+    ("mute", 'm'),
     ("seek_back", 'h'),
     ("seek_forward", 'l'),
     ("kind_next", ']'),
@@ -34,7 +37,7 @@ pub const ACTIONS: &[(&str, char)] = &[
 /// Keys that are fixed in the TUI (tab numbers, movement, and so on). They cannot be bound to an action.
 const RESERVED: &[char] = &[
     '1', '2', '3', '4', '5', '?', '=', 'j', 'k', 'P', // tabs, movement, bulk play
-    't', 'g', 'G', 'A', 'R', 'H', // Library lists, first/last row
+    't', 'g', 'G', 'S', 'A', 'R', 'H', // Library lists, first/last row
     'O', // open the playing track in Spotify
 ];
 
@@ -168,7 +171,7 @@ mod tests {
     #[test]
     fn keys_used_by_a_tab_or_list_are_fixed() {
         // Binding an action to one of these would make the Home / Library / list command unreachable.
-        for k in ['t', 'g', 'G', 'A', 'R', 'H', 'O'] {
+        for k in ['t', 'g', 'G', 'S', 'A', 'R', 'H', 'O'] {
             let err = KeyMap::parse(&format!("next = {k}")).unwrap_err();
             assert!(err.contains("fixed key"), "{k}: {err}");
         }
@@ -176,7 +179,7 @@ mod tests {
 
     #[test]
     fn keys_of_the_removed_home_lists_can_be_bound_now() {
-        for k in ['m', 'd', 'w', 'v'] {
+        for k in ['d', 'w', 'v'] {
             assert!(KeyMap::parse(&format!("next = {k}")).is_ok(), "{k}");
         }
     }
