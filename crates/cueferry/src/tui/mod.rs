@@ -9,7 +9,7 @@ pub mod keys;
 pub mod message;
 pub mod ui;
 
-use app::{App, Browse, Cmd, Device, Found, Item, Link, More, Next, Playlist, Rows, Source};
+use app::{App, Browse, Cmd, Device, Edit, Found, Item, Link, More, Next, Playlist, Rows, Source};
 use crossterm::event::{Event, EventStream, KeyEventKind};
 use cueferry_i18n::{t, ts};
 use cueferry_proto::client::{Client, Subscriber};
@@ -32,6 +32,12 @@ enum Msg {
     PlaylistItems(u64, String, Result<Vec<Item>, String>, Option<More>),
     /// The next page of a list: its token, the rows, and what is left.
     More(u64, Result<(Rows, Option<More>), String>),
+    /// The answer to a change of a playlist.
+    Edited(Result<(), String>),
+    /// A playlist read again: its ID, the rows, and what is left.
+    Reloaded(String, Result<Vec<Item>, String>, Option<More>),
+    /// The playlist that was created.
+    Created(Result<Playlist, String>),
     /// An opened list (an album, an artist, or a list of yours): the token, the kind, the title, and the rows.
     BrowseItems(u64, Browse, String, Result<Vec<Item>, String>, Option<More>),
     Devices(Result<Vec<Device>, String>),
@@ -520,10 +526,24 @@ fn dispatch(
                 Msg::BrowseItems(token, kind, name, r, more)
             });
         }
+        Cmd::ReloadPlaylist(id) => {
+            let source = Source::Playlist(id.clone());
+            spawn_page(socket, source, Next::Offset(0), tx.clone(), move |r| {
+                let (r, more) = first_page(r, items_of);
+                Msg::Reloaded(id, r, more)
+            });
+        }
         cmd => {
+            let edit = matches!(cmd, Cmd::Edit(_));
             // When the queue is full, ask the user to press again (do not silently drop it).
             if cmd_tx.try_send(cmd).is_err() {
-                app.message = Some(Message::error(ts!("tui-busy").into()));
+                if edit {
+                    if let Some(cmd) = app.on_edited(Err(ts!("tui-busy").into())) {
+                        return dispatch(app, cmd, socket, tx, cmd_tx);
+                    }
+                } else {
+                    app.message = Some(Message::error(ts!("tui-busy").into()));
+                }
             }
         }
     }
@@ -605,6 +625,28 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             }
             continue;
         }
+        if let Cmd::Edit(edit) = &cmd {
+            let r = edit_playlist(&mut client, edit).await;
+            if tx.send(Msg::Edited(r)).await.is_err() {
+                return;
+            }
+            continue;
+        }
+        if let Cmd::CreatePlaylist(name) = &cmd {
+            let r = client
+                .mutate("playlist.create", json!({"name": name, "public": false}))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|v| {
+                    playlists_of(&json!({"items": [v]}))
+                        .pop()
+                        .ok_or_else(|| ts!("tui-reply-unreadable").to_string())
+                });
+            if tx.send(Msg::Created(r)).await.is_err() {
+                return;
+            }
+            continue;
+        }
         let (method, params, ok_text): (&str, Value, &str) = match cmd {
             Cmd::Quit
             | Cmd::SetLang(_)
@@ -620,7 +662,10 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             | Cmd::UseDevice(_)
             | Cmd::LoadMore { .. }
             | Cmd::OpenPlaylist { .. }
-            | Cmd::OpenBrowse { .. } => {
+            | Cmd::OpenBrowse { .. }
+            | Cmd::Edit(_)
+            | Cmd::ReloadPlaylist(_)
+            | Cmd::CreatePlaylist(_) => {
                 continue;
             }
             Cmd::Play(Some(uri)) => ("playback.play", json!({"uri": uri}), ""),
@@ -666,6 +711,37 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
             return;
         }
     }
+}
+
+/// How long to wait before looking a second time at a row that is not the expected one.
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
+
+/// Change a playlist.
+async fn edit_playlist(client: &mut Client, edit: &Edit) -> Result<(), String> {
+    let (method, params) = match edit {
+        Edit::Move { id, uri, from, to } => {
+            // Spotify takes positions, always of the latest version. If the playlist was changed elsewhere, another track
+            // may be there now. A read just after a change can still answer the version before it, so look twice.
+            if !is_at(client, id, uri, *from).await? {
+                tokio::time::sleep(LOOK_AGAIN).await;
+                if !is_at(client, id, uri, *from).await? {
+                    return Err(ts!("tui-edit-changed-elsewhere").into());
+                }
+            }
+            ("playlist.move", json!({"id": id, "from": from, "to": to}))
+        }
+        Edit::Remove { id, uri, .. } => ("playlist.remove", json!({"id": id, "uris": [uri]})),
+    };
+    let r = client.mutate(method, params).await;
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Whether the track `uri` is at this position of the playlist.
+async fn is_at(client: &mut Client, id: &str, uri: &str, position: u32) -> Result<bool, String> {
+    let params = json!({"id": id, "limit": 1, "offset": position});
+    let v = client.read("playlist.items", params).await;
+    let v = v.map_err(|e| e.to_string())?;
+    Ok(v["items"][0]["uri"] == uri)
 }
 
 /// Reverse the favorite state and return the new state (whether it is a favorite).
@@ -715,6 +791,9 @@ fn load_keymap() -> Result<Option<keys::KeyMap>, String> {
     }
 }
 
+/// How long quitting waits for a change of a playlist to be saved.
+const SAVE_AT_END: Duration = Duration::from_secs(5);
+
 /// Run the TUI. The return value is the exit code.
 pub async fn run(socket: &Path) -> i32 {
     let mut terminal = ratatui::init();
@@ -724,7 +803,7 @@ pub async fn run(socket: &Path) -> i32 {
     let (tx, mut rx) = mpsc::channel::<Msg>(64);
     let sub = tokio::spawn(subscription_task(socket.to_path_buf(), tx.clone()));
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>(32);
-    let worker = tokio::spawn(command_worker(socket.to_path_buf(), cmd_rx, tx.clone()));
+    let mut worker = tokio::spawn(command_worker(socket.to_path_buf(), cmd_rx, tx.clone()));
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut app = App::new();
@@ -788,6 +867,13 @@ pub async fn run(socket: &Path) -> i32 {
                 Msg::Devices(Err(e)) => app.on_devices_error(e),
                 Msg::PlaylistItems(token, name, r, more) => app.on_playlist_items(token, &name, r, more),
                 Msg::More(token, r) => app.on_more(token, r),
+                Msg::Edited(r) => {
+                    if let Some(cmd) = app.on_edited(r) {
+                        dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
+                    }
+                }
+                Msg::Reloaded(id, r, more) => app.on_reloaded(&id, r, more),
+                Msg::Created(r) => app.on_created(r),
                 Msg::BrowseItems(token, kind, name, r, more) => app.on_browse_items(token, kind, &name, r, more),
                 Msg::Diagnosis(b) => app.on_diagnosis(b),
                 Msg::Cover(c) => app.on_cover(c),
@@ -807,6 +893,9 @@ pub async fn run(socket: &Path) -> i32 {
         if let Some(cmd) = app.on_tick() {
             dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
         }
+        if let Some(cmd) = app.on_edit_tick() {
+            dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
+        }
         if let Some(cmd) = app.on_guide_tick() {
             dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
         }
@@ -818,12 +907,124 @@ pub async fn run(socket: &Path) -> i32 {
     let bytes = painter.clear();
     write_to_terminal(&mut terminal, &bytes);
     sub.abort();
+    // A row that was moved just before quitting is still saved.
+    if let Some(cmd) = app.take_unsaved() {
+        let _ = cmd_tx.try_send(cmd);
+    }
+    drop(cmd_tx);
+    if app.saving() {
+        let _ = tokio::time::timeout(SAVE_AT_END, &mut worker).await;
+    }
     worker.abort();
     code
 }
 
 #[cfg(test)]
 mod tests {
+    /// A daemon that answers each request with the next of `answers`, and keeps the requests.
+    async fn asked(answers: Vec<Value>, edit: Edit) -> (Result<(), String>, Vec<(String, Value)>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let server = tokio::spawn(async move {
+            let mut conn = tokio::io::BufReader::new(listener.accept().await.unwrap().0);
+            let mut seen = Vec::new();
+            for answer in answers {
+                let Ok(Some(line)) = cueferry_proto::read_frame(&mut conn).await else {
+                    break;
+                };
+                let req = cueferry_proto::decode_request(&line).unwrap();
+                seen.push((req.method, req.params));
+                let reply = cueferry_proto::Response::ok(req.id, answer);
+                let bytes = cueferry_proto::encode_line(&reply).unwrap();
+                tokio::io::AsyncWriteExt::write_all(&mut conn, &bytes)
+                    .await
+                    .unwrap();
+            }
+            seen
+        });
+        let mut client = Client::new(path);
+        let r = edit_playlist(&mut client, &edit).await;
+        drop(client);
+        (r, server.await.unwrap())
+    }
+
+    fn move_a() -> Edit {
+        Edit::Move {
+            id: "p1".into(),
+            uri: "spotify:track:a".into(),
+            from: 4,
+            to: 7,
+        }
+    }
+
+    fn at_row(name: &str) -> Value {
+        json!({"total": 9, "items": [{"name": name, "uri": format!("spotify:track:{name}")}]})
+    }
+
+    #[tokio::test]
+    async fn a_row_is_moved_only_if_the_track_is_still_there() {
+        let (r, seen) = asked(vec![at_row("a"), json!({})], move_a()).await;
+        assert_eq!(r, Ok(()));
+        let look = json!({"id": "p1", "limit": 1, "offset": 4});
+        let go = json!({"id": "p1", "from": 4, "to": 7});
+        let want = [
+            ("playlist.items".to_string(), look),
+            ("playlist.move".to_string(), go),
+        ];
+        assert_eq!(seen, want);
+        // Another track, or a row that cannot be read: looked at twice, and nothing is moved.
+        let none = json!({"total": 9, "items": []});
+        let (r, seen) = asked(vec![at_row("b"), none, json!({})], move_a()).await;
+        assert!(r.unwrap_err().contains("changed elsewhere"));
+        assert!(seen.len() == 2 && seen.iter().all(|(m, _)| m == "playlist.items"));
+        // The first look can still see the list as it was before our own last change.
+        let (r, seen) = asked(vec![at_row("b"), at_row("a"), json!({})], move_a()).await;
+        assert_eq!((r, seen.len()), (Ok(()), 3));
+    }
+
+    #[tokio::test]
+    async fn a_track_is_removed_by_its_uri() {
+        let edit = Edit::Remove {
+            id: "p1".into(),
+            uri: "spotify:track:a".into(),
+            name: "a".into(),
+        };
+        let (r, seen) = asked(vec![json!({})], edit).await;
+        assert_eq!(r, Ok(()));
+        let params = json!({"id": "p1", "uris": ["spotify:track:a"]});
+        assert_eq!(seen, [("playlist.remove".to_string(), params)]);
+    }
+
+    #[tokio::test]
+    async fn a_new_playlist_is_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let (cmd_tx, cmd_rx) = mpsc::channel(4);
+        let (tx, mut rx) = mpsc::channel(4);
+        let worker = tokio::spawn(command_worker(path, cmd_rx, tx));
+        cmd_tx
+            .send(Cmd::CreatePlaylist("walk".into()))
+            .await
+            .unwrap();
+        let mut conn = tokio::io::BufReader::new(listener.accept().await.unwrap().0);
+        let line = cueferry_proto::read_frame(&mut conn).await.unwrap();
+        let req = cueferry_proto::decode_request(&line.unwrap()).unwrap();
+        assert_eq!(req.method, "playlist.create");
+        assert_eq!(req.params, json!({"name": "walk", "public": false}));
+        let made = json!({"id": "n1", "name": "walk", "uri": "spotify:playlist:n1"});
+        let reply = cueferry_proto::encode_line(&cueferry_proto::Response::ok(req.id, made));
+        tokio::io::AsyncWriteExt::write_all(&mut conn, &reply.unwrap())
+            .await
+            .unwrap();
+        let Some(Msg::Created(Ok(p))) = rx.recv().await else {
+            panic!("the playlist should be created");
+        };
+        assert_eq!((p.id.as_str(), p.name.as_str()), ("n1", "walk"));
+        worker.abort();
+    }
+
     #[test]
     fn a_row_keeps_the_length_when_the_daemon_sent_one() {
         let v = json!({"items": [

@@ -151,13 +151,13 @@ fn q_acts_like_esc_for_a_pending_open_and_ctrl_c_still_quits_in_a_list() {
 #[test]
 fn a_rebound_quit_goes_back_too_and_the_menu_row_follows_the_state() {
     let mut a = App::new();
-    a.keymap = super::super::keys::KeyMap::parse("quit = x\nnext = q").unwrap();
+    a.keymap = super::super::keys::KeyMap::parse("quit = z\nnext = q").unwrap();
     searched_then_opened_album(&mut a);
     assert_eq!(a.handle_key(key('q')), Some(Cmd::Next), "q is next now");
     assert!(a.list_open());
-    assert_eq!(a.handle_key(key('x')), None, "x goes back");
+    assert_eq!(a.handle_key(key('z')), None, "z goes back");
     assert!(!a.list_open());
-    assert_eq!(a.handle_key(key('x')), Some(Cmd::Quit));
+    assert_eq!(a.handle_key(key('z')), Some(Cmd::Quit));
     // The launcher row of q says Back while a list is open and Quit otherwise.
     let mut b = App::new();
     let label = |b: &App| {

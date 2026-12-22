@@ -155,6 +155,8 @@ impl App {
             Mode::Menu => self.handle_menu_key(key),
             Mode::Language => self.handle_language_key(key),
             Mode::Filter => self.handle_filter_key(key),
+            Mode::Confirm => self.handle_confirm_key(key),
+            Mode::NewPlaylist => self.handle_new_playlist_key(key),
             Mode::Normal => self.handle_normal_key(key),
         };
         // These start a track (perhaps the same one) somewhere else than the last seek.
@@ -172,7 +174,11 @@ impl App {
             }
             _ => false,
         };
-        if down && cmd.is_none() && self.mode != Mode::Menu && self.mode != Mode::Language {
+        let in_a_list = matches!(
+            self.mode,
+            Mode::Normal | Mode::Input | Mode::Pick | Mode::Filter
+        );
+        if down && cmd.is_none() && in_a_list {
             return self.ask_for_more();
         }
         cmd
@@ -550,6 +556,15 @@ impl App {
             // Show only the rows with a text in them (typing it again edits it).
             KeyCode::Char('v') if self.can_filter() => {
                 self.mode = Mode::Filter;
+                None
+            }
+            // Change the opened playlist.
+            KeyCode::Char('J') => self.move_row(true),
+            KeyCode::Char('K') => self.move_row(false),
+            KeyCode::Char('x') => self.ask_to_remove(),
+            KeyCode::Char('N') if self.tab == Tab::Library && !self.list_open() => {
+                self.new_name.clear();
+                self.mode = Mode::NewPlaylist;
                 None
             }
             KeyCode::Char('.') => {

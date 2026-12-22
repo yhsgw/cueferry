@@ -12,6 +12,7 @@
 - [Library](#library)
 - [Opened lists, results, and playing a list](#opened-lists-results-and-playing-a-list)
 - [Favorites and adding to playlists](#favorites-and-adding-to-playlists)
+- [Changing a playlist](#changing-a-playlist)
 - [Cover art](#cover-art)
 - [Setup guide](#setup-guide)
 
@@ -199,6 +200,23 @@ For `c` and `C`, choose the playlist from the list and press `Enter`; `Esc` canc
 - Only playlists you own or collaborate on can be chosen.
 - Only tracks are supported (not episodes or albums).
 - From the CLI, use `cueferry library save|remove` and `cueferry playlist add`.
+
+## Changing a playlist
+
+In an opened playlist (your own, or one you collaborate on):
+
+| Key | Action |
+|---|---|
+| `J` / `K` | moves the selected track down / up by one row |
+| `x` | removes the selected track, after asking: `y` removes it, `Esc` cancels |
+
+In the Library, `N` creates a playlist: type its name and press `Enter`. It is private.
+
+- A move is shown at once and saved when the keys rest, so a run of presses is one change. While a filter is on, rows cannot be moved.
+- **`x` removes every copy** of a track that is in the playlist more than once. The question says how many there are in the rows that were read so far.
+- There is no undo. `C` adds a removed track again, at the end.
+- If the playlist was changed elsewhere (in the Spotify app, or by someone you share it with), the row is not moved, and the list is read again.
+- To rename or delete a playlist, use the Spotify app (or `cueferry playlist delete`).
 
 ## Cover art
 
