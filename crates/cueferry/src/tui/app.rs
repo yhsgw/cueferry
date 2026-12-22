@@ -10,6 +10,9 @@ use cueferry_proto::uri::{valid_context_uri, valid_playable_uri, valid_track_uri
 use serde_json::Value;
 
 mod key_handlers;
+mod paging;
+
+pub use paging::{More, Next, Rows, Source};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -243,6 +246,12 @@ pub enum Cmd {
     OpenUrl(String),
     /// Switch the playback target to the device given by name.
     UseDevice(String),
+    /// Fetch the next page of a list.
+    LoadMore {
+        token: u64,
+        source: Source,
+        next: Next,
+    },
     /// Open a playlist's contents.
     OpenPlaylist {
         /// A number that prevents mixing up results (shared with search). Only the latest is used.
@@ -293,6 +302,7 @@ pub struct Item {
 pub struct ListView {
     pub title: String,
     pub items: Vec<Item>,
+    pub more: Option<More>,
 }
 
 /// One opened list, with the cursor of what is below it (the tab's own content, or the list it was opened from).
@@ -348,6 +358,7 @@ pub struct App {
     /// The last search failed (Enter sends it again).
     search_failed: bool,
     pub results: Vec<Item>,
+    results_more: Option<More>,
     /// The lists opened in the Search, Library, and Home tabs. Each tab keeps its own, so leaving and coming back finds them as they were.
     stacks: [Stack; 3],
     /// The tab the latest opened list was asked for (the answer is shown there even if the user has moved on).
@@ -364,6 +375,9 @@ pub struct App {
     /// When the search term was last edited. When the wait has passed, the search is sent.
     edited_ms: Option<u64>,
     pub playlists: Vec<Playlist>,
+    playlists_more: Option<More>,
+    /// The number of the last page that was asked for.
+    more_token: u64,
     /// The Home tab: the recently played albums, newest first.
     pub home: Vec<Item>,
     /// When the Home list was last fetched (it is not fetched again within `HOME_TTL_MS`).
@@ -432,6 +446,7 @@ impl App {
             input_cursor: 0,
             search_failed: false,
             results: Vec::new(),
+            results_more: None,
             stacks: Default::default(),
             open_tab: Tab::Search,
             selected: 0,
@@ -441,6 +456,8 @@ impl App {
             sent: None,
             edited_ms: None,
             playlists: Vec::new(),
+            playlists_more: None,
+            more_token: 0,
             home: Vec::new(),
             menu: Menu::default(),
             lang_cursor: 0,
@@ -535,14 +552,6 @@ impl App {
         }
     }
 
-    pub fn on_playlists(&mut self, list: Vec<Playlist>) {
-        self.playlists = list;
-        // Adjust only the cursor of the tab being shown (do not move the cursor of another tab).
-        if self.tab == Tab::Library && !self.list_open() {
-            self.selected = self.selected.min(self.playlists.len().saturating_sub(1));
-        }
-    }
-
     pub fn on_devices(&mut self, list: Vec<Device>) {
         self.devices = list;
         // Spotify's list can lag behind the real state. If the mark disagrees with the state, ask again a few times.
@@ -618,9 +627,15 @@ impl App {
 
     /// Show the opened playlist's contents as a list in the tab it was opened from. Playing and queueing tracks then work as they are.
     /// A result whose `token` is not the latest (another search or action came later) is discarded.
-    pub fn on_playlist_items(&mut self, token: u64, name: &str, r: Result<Vec<Item>, String>) {
+    pub fn on_playlist_items(
+        &mut self,
+        token: u64,
+        name: &str,
+        r: Result<Vec<Item>, String>,
+        more: Option<More>,
+    ) {
         let message = t!("tui-opened-playlist", name = name);
-        self.on_opened(token, message, r);
+        self.on_opened(token, message, r, more);
     }
 
     /// The answer to opening an album, an artist, or a list of yours (the same handling as a playlist).
@@ -630,21 +645,27 @@ impl App {
         kind: Browse,
         name: &str,
         r: Result<Vec<Item>, String>,
+        more: Option<More>,
     ) {
         let message = match kind {
             Browse::Album => t!("tui-opened-album", name = name),
             Browse::Artist => t!("tui-opened-artist", name = name),
-            // A list of yours has no name of its own; `name` is only how much of it is shown (" (50/120)"), or empty.
-            Browse::SavedTracks => format!("{}{name}", ts!("tui-opened-saved-tracks")),
-            Browse::SavedAlbums => format!("{}{name}", ts!("tui-opened-saved-albums")),
-            Browse::FollowedArtists => format!("{}{name}", ts!("tui-opened-followed-artists")),
-            Browse::Recent => format!("{}{name}", ts!("tui-opened-recent")),
-            Browse::TopArtists => format!("{}{name}", ts!("tui-opened-top-artists")),
+            Browse::SavedTracks => ts!("tui-opened-saved-tracks").to_string(),
+            Browse::SavedAlbums => ts!("tui-opened-saved-albums").to_string(),
+            Browse::FollowedArtists => ts!("tui-opened-followed-artists").to_string(),
+            Browse::Recent => ts!("tui-opened-recent").to_string(),
+            Browse::TopArtists => ts!("tui-opened-top-artists").to_string(),
         };
-        self.on_opened(token, message, r);
+        self.on_opened(token, message, r, more);
     }
 
-    fn on_opened(&mut self, token: u64, message: String, r: Result<Vec<Item>, String>) {
+    fn on_opened(
+        &mut self,
+        token: u64,
+        message: String,
+        r: Result<Vec<Item>, String>,
+        more: Option<More>,
+    ) {
         if token != self.last_search_id {
             return;
         }
@@ -654,6 +675,7 @@ impl App {
                 let view = ListView {
                     title: message,
                     items,
+                    more,
                 };
                 self.push_view(self.open_tab, view);
             }
@@ -913,13 +935,14 @@ impl App {
     }
 
     /// Receive search results. A result of an old search (its `id` is not the latest) is discarded.
-    pub fn on_search_result(&mut self, id: u64, items: Vec<Item>) {
+    pub fn on_search_result(&mut self, id: u64, items: Vec<Item>, more: Option<More>) {
         if id != self.last_search_id {
             return;
         }
         self.search_pending = false;
         self.search_failed = false;
         self.results = items;
+        self.results_more = more;
         // The new results are what the Search tab shows now; lists opened from the older ones are closed.
         self.stacks[0] = Stack::default();
         if self.tab == Tab::Search {
@@ -1149,6 +1172,7 @@ impl App {
         let cmd = self.submit_search();
         if cmd.is_some() {
             self.results.clear();
+            self.results_more = None;
             self.selected = 0;
         }
         cmd

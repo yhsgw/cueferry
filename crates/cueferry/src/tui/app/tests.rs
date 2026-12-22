@@ -1,3 +1,4 @@
+use super::paging::MORE_RETRY_MS;
 use super::*;
 use serde_json::json;
 
@@ -122,7 +123,7 @@ fn q_goes_back_inside_a_list_and_quits_at_the_root() {
 fn q_closes_nested_lists_one_level_at_a_time_then_quits() {
     let mut a = App::new();
     let (token, kind) = open_home_list(&mut a);
-    a.on_browse_items(token, kind, "", Ok(items()));
+    a.on_browse_items(token, kind, "", Ok(items()), None);
     assert_eq!(a.handle_key(key('q')), None);
     assert!(!a.list_open());
     assert_eq!(a.handle_key(key('q')), Some(Cmd::Quit), "Home root quits");
@@ -273,7 +274,7 @@ fn closing_a_list_does_not_discard_a_search_in_flight() {
             key(dismiss)
         });
         assert!(!a.list_open(), "{dismiss}: the list closed");
-        a.on_search_result(id, items());
+        a.on_search_result(id, items(), None);
         assert_eq!(a.results, items(), "{dismiss}: the late result is kept");
         a.handle_key(key('/'));
         assert_eq!(
@@ -292,9 +293,9 @@ fn opening_a_list_supersedes_a_search_in_flight_and_the_term_can_be_sent_again()
     let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('A')) else {
         panic!("A should open the saved albums");
     };
-    a.on_search_result(id, items());
+    a.on_search_result(id, items(), None);
     assert!(a.results.is_empty(), "the old search is ignored");
-    a.on_browse_items(token, kind, "", Ok(items()));
+    a.on_browse_items(token, kind, "", Ok(items()), None);
     assert!(a.list_open());
     a.handle_key(key('/'));
     let Some(Cmd::Search {
@@ -455,8 +456,8 @@ fn stale_search_results_are_discarded() {
     a.handle_key(key('/'));
     a.handle_key(key('b'));
     a.handle_key(code(KeyCode::Enter)); // id 2
-    a.on_search_result(2, items());
-    a.on_search_result(1, vec![]); // an old result that arrived late
+    a.on_search_result(2, items(), None);
+    a.on_search_result(1, vec![], None); // an old result that arrived late
     assert_eq!(a.results.len(), 2);
 }
 
@@ -464,7 +465,7 @@ fn stale_search_results_are_discarded() {
 fn selection_moves_within_bounds_and_enter_plays_tracks_only() {
     let mut a = App::new();
     a.last_search_id = 1;
-    a.on_search_result(1, items());
+    a.on_search_result(1, items(), None);
     a.handle_key(key('k'));
     assert_eq!(a.selected, 0);
     assert_eq!(
@@ -489,7 +490,7 @@ fn selection_moves_within_bounds_and_enter_plays_tracks_only() {
 fn a_adds_the_selected_track_to_the_queue() {
     let mut a = App::new();
     a.last_search_id = 1;
-    a.on_search_result(1, items());
+    a.on_search_result(1, items(), None);
     assert_eq!(
         a.handle_key(key('a')),
         Some(Cmd::QueueAdd("spotify:track:1".into()))
@@ -578,7 +579,7 @@ fn a_row_too_far_down_is_refused_on_screen_not_sent() {
 fn enter_on_other_tabs_is_unchanged_by_the_queue_binding() {
     // The Search tab still plays the selected result; the Devices tab still switches.
     let mut a = app_playing();
-    a.on_search_result(0, items());
+    a.on_search_result(0, items(), None);
     a.selected = 0;
     assert_eq!(
         a.handle_key(code(KeyCode::Enter)),
@@ -605,7 +606,7 @@ fn empty_results_are_said_in_the_list_area_not_in_the_status_line() {
     let mut a = App::new();
     a.last_search_id = 1;
     a.sent = Some((Kind::Track, "zz".into()));
-    a.on_search_result(1, vec![]);
+    a.on_search_result(1, vec![], None);
     assert_eq!(a.search_state(), SearchState::Empty);
     assert_eq!(a.message, None);
 }
@@ -656,7 +657,7 @@ fn entering_the_library_tab_requests_the_playlists() {
 fn library_selection_and_open() {
     let mut a = App::new();
     a.handle_key(key('4'));
-    a.on_playlists(playlists());
+    a.on_playlists(playlists(), None);
     a.handle_key(key('j'));
     assert_eq!(a.selected, 1);
     a.handle_key(key('j'));
@@ -675,9 +676,9 @@ fn library_selection_and_open() {
 fn opened_playlist_items_are_shown_in_the_library_so_play_and_queue_keys_work() {
     let mut a = App::new();
     a.handle_key(key('4'));
-    a.on_playlists(playlists());
+    a.on_playlists(playlists(), None);
     a.handle_key(code(KeyCode::Enter)); // open (token 1)
-    a.on_playlist_items(1, "mix", Ok(items()));
+    a.on_playlist_items(1, "mix", Ok(items()), None);
     assert_eq!(a.tab, Tab::Library);
     assert!(a.results.is_empty(), "the search results are not touched");
     assert_eq!(a.shown_items().unwrap().len(), 2);
@@ -702,6 +703,7 @@ fn playlist_errors_are_shown_not_swallowed() {
         1,
         "mix",
         Err("the contents of this playlist cannot be retrieved".into()),
+        None,
     );
     assert!(
         a.message
@@ -732,7 +734,7 @@ fn mixed_playlists() -> Vec<Playlist> {
 fn enter_opens_readable_playlists_and_plays_the_ones_whose_items_cannot_be_read() {
     let mut a = App::new();
     a.handle_key(key('4'));
-    a.on_playlists(mixed_playlists());
+    a.on_playlists(mixed_playlists(), None);
     // Readable: open the contents.
     assert!(matches!(
         a.handle_key(code(KeyCode::Enter)),
@@ -757,7 +759,7 @@ fn enter_opens_readable_playlists_and_plays_the_ones_whose_items_cannot_be_read(
 fn shift_p_plays_any_playlist_in_the_library() {
     let mut a = App::new();
     a.handle_key(key('4'));
-    a.on_playlists(mixed_playlists());
+    a.on_playlists(mixed_playlists(), None);
     assert_eq!(
         a.handle_key(key('P')),
         Some(Cmd::Play(Some("spotify:playlist:own".into())))
@@ -792,17 +794,17 @@ fn a_late_search_result_cannot_replace_an_opened_playlist_and_vice_versa() {
         panic!()
     };
     a.handle_key(key('4'));
-    a.on_playlists(playlists());
+    a.on_playlists(playlists(), None);
     let Some(Cmd::OpenPlaylist { token, .. }) = a.handle_key(code(KeyCode::Enter)) else {
         panic!()
     };
-    a.on_playlist_items(token, "mix", Ok(items()));
+    a.on_playlist_items(token, "mix", Ok(items()), None);
     // The result of an earlier search is dropped: it neither fills the results nor closes the list.
-    a.on_search_result(search_id, vec![]);
+    a.on_search_result(search_id, vec![], None);
     assert_eq!(a.shown_items().unwrap().len(), 2);
     assert!(a.list_open());
     // The result of an old (earlier opened) playlist is also discarded.
-    a.on_playlist_items(token - 1, "old", Ok(vec![]));
+    a.on_playlist_items(token - 1, "old", Ok(vec![]), None);
     assert_eq!(a.shown_items().unwrap().len(), 2);
     assert!(a.message.as_deref().unwrap().contains("mix"));
 }
@@ -820,13 +822,13 @@ fn async_results_do_not_move_the_cursor_or_the_tab_the_user_is_on() {
     a.handle_key(key('j'));
     assert_eq!(a.selected, 2);
     a.last_search_id = 1;
-    a.on_search_result(1, items());
-    a.on_playlists(playlists());
+    a.on_search_result(1, items(), None);
+    a.on_playlists(playlists(), None);
     assert_eq!(
         a.selected, 2,
         "the cursor moved because of a result for a tab that was not shown"
     );
-    a.on_playlist_items(1, "mix", Ok(items()));
+    a.on_playlist_items(1, "mix", Ok(items()), None);
     assert_eq!(
         a.tab,
         Tab::Queue,
@@ -918,7 +920,7 @@ fn kinds_cycle_with_brackets_and_research_the_last_query() {
         panic!()
     };
     // When the kind changes, search again with the same term in the new kind. The old kind's results are cleared.
-    a.on_search_result(1, items());
+    a.on_search_result(1, items(), None);
     assert_eq!(
         a.handle_key(key(']')),
         Some(Cmd::Search {
@@ -929,7 +931,7 @@ fn kinds_cycle_with_brackets_and_research_the_last_query() {
     );
     assert!(a.results.is_empty());
     // Even if an old kind's result arrives late, it is not used.
-    a.on_search_result(1, items());
+    a.on_search_result(1, items(), None);
     assert!(a.results.is_empty());
 }
 
@@ -1015,7 +1017,7 @@ fn enter_after_the_incremental_search_does_not_search_again() {
     let Some(Cmd::Search { id, .. }) = a.on_tick() else {
         panic!()
     };
-    a.on_search_result(id, items());
+    a.on_search_result(id, items(), None);
     assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
     assert_eq!(a.mode, Mode::Normal);
     assert_eq!(a.results.len(), 2, "the results remain");
@@ -1051,7 +1053,7 @@ fn enter_retries_after_a_failed_search() {
 fn arrows_move_the_selection_while_typing() {
     let mut a = App::new();
     a.last_search_id = 1;
-    a.on_search_result(1, items());
+    a.on_search_result(1, items(), None);
     a.handle_key(key('/'));
     a.handle_key(code(KeyCode::Down));
     assert_eq!(a.selected, 1);
@@ -1082,6 +1084,7 @@ fn playlists_in_results_play_with_enter_and_open_with_o() {
                 album: None,
             },
         ],
+        None,
     );
     assert_eq!(
         a.handle_key(code(KeyCode::Enter)),
@@ -1133,6 +1136,7 @@ fn o_opens_an_album_or_an_artist_from_the_results() {
                 album: None,
             },
         ],
+        None,
     );
     assert_eq!(
         a.handle_key(key('o')),
@@ -1162,13 +1166,13 @@ fn o_opens_an_album_or_an_artist_from_the_results() {
 fn opened_browse_items_are_shown_over_the_results_and_a_stale_answer_is_dropped() {
     let mut a = App::new();
     a.last_search_id = 1;
-    a.on_search_result(1, items());
+    a.on_search_result(1, items(), None);
     a.handle_key(key('j')); // the album
     let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('o')) else {
         panic!("an album should open");
     };
     // A stale answer (an older token) is ignored.
-    a.on_browse_items(token - 1, Browse::Album, "x", Ok(vec![]));
+    a.on_browse_items(token - 1, Browse::Album, "x", Ok(vec![]), None);
     assert!(!a.list_open());
     let tracks = vec![Item {
         name: "one".into(),
@@ -1176,7 +1180,7 @@ fn opened_browse_items_are_shown_over_the_results_and_a_stale_answer_is_dropped(
         detail: None,
         album: None,
     }];
-    a.on_browse_items(token, Browse::Album, "an album", Ok(tracks.clone()));
+    a.on_browse_items(token, Browse::Album, "an album", Ok(tracks.clone()), None);
     assert_eq!(a.shown_items().unwrap(), tracks.as_slice());
     assert_eq!(a.results, items(), "the search results stay underneath");
     assert_eq!(a.selected, 0);
@@ -1186,7 +1190,7 @@ fn opened_browse_items_are_shown_over_the_results_and_a_stale_answer_is_dropped(
         a.handle_key(key('j')); // stays on the single track
         a.last_search_id
     };
-    a.on_browse_items(token, Browse::Artist, "n", Err("boom".into()));
+    a.on_browse_items(token, Browse::Artist, "n", Err("boom".into()), None);
     assert!(a.message.as_deref().unwrap().contains("boom"));
     assert_eq!(a.shown_items().unwrap(), tracks.as_slice());
 }
@@ -1238,7 +1242,7 @@ fn library_keys_open_saved_albums_followed_artists_and_history() {
         detail: None,
         album: None,
     }];
-    a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums.clone()));
+    a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums.clone()), None);
     assert_eq!(a.tab, Tab::Library);
     assert_eq!(a.shown_items().unwrap(), albums.as_slice());
 }
@@ -1253,7 +1257,7 @@ fn opened_from_library(a: &mut App) {
         detail: None,
         album: None,
     }];
-    a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums));
+    a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums), None);
     assert_eq!(
         a.tab,
         Tab::Library,
@@ -1265,7 +1269,7 @@ fn opened_from_library(a: &mut App) {
 #[test]
 fn esc_closes_a_list_opened_in_the_library_without_fetching_again() {
     let mut a = App::new();
-    a.on_playlists(playlists());
+    a.on_playlists(playlists(), None);
     a.tab = Tab::Library;
     a.handle_key(key('j'));
     opened_from_library(&mut a);
@@ -1282,7 +1286,7 @@ fn esc_closes_a_list_opened_in_the_library_without_fetching_again() {
 fn esc_in_search_results_that_were_not_opened_from_the_library_stays() {
     let mut a = App::new();
     a.last_search_id = 1;
-    a.on_search_result(1, items());
+    a.on_search_result(1, items(), None);
     assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
     assert_eq!(a.tab, Tab::Search);
 }
@@ -1315,13 +1319,13 @@ fn a_new_search_closes_the_lists_of_the_search_tab_only() {
     searched_then_opened_album(&mut b);
     b.last_search_id += 1;
     let id = b.last_search_id;
-    b.on_search_result(id, items());
+    b.on_search_result(id, items(), None);
     assert!(!b.list_open());
     assert_eq!(b.results, items());
     // A search does not touch the Library's list.
     a.last_search_id += 1;
     let id = a.last_search_id;
-    a.on_search_result(id, items());
+    a.on_search_result(id, items(), None);
     assert!(a.list_open());
 }
 
@@ -1331,7 +1335,7 @@ fn searched_then_opened_album(a: &mut App) -> Vec<Item> {
     a.input = "q".into();
     a.sent = Some((Kind::Album, "q".into())); // as a real search records it
     a.last_search_id = 1;
-    a.on_search_result(1, items());
+    a.on_search_result(1, items(), None);
     let before = a.results.clone();
     a.handle_key(key('j')); // the album
     let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('o')) else {
@@ -1343,7 +1347,7 @@ fn searched_then_opened_album(a: &mut App) -> Vec<Item> {
         detail: None,
         album: None,
     }];
-    a.on_browse_items(token, Browse::Album, "an album", Ok(tracks));
+    a.on_browse_items(token, Browse::Album, "an album", Ok(tracks), None);
     before
 }
 
@@ -1387,7 +1391,7 @@ fn opening_in_steps_goes_back_in_steps() {
     let step = |a: &mut App, rows: Vec<Item>| {
         a.handle_key(key('o'));
         let token = a.last_search_id;
-        a.on_browse_items(token, Browse::Artist, "an artist", Ok(rows));
+        a.on_browse_items(token, Browse::Artist, "an artist", Ok(rows), None);
     };
     let second = vec![Item {
         name: "again".into(),
@@ -1410,14 +1414,14 @@ fn opening_in_steps_goes_back_in_steps() {
 fn a_failed_or_stale_open_leaves_nothing_to_go_back_to() {
     let mut a = App::new();
     a.last_search_id = 1;
-    a.on_search_result(1, items());
+    a.on_search_result(1, items(), None);
     a.handle_key(key('j'));
     a.handle_key(key('o'));
     let token = a.last_search_id;
-    a.on_browse_items(token, Browse::Album, "x", Err("boom".into()));
+    a.on_browse_items(token, Browse::Album, "x", Err("boom".into()), None);
     a.handle_key(key('o'));
     let token = a.last_search_id;
-    a.on_browse_items(token - 1, Browse::Album, "x", Ok(vec![]));
+    a.on_browse_items(token - 1, Browse::Album, "x", Ok(vec![]), None);
     let kept = a.results.clone();
     assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
     assert_eq!(a.results, kept);
@@ -1435,7 +1439,7 @@ fn the_opened_album_survives_a_tab_change_and_a_new_search_replaces_it() {
     a.input = "other".into();
     a.handle_key(code(KeyCode::Enter));
     let id = a.last_search_id;
-    a.on_search_result(id, items());
+    a.on_search_result(id, items(), None);
     assert!(!a.list_open());
     a.handle_key(code(KeyCode::Esc));
     assert_eq!(a.results, items(), "the new results stay");
@@ -1447,7 +1451,7 @@ fn a_list_opened_inside_a_library_list_goes_back_step_by_step() {
     opened_from_library(&mut a);
     a.handle_key(key('o')); // the saved album
     let token = a.last_search_id;
-    a.on_browse_items(token, Browse::Album, "Alb", Ok(items()));
+    a.on_browse_items(token, Browse::Album, "Alb", Ok(items()), None);
     assert_eq!(a.shown_items().unwrap(), items().as_slice());
     // First back to the list of saved albums, then to the library itself.
     assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
@@ -1460,7 +1464,7 @@ fn a_list_opened_inside_a_library_list_goes_back_step_by_step() {
 fn queue_add_still_accepts_tracks_only() {
     let mut a = App::new();
     a.last_search_id = 1;
-    a.on_search_result(1, items());
+    a.on_search_result(1, items(), None);
     a.handle_key(key('j')); // album
     assert_eq!(a.handle_key(key('a')), None);
     assert!(a.message.as_deref().unwrap().contains("Only tracks"));
@@ -1703,7 +1707,7 @@ fn ctrl(c: char) -> KeyEvent {
 fn app_on_library_with_an_open_list() -> App {
     let mut a = App::new();
     let (token, kind) = open_home_list(&mut a);
-    a.on_browse_items(token, kind, "", Ok(items()));
+    a.on_browse_items(token, kind, "", Ok(items()), None);
     assert!(a.list_open());
     a
 }
@@ -1910,7 +1914,7 @@ fn f_toggles_the_favorite_of_the_playing_track() {
 #[test]
 fn capital_f_targets_the_selected_track_and_refuses_other_kinds() {
     let mut a = app_playing();
-    a.on_search_result(0, items());
+    a.on_search_result(0, items(), None);
     a.selected = 0;
     assert_eq!(
         a.handle_key(key('F')),
@@ -1955,11 +1959,14 @@ fn the_liked_state_is_asked_once_per_track_and_again_when_the_track_changes() {
 #[test]
 fn c_opens_the_playlist_picker_with_only_writable_playlists() {
     let mut a = app_playing();
-    a.on_playlists(vec![
-        pl("a", "mine", Some(true)),
-        pl("b", "someone else's", Some(false)),
-        pl("c", "unknown", None),
-    ]);
+    a.on_playlists(
+        vec![
+            pl("a", "mine", Some(true)),
+            pl("b", "someone else's", Some(false)),
+            pl("c", "unknown", None),
+        ],
+        None,
+    );
     assert_eq!(a.handle_key(key('c')), Some(Cmd::LoadPlaylists));
     assert_eq!(a.mode, Mode::Pick);
     let names: Vec<_> = a.pick_candidates().iter().map(|p| p.name.clone()).collect();
@@ -1979,7 +1986,7 @@ fn c_opens_the_playlist_picker_with_only_writable_playlists() {
 #[test]
 fn the_picker_can_be_cancelled_and_does_not_leak_other_keys() {
     let mut a = app_playing();
-    a.on_playlists(vec![pl("a", "mine", Some(true))]);
+    a.on_playlists(vec![pl("a", "mine", Some(true))], None);
     a.handle_key(key('c'));
     // While choosing, playback keys and the like are not passed through.
     assert_eq!(a.handle_key(key(' ')), None);
@@ -1992,11 +1999,11 @@ fn the_picker_can_be_cancelled_and_does_not_leak_other_keys() {
 #[test]
 fn the_picker_with_no_writable_playlist_says_so_instead_of_adding() {
     let mut a = app_playing();
-    a.on_playlists(vec![pl("b", "someone else's", Some(false))]);
+    a.on_playlists(vec![pl("b", "someone else's", Some(false))], None);
     a.handle_key(key('c'));
     assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
     assert_eq!(a.mode, Mode::Pick, "stays open until the candidates arrive");
-    a.on_playlists(vec![pl("a", "mine", Some(true))]);
+    a.on_playlists(vec![pl("a", "mine", Some(true))], None);
     assert!(matches!(
         a.handle_key(code(KeyCode::Enter)),
         Some(Cmd::AddToPlaylist { .. })
@@ -2006,8 +2013,8 @@ fn the_picker_with_no_writable_playlist_says_so_instead_of_adding() {
 #[test]
 fn capital_c_adds_the_selected_track_but_not_an_album() {
     let mut a = app_playing();
-    a.on_search_result(0, items());
-    a.on_playlists(vec![pl("a", "mine", Some(true))]);
+    a.on_search_result(0, items(), None);
+    a.on_playlists(vec![pl("a", "mine", Some(true))], None);
     a.selected = 1;
     assert_eq!(a.handle_key(key('C')), None);
     assert_eq!(a.mode, Mode::Normal);
@@ -2088,7 +2095,7 @@ fn esc_goes_back_to_home_after_opening_an_album_from_it() {
     let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('o')) else {
         panic!("o should open the album");
     };
-    a.on_browse_items(token, Browse::Album, "Album One", Ok(items()));
+    a.on_browse_items(token, Browse::Album, "Album One", Ok(items()), None);
     assert_eq!(a.tab, Tab::Home, "the list opens inside Home");
     assert!(a.can_go_back());
     assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
@@ -2124,7 +2131,7 @@ fn esc_returns_to_the_same_home_row_without_fetching_again() {
     let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('o')) else {
         panic!("o should open the album");
     };
-    a.on_browse_items(token, Browse::Album, "Album Two", Ok(items()));
+    a.on_browse_items(token, Browse::Album, "Album Two", Ok(items()), None);
     assert_eq!(a.handle_key(code(KeyCode::Esc)), None);
     assert_eq!((a.tab, a.selected), (Tab::Home, 1));
 }
@@ -2152,9 +2159,9 @@ fn a_late_album_does_not_replace_the_results_after_leaving_for_the_queue() {
         panic!("o should open the album");
     };
     a.handle_key(key('3'));
-    a.on_search_result(0, Vec::new());
+    a.on_search_result(0, Vec::new(), None);
     let before = a.results.clone();
-    a.on_browse_items(token, Browse::Album, "Album One", Ok(items()));
+    a.on_browse_items(token, Browse::Album, "Album One", Ok(items()), None);
     assert_eq!((a.tab, a.results.clone()), (Tab::Queue, before));
     // The answer is not lost: Home shows it when the user comes back.
     a.handle_key(key('1'));
@@ -2276,7 +2283,7 @@ fn the_menu_filter_matches_the_key_as_shown_after_rebinding() {
 #[test]
 fn library_t_opens_the_top_artists_inside_library_and_esc_comes_back() {
     let mut a = App::new();
-    a.on_playlists(playlists());
+    a.on_playlists(playlists(), None);
     a.handle_key(key('4'));
     let Some(Cmd::OpenBrowse {
         token, kind, id, ..
@@ -2285,7 +2292,7 @@ fn library_t_opens_the_top_artists_inside_library_and_esc_comes_back() {
         panic!("t should open a list on the Library tab");
     };
     assert_eq!((kind, id.as_str()), (Browse::TopArtists, ""));
-    a.on_browse_items(token, kind, "", Ok(items()));
+    a.on_browse_items(token, kind, "", Ok(items()), None);
     assert_eq!(a.tab, Tab::Library);
     assert_eq!(a.shown_items().unwrap().len(), items().len());
     a.handle_key(code(KeyCode::Esc));
@@ -2299,7 +2306,7 @@ fn library_t_asks_every_time_and_does_nothing_inside_a_list() {
     let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('t')) else {
         panic!("t should ask");
     };
-    a.on_browse_items(token, kind, "", Ok(items()));
+    a.on_browse_items(token, kind, "", Ok(items()), None);
     assert_eq!(a.handle_key(key('t')), None, "inside a list");
     a.handle_key(code(KeyCode::Esc));
     assert!(
@@ -2332,7 +2339,7 @@ fn m_d_w_and_v_do_nothing_on_home() {
 fn a_list_opened_in_home_stays_there_when_the_user_visits_other_tabs() {
     let mut a = App::new();
     let (token, kind) = open_home_list(&mut a);
-    a.on_browse_items(token, kind, "", Ok(items()));
+    a.on_browse_items(token, kind, "", Ok(items()), None);
     a.handle_key(key('j'));
     a.handle_key(key('3'));
     a.handle_key(key('2'));
@@ -2351,7 +2358,7 @@ fn a_list_opened_in_home_stays_there_when_the_user_visits_other_tabs() {
 #[test]
 fn inside_a_library_list_the_root_keys_do_not_apply() {
     let mut a = App::new();
-    a.on_playlists(playlists());
+    a.on_playlists(playlists(), None);
     opened_from_library(&mut a);
     // P, A, R, H belong to the playlists; inside a list they do nothing.
     for c in ['P', 'A', 'R', 'H'] {
@@ -2388,12 +2395,12 @@ fn slash_closes_the_lists_over_the_search_results_so_the_same_term_can_be_search
     a.input = "q".into();
     a.last_search_id = 1;
     a.sent = Some((Kind::Album, "q".into()));
-    a.on_search_result(1, items());
+    a.on_search_result(1, items(), None);
     a.handle_key(key('j'));
     let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('o')) else {
         panic!("an album should open");
     };
-    a.on_browse_items(token, Browse::Album, "x", Ok(items()));
+    a.on_browse_items(token, Browse::Album, "x", Ok(items()), None);
     assert!(a.list_open());
     a.handle_key(key('/'));
     assert!(!a.list_open(), "the results are visible while typing");
@@ -2405,20 +2412,20 @@ fn slash_closes_the_lists_over_the_search_results_so_the_same_term_can_be_search
 #[test]
 fn a_list_asked_for_and_then_cancelled_does_not_open_later() {
     let mut a = App::new();
-    a.on_playlists(playlists());
+    a.on_playlists(playlists(), None);
     a.tab = Tab::Library;
     let Some(Cmd::OpenPlaylist { token, .. }) = a.handle_key(code(KeyCode::Enter)) else {
         panic!("Enter should open the playlist");
     };
     a.handle_key(code(KeyCode::Esc));
-    a.on_playlist_items(token, "mix", Ok(items()));
+    a.on_playlist_items(token, "mix", Ok(items()), None);
     assert!(!a.list_open());
     // The same with the tab key.
     let Some(Cmd::OpenPlaylist { token, .. }) = a.handle_key(code(KeyCode::Enter)) else {
         panic!("Enter should open the playlist");
     };
     a.handle_key(key('4'));
-    a.on_playlist_items(token, "mix", Ok(items()));
+    a.on_playlist_items(token, "mix", Ok(items()), None);
     assert!(!a.list_open());
 }
 
@@ -2443,7 +2450,7 @@ fn track_with_album() -> Vec<Item> {
 fn o_on_a_track_opens_its_album_and_does_nothing_without_one() {
     let mut a = App::new();
     a.last_search_id = 1;
-    a.on_search_result(1, track_with_album());
+    a.on_search_result(1, track_with_album(), None);
     let Some(Cmd::OpenBrowse { kind, id, name, .. }) = a.handle_key(key('o')) else {
         panic!("o on a track with an album should open the album");
     };
@@ -2459,7 +2466,7 @@ fn o_on_a_track_opens_its_album_and_does_nothing_without_one() {
 fn o_opens_the_album_of_a_track_in_a_list_opened_from_home() {
     let mut a = App::new();
     let (token, kind) = open_home_list(&mut a);
-    a.on_browse_items(token, kind, "", Ok(track_with_album()));
+    a.on_browse_items(token, kind, "", Ok(track_with_album()), None);
     let Some(Cmd::OpenBrowse { kind, id, .. }) = a.handle_key(key('o')) else {
         panic!("o should open the album");
     };
@@ -2480,7 +2487,7 @@ fn the_menu_hides_actions_that_would_do_nothing_for_the_selected_row() {
     }
     assert!(none.contains(&"q") && none.contains(&"/"));
     a.last_search_id = 1;
-    a.on_search_result(1, track_with_album());
+    a.on_search_result(1, track_with_album(), None);
     let first = visible_keys(&a);
     for k in ["o", "a", "Enter", "F", "C"] {
         assert!(first.contains(&k), "{k} in {first:?}");
@@ -2510,7 +2517,7 @@ fn the_menu_on_the_library_and_home_roots_follows_the_rows() {
     a.tab = Tab::Library;
     let k = visible_keys(&a);
     assert!(!k.contains(&"P") && !k.contains(&"Enter"), "{k:?}");
-    a.on_playlists(playlists());
+    a.on_playlists(playlists(), None);
     let k = visible_keys(&a);
     assert!(k.contains(&"P") && k.contains(&"Enter"), "{k:?}");
     a.tab = Tab::Home;
@@ -2534,7 +2541,7 @@ fn three_tracks() -> Vec<Item> {
 fn p_in_a_list_plays_from_the_selected_row_to_the_end() {
     let mut a = App::new();
     let (token, kind) = open_home_list(&mut a);
-    a.on_browse_items(token, kind, "", Ok(three_tracks()));
+    a.on_browse_items(token, kind, "", Ok(three_tracks()), None);
     a.handle_key(key('j'));
     assert_eq!(
         a.handle_key(key('P')),
@@ -2551,7 +2558,7 @@ fn p_works_on_search_results_too_and_keeps_only_playable_rows() {
     a.last_search_id = 1;
     let mut rows = three_tracks();
     rows.insert(1, items()[1].clone()); // an album between the tracks
-    a.on_search_result(1, rows);
+    a.on_search_result(1, rows, None);
     assert_eq!(
         a.handle_key(key('P')),
         Some(Cmd::PlayTracks(vec![
@@ -2574,7 +2581,7 @@ fn p_is_limited_to_the_most_the_daemon_accepts() {
             album: None,
         })
         .collect();
-    a.on_search_result(1, many);
+    a.on_search_result(1, many, None);
     let Some(Cmd::PlayTracks(uris)) = a.handle_key(key('P')) else {
         panic!("P should play the list");
     };
@@ -2586,7 +2593,7 @@ fn p_on_albums_or_nothing_says_so_and_sends_nothing() {
     let mut a = App::new();
     assert_eq!(a.handle_key(key('P')), None);
     a.last_search_id = 1;
-    a.on_search_result(1, items()); // a track and an album: the cursor is on the track
+    a.on_search_result(1, items(), None); // a track and an album: the cursor is on the track
     a.handle_key(key('j')); // the album row
     assert_eq!(a.handle_key(key('P')), None);
     assert_eq!(a.message.as_deref(), Some(ts!("tui-play-from-here-tracks")));
@@ -2596,7 +2603,7 @@ fn p_on_albums_or_nothing_says_so_and_sends_nothing() {
 fn p_keeps_its_library_meaning_on_the_playlists() {
     let mut a = App::new();
     a.tab = Tab::Library;
-    a.on_playlists(playlists());
+    a.on_playlists(playlists(), None);
     assert!(matches!(a.handle_key(key('P')), Some(Cmd::Play(Some(_)))));
 }
 
@@ -2605,7 +2612,7 @@ fn the_menu_offers_play_from_here_only_on_a_track_row() {
     let mut a = App::new();
     assert!(!visible_keys(&a).contains(&"P"));
     a.last_search_id = 1;
-    a.on_search_result(1, three_tracks());
+    a.on_search_result(1, three_tracks(), None);
     assert!(visible_keys(&a).contains(&"P"));
 }
 
@@ -2623,14 +2630,14 @@ fn open_home_list(a: &mut App) -> (u64, Browse) {
 fn the_cursor_of_the_search_results_and_the_library_survives_a_visit_to_another_tab() {
     let mut a = App::new();
     a.last_search_id = 1;
-    a.on_search_result(1, three_tracks());
+    a.on_search_result(1, three_tracks(), None);
     a.handle_key(key('j'));
     a.handle_key(key('j'));
     a.handle_key(key('3'));
     a.handle_key(key('2'));
     assert_eq!(a.selected, 2);
     let mut b = App::new();
-    b.on_playlists(playlists());
+    b.on_playlists(playlists(), None);
     b.handle_key(key('4'));
     b.handle_key(key('j'));
     b.handle_key(key('5'));
@@ -2645,13 +2652,13 @@ fn the_cursor_of_the_search_results_and_the_library_survives_a_visit_to_another_
 fn a_remembered_cursor_is_clamped_when_the_list_got_shorter() {
     let mut a = App::new();
     a.last_search_id = 1;
-    a.on_search_result(1, three_tracks());
+    a.on_search_result(1, three_tracks(), None);
     a.handle_key(key('j'));
     a.handle_key(key('j'));
     a.handle_key(key('3'));
     a.last_search_id += 1;
     let id = a.last_search_id;
-    a.on_search_result(id, three_tracks()[..1].to_vec());
+    a.on_search_result(id, three_tracks()[..1].to_vec(), None);
     a.handle_key(key('2'));
     assert_eq!(a.selected, 0);
 }
@@ -2660,7 +2667,7 @@ fn a_remembered_cursor_is_clamped_when_the_list_got_shorter() {
 fn p_on_a_nothing_or_a_non_track_row_sends_nothing_before_collecting() {
     let mut a = App::new();
     a.last_search_id = 1;
-    a.on_search_result(1, items()); // the cursor is on a track (row 0), row 1 is an album
+    a.on_search_result(1, items(), None); // the cursor is on a track (row 0), row 1 is an album
     a.handle_key(key('j'));
     assert_eq!(a.handle_key(key('P')), None);
     assert_eq!(a.message.as_deref(), Some(ts!("tui-play-from-here-tracks")));
@@ -2735,7 +2742,7 @@ fn p_never_sends_a_uri_the_daemon_would_refuse() {
         album: None,
     })
     .collect();
-    a.on_browse_items(token, kind, "", Ok(rows));
+    a.on_browse_items(token, kind, "", Ok(rows), None);
     let Some(Cmd::PlayTracks(uris)) = a.handle_key(key('P')) else {
         panic!("P should play from the first row");
     };
@@ -2894,7 +2901,7 @@ fn the_search_tab_tells_idle_loading_empty_and_failed_apart() {
     a.handle_key(code(KeyCode::Enter));
     assert_eq!(a.search_state(), SearchState::Loading);
     let id = a.last_search_id;
-    a.on_search_result(id, vec![]);
+    a.on_search_result(id, vec![], None);
     assert_eq!(a.search_state(), SearchState::Empty);
     a.handle_key(key('/'));
     a.handle_key(key('x'));
@@ -3206,17 +3213,172 @@ fn the_same_message_again_is_shown_for_its_full_time() {
 }
 
 #[test]
-fn liked_songs_open_in_the_library_and_say_how_many_are_shown() {
+fn liked_songs_open_in_the_library() {
     let mut a = App::new();
     a.tab = Tab::Library;
     let Some(Cmd::OpenBrowse { token, kind, .. }) = a.handle_key(key('S')) else {
         panic!("S opens a list");
     };
     assert_eq!(kind, Browse::SavedTracks);
-    a.on_browse_items(token, kind, " (50/120)", Ok(items()));
-    let title = &a.list_view().unwrap().title;
-    assert!(
-        title.contains("Liked Songs") && title.contains("(50/120)"),
-        "{title}"
+    a.on_browse_items(token, kind, "", Ok(items()), None);
+    assert!(a.list_view().unwrap().title.contains("Liked Songs"));
+}
+
+/// `n` rows, numbered from `from`.
+fn rows(from: usize, n: usize) -> Vec<Item> {
+    (from..from + n)
+        .map(|i| Item {
+            name: format!("song {i}"),
+            uri: format!("spotify:track:{i}"),
+            detail: None,
+            album: None,
+        })
+        .collect()
+}
+
+fn more(source: Source, next: u32, total: u32) -> Option<More> {
+    Some(More::new(source, Next::Offset(next), Some(total)))
+}
+
+fn liked_source() -> Source {
+    Source::Browse(Browse::SavedTracks, String::new())
+}
+
+/// The Library with 50 of 120 Liked Songs open.
+fn long_list() -> App {
+    let mut a = App::new();
+    a.tab = Tab::Library;
+    let token = a.begin_open();
+    a.on_browse_items(
+        token,
+        Browse::SavedTracks,
+        "",
+        Ok(rows(0, 50)),
+        more(liked_source(), 50, 120),
     );
+    a
+}
+
+fn asked(cmd: Option<Cmd>) -> (u64, Next) {
+    match cmd {
+        Some(Cmd::LoadMore { token, next, .. }) => (token, next),
+        other => panic!("a page is asked for: {other:?}"),
+    }
+}
+
+#[test]
+fn moving_near_the_end_asks_for_the_next_page_once() {
+    let mut a = long_list();
+    assert_eq!(a.handle_key(key('j')), None, "far from the end");
+    a.selected = 38;
+    assert_eq!(a.handle_key(key('k')), None, "moving up never asks");
+    a.selected = 39;
+    let (token, next) = asked(a.handle_key(key('j')));
+    assert_eq!(next, Next::Offset(50));
+    assert_eq!(a.handle_key(key('j')), None, "one request at a time");
+    let at = a.selected;
+    a.on_more(
+        token,
+        Ok((Rows::Items(rows(50, 50)), more(liked_source(), 100, 120))),
+    );
+    assert_eq!(a.list_view().unwrap().items.len(), 100);
+    assert_eq!(a.selected, at, "the cursor stays");
+    let (token, next) = asked(a.handle_key(key('G')));
+    assert_eq!(next, Next::Offset(100));
+    a.on_more(token, Ok((Rows::Items(rows(100, 20)), None)));
+    assert_eq!(a.list_view().unwrap().items.len(), 120);
+    assert_eq!(a.handle_key(key('G')), None, "that was all");
+}
+
+#[test]
+fn a_late_page_goes_to_its_own_list_or_nowhere() {
+    // Another list was opened over it: the page still goes to the list below.
+    let mut a = long_list();
+    let (token, _) = asked(a.handle_key(key('G')));
+    let open = a.begin_open();
+    a.on_browse_items(open, Browse::Album, "x", Ok(rows(500, 3)), None);
+    a.on_more(token, Ok((Rows::Items(rows(50, 50)), None)));
+    assert_eq!(a.list_view().unwrap().items.len(), 3);
+    a.handle_key(code(KeyCode::Esc));
+    assert_eq!(a.list_view().unwrap().items.len(), 100);
+    // The list was closed.
+    let mut a = long_list();
+    let (token, _) = asked(a.handle_key(key('G')));
+    a.handle_key(code(KeyCode::Esc));
+    a.on_more(token, Ok((Rows::Items(rows(50, 50)), None)));
+    assert!(!a.list_open() && a.results.is_empty() && a.playlists.is_empty());
+}
+
+#[test]
+fn a_page_that_failed_is_asked_for_again_only_after_a_while() {
+    let mut a = long_list();
+    let (token, next) = asked(a.handle_key(key('G')));
+    a.on_more(token, Err("refused".into()));
+    assert!(a.message.as_ref().unwrap().is_error());
+    assert_eq!(a.handle_key(key('j')), None, "not on every key");
+    a.now_ms += MORE_RETRY_MS;
+    assert_eq!(asked(a.handle_key(key('j'))).1, next, "the same page");
+}
+
+#[test]
+fn search_results_grow_and_a_new_search_drops_the_old_page() {
+    let search = |q: &str| Source::Search {
+        query: q.into(),
+        kind: Kind::Track,
+    };
+    let mut a = App::new();
+    a.last_search_id = 1;
+    let first = Some(More::new(search("x"), Next::Offset(10), None));
+    a.on_search_result(1, rows(0, 10), first.clone());
+    assert_eq!(a.handle_key(key('j')), None);
+    let (token, _) = asked(a.handle_key(key('G')));
+    a.last_search_id = 2;
+    a.on_search_result(2, rows(100, 10), first);
+    a.on_more(token, Ok((Rows::Items(rows(10, 10)), None)));
+    assert_eq!(a.results, rows(100, 10));
+    // It also works while typing.
+    a.mode = Mode::Input;
+    a.selected = 8;
+    let (token, _) = asked(a.handle_key(code(KeyCode::Down)));
+    a.on_more(token, Ok((Rows::Items(rows(110, 10)), None)));
+    assert_eq!(a.results.len(), 20);
+}
+
+fn lists(from: usize, n: usize) -> Vec<Playlist> {
+    (from..from + n)
+        .map(|i| Playlist {
+            id: format!("P{i}"),
+            name: format!("list {i}"),
+            total_items: Some(1),
+            readable: Some(true),
+        })
+        .collect()
+}
+
+#[test]
+fn playlists_grow_and_a_reload_keeps_what_was_read_if_nothing_changed() {
+    let page = |total| more(Source::Playlists, 50, total);
+    let mut a = App::new();
+    a.tab = Tab::Library;
+    a.on_playlists(lists(0, 50), page(70));
+    let (token, _) = asked(a.handle_key(key('G')));
+    a.on_more(token, Ok((Rows::Playlists(lists(50, 20)), None)));
+    a.selected = 65;
+    // The list is fetched again each time the tab or the picker opens.
+    a.on_playlists(lists(0, 50), page(70));
+    assert_eq!((a.playlists.len(), a.selected), (70, 65));
+    // One was added elsewhere: start over from what Spotify says.
+    a.on_playlists(lists(0, 50), page(71));
+    assert_eq!((a.playlists.len(), a.selected), (50, 49));
+}
+
+#[test]
+fn the_playlist_picker_reaches_the_later_playlists_too() {
+    let mut a = app_playing();
+    a.handle_key(key('c'));
+    a.on_playlists(lists(0, 50), more(Source::Playlists, 50, 70));
+    a.picker.as_mut().unwrap().selected = 48;
+    let (token, _) = asked(a.handle_key(key('j')));
+    a.on_more(token, Ok((Rows::Playlists(lists(50, 20)), None)));
+    assert_eq!(a.pick_candidates().len(), 70);
 }

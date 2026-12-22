@@ -127,11 +127,11 @@ You can hold a volume or seek key: the presses that wait for an answer are sent 
 | `H` | your recently played tracks (a track played several times in a row is listed once) |
 | `t` | your top artists (the last six months; one request each time you press it) |
 
-These lists show the first 50 rows; when there are more, the title says how many (`50/120`). In these lists, `o` opens an album or an artist, and `Enter` plays.
+In these lists, `o` opens an album or an artist, and `Enter` plays.
 
 Playlists: `Enter` opens a playlist, and `P` plays it.
 
-Inside an opened playlist, `Enter` plays the selected track only, and `P` plays from the selected track to the end of the list. An opened playlist shows its first 50 tracks, so that is also how far `P` can go. See [Play a whole list](#play-a-whole-list).
+Inside an opened playlist, `Enter` plays the selected track only, and `P` plays from the selected track to the end of the list. `P` plays at most 50 tracks, and only those that were read so far (see [Long lists](#long-lists)). See [Play a whole list](#play-a-whole-list).
 
 > [!WARNING]
 > **Someone else's playlist (one you follow) cannot be read, because of a Spotify restriction.** It is marked `[play only]`, and `Enter` plays it without opening it (`cueferry playlist list` says "content unavailable").
@@ -147,6 +147,14 @@ A playlist, an album, an artist's albums, saved albums, your top artists, and so
 - Each tab keeps its lists when you leave it and come back. Pressing the key of the tab you are on (`4` on Library) closes them.
 - `Enter` plays a row, `a` queues a track, `o` opens an album, artist, or playlist.
 - The track that is playing is marked with `▶` (`⏸` when paused), here, on Home and in the search results.
+
+### Long lists
+
+A list is read 50 rows at a time (10 for a search). When the cursor comes near the last row, the next rows are read and added below it.
+
+- The title says how much was read (`50/120`), until all of it was. `G` goes to the last row that was read; press it again to go on.
+- The playlists in the Library, and the list to add a track to (`c`, `C`), go on in the same way.
+- A search ends at 1000 rows. The history and your top artists have at most 50: Spotify gives no more.
 
 ### Results
 

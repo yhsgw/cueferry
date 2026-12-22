@@ -163,6 +163,17 @@ impl App {
         {
             self.held_seek = None;
         }
+        // Moving down near the end of a long list reads on. (While typing, only the arrow moves in the list.)
+        let down = match key.code {
+            KeyCode::Down => true,
+            KeyCode::PageDown | KeyCode::End | KeyCode::Char('j' | 'G') => {
+                matches!(self.mode, Mode::Normal | Mode::Pick)
+            }
+            _ => false,
+        };
+        if down && cmd.is_none() && matches!(self.mode, Mode::Normal | Mode::Pick | Mode::Input) {
+            return self.ask_for_more();
+        }
         cmd
     }
 
