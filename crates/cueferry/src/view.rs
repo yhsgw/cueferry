@@ -26,6 +26,29 @@ impl Track {
     }
 }
 
+/// When the sleep timer pauses playback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sleep {
+    /// At this time (Unix milliseconds).
+    At(u64),
+    TrackEnd,
+}
+
+impl Sleep {
+    /// From the daemon's `sleep` (`null` or missing: it is off).
+    pub fn from_json(v: &Value) -> Option<Self> {
+        if v["track"] == true {
+            return Some(Self::TrackEnd);
+        }
+        v["until_ms"].as_u64().map(Self::At)
+    }
+}
+
+/// The minutes left until `until_ms`, rounded up (at least 1: the timer is on).
+pub fn minutes_left(until_ms: u64, now_ms: u64) -> u64 {
+    until_ms.saturating_sub(now_ms).div_ceil(60_000).max(1)
+}
+
 /// A copy for display of `cueferryd`'s state (the JSON that arrives by subscription).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct View {
@@ -42,6 +65,8 @@ pub struct View {
     pub shuffle: bool,
     pub repeat: String,
     pub queue: Vec<Track>,
+    /// The sleep timer, if it is on.
+    pub sleep: Option<Sleep>,
     /// The target of operations: `soloist` (this PC) or `remote` (another device).
     pub control: String,
 }
@@ -92,6 +117,7 @@ impl View {
                 .as_array()
                 .map(|a| a.iter().filter_map(track_of).collect())
                 .unwrap_or_default(),
+            sleep: Sleep::from_json(&v["sleep"]),
             control: v["control"].as_str().unwrap_or("soloist").to_string(),
         }
     }

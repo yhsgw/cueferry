@@ -92,6 +92,30 @@ impl App {
         (chosen != cueferry_i18n::lang()).then_some(Cmd::SetLang(chosen))
     }
 
+    pub(super) fn handle_sleep_key(&mut self, key: KeyEvent) -> Option<Cmd> {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.mode = Mode::Normal;
+                None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.sleep_cursor = (self.sleep_cursor + 1).min(SleepChoice::ALL.len() - 1);
+                None
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.sleep_cursor = self.sleep_cursor.saturating_sub(1);
+                None
+            }
+            KeyCode::Enter => {
+                self.mode = Mode::Normal;
+                SleepChoice::ALL
+                    .get(self.sleep_cursor)
+                    .map(|c| Cmd::Sleep(*c))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn handle_pick_key(&mut self, key: KeyEvent) -> Option<Cmd> {
         let n = self.pick_candidates().len();
         match key.code {
@@ -156,6 +180,7 @@ impl App {
             Mode::Language => self.handle_language_key(key),
             Mode::Filter => self.handle_filter_key(key),
             Mode::Confirm => self.handle_confirm_key(key),
+            Mode::Sleep => self.handle_sleep_key(key),
             Mode::NewPlaylist => self.handle_new_playlist_key(key),
             Mode::Normal => self.handle_normal_key(key),
         };
@@ -565,6 +590,11 @@ impl App {
             KeyCode::Char('N') if self.tab == Tab::Library && !self.list_open() => {
                 self.new_name.clear();
                 self.mode = Mode::NewPlaylist;
+                None
+            }
+            KeyCode::Char('z') => {
+                self.sleep_cursor = 0;
+                self.mode = Mode::Sleep;
                 None
             }
             KeyCode::Char('.') => {

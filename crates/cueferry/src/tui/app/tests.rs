@@ -151,13 +151,13 @@ fn q_acts_like_esc_for_a_pending_open_and_ctrl_c_still_quits_in_a_list() {
 #[test]
 fn a_rebound_quit_goes_back_too_and_the_menu_row_follows_the_state() {
     let mut a = App::new();
-    a.keymap = super::super::keys::KeyMap::parse("quit = z\nnext = q").unwrap();
+    a.keymap = super::super::keys::KeyMap::parse("quit = y\nnext = q").unwrap();
     searched_then_opened_album(&mut a);
     assert_eq!(a.handle_key(key('q')), Some(Cmd::Next), "q is next now");
     assert!(a.list_open());
-    assert_eq!(a.handle_key(key('z')), None, "z goes back");
+    assert_eq!(a.handle_key(key('y')), None, "y goes back");
     assert!(!a.list_open());
-    assert_eq!(a.handle_key(key('z')), Some(Cmd::Quit));
+    assert_eq!(a.handle_key(key('y')), Some(Cmd::Quit));
     // The launcher row of q says Back while a list is open and Quit otherwise.
     let mut b = App::new();
     let label = |b: &App| {
@@ -3895,4 +3895,30 @@ fn a_late_page_goes_to_the_kind_it_was_asked_for() {
     assert_eq!(a.results.len(), 4);
     a.handle_key(key('['));
     assert_eq!((a.results.len(), a.selected), (20, 9));
+}
+
+// ---- The sleep timer ----
+
+#[test]
+fn z_chooses_the_sleep_timer_and_esc_leaves_it() {
+    let mut a = App::new();
+    for no in [KeyCode::Esc, KeyCode::Char('q')] {
+        assert_eq!(a.handle_key(key('z')), None);
+        assert_eq!(a.mode, Mode::Sleep);
+        assert_eq!(a.handle_key(code(no)), None);
+        assert_eq!(a.mode, Mode::Normal);
+    }
+    a.handle_key(key('z'));
+    a.handle_key(key('k'));
+    a.handle_key(key('j'));
+    let chosen = a.handle_key(code(KeyCode::Enter));
+    assert_eq!(chosen, Some(Cmd::Sleep(SleepChoice::Minutes(30))));
+    assert_eq!(a.mode, Mode::Normal);
+    // The last row turns it off; the cursor stops there.
+    a.handle_key(key('z'));
+    for _ in 0..20 {
+        a.handle_key(code(KeyCode::Down));
+    }
+    let chosen = a.handle_key(code(KeyCode::Enter));
+    assert_eq!(chosen, Some(Cmd::Sleep(SleepChoice::Off)));
 }

@@ -94,6 +94,10 @@ enum Cmd {
         #[arg(value_enum)]
         mode: RepeatMode,
     },
+    Sleep {
+        #[arg(value_parser = sleep_when, value_name = "MINUTES|track|off")]
+        when: Option<SleepWhen>,
+    },
     Recent {
         #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
         limit: u32,
@@ -253,6 +257,27 @@ enum DeviceCmd {
 enum OnOff {
     On,
     Off,
+}
+
+/// The argument of `sleep`.
+#[derive(Clone, Copy)]
+enum SleepWhen {
+    Minutes(u32),
+    Track,
+    Off,
+}
+
+fn sleep_when(s: &str) -> Result<SleepWhen, String> {
+    match s {
+        "track" => Ok(SleepWhen::Track),
+        "off" => Ok(SleepWhen::Off),
+        _ => s
+            .parse()
+            .ok()
+            .filter(|n| (1..=cueferry_proto::SLEEP_MAX_MINUTES).contains(n))
+            .map(SleepWhen::Minutes)
+            .ok_or_else(|| t!("cmd-sleep-invalid", max = cueferry_proto::SLEEP_MAX_MINUTES)),
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -556,6 +581,27 @@ pub async fn run_with_env(
                 &t!("cmd-repeat-done", mode = mode.as_str()),
             )
             .await
+        }
+        Cmd::Sleep { when } => {
+            let r = match when {
+                None => client.read("sleep.get", json!({})).await,
+                Some(SleepWhen::Off) => client.mutate("sleep.clear", json!({})).await,
+                Some(SleepWhen::Track) => client.mutate("sleep.set", json!({"track": true})).await,
+                Some(SleepWhen::Minutes(n)) => {
+                    client.mutate("sleep.set", json!({"minutes": n})).await
+                }
+            };
+            r.map(|v| {
+                let text = match view::Sleep::from_json(&v["sleep"]) {
+                    Some(view::Sleep::At(until)) => t!(
+                        "cmd-sleep-minutes",
+                        minutes = view::minutes_left(until, unix_now_ms())
+                    ),
+                    Some(view::Sleep::TrackEnd) => ts!("cmd-sleep-track").into(),
+                    None => ts!("cmd-sleep-off").into(),
+                };
+                render(json, out, v, &text);
+            })
         }
         Cmd::Playlist { cmd } => playlist_cmd(&mut client, cmd, json, fmt, out, err).await,
         Cmd::Library { cmd } => library_cmd(&mut client, cmd, json, fmt, out, err).await,

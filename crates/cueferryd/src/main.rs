@@ -253,6 +253,7 @@ async fn run(
         cueferryd::remote::SOLOIST_POLL_INTERVAL,
         soloist_active_rx,
     );
+    let sleep = Arc::new(cueferryd::sleep::SleepTimer::new(hub.clone()));
     let mut handler = DaemonHandler::new(tokens)
         .with_required_scopes(SCOPES.iter().map(|s| s.to_string()).collect())
         .with_api(api)
@@ -262,7 +263,8 @@ async fn run(
         })
         .with_login(login)
         .with_backend(backend)
-        .with_hub(hub.clone());
+        .with_hub(hub.clone())
+        .with_sleep(sleep.clone());
     // Supervising Soloist: if `CUEFERRY_SOLOIST_BIN` is set, cueferryd starts and restarts it as a child process.
     // If not, use a Soloist started separately (with the same data directory).
     let mut supervisor: Option<Arc<cueferryd::supervisor::Supervisor>> = None;
@@ -282,6 +284,7 @@ async fn run(
         handler = handler.with_soloist_bin(bin).with_supervisor(sup);
     }
     let handler = Arc::new(handler);
+    let _sleep = cueferryd::daemon::spawn_sleep(sleep, handler.clone());
 
     // MPRIS (media keys and so on). It is an extra, so `cueferryd` keeps running even if it is unavailable. `CUEFERRY_MPRIS=0` disables it.
     #[cfg(target_os = "linux")]

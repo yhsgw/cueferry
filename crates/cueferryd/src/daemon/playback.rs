@@ -454,14 +454,14 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     }
 
     /// Another device's queue is read only on a track change or a refresh: ask for one so an added row shows.
-    fn refresh_remote(&self) {
+    pub(super) fn refresh_remote(&self) {
         if let Some(r) = &self.remote {
             r.handle.refresh();
         }
     }
 
     /// Soloist's own state, not the merged one (where `is_active` can be another device's).
-    fn soloist_is_active(&self) -> bool {
+    pub(super) fn soloist_is_active(&self) -> bool {
         let hub = self
             .remote
             .as_ref()

@@ -68,6 +68,7 @@ async fn start_with_slow(
         DaemonHandler::new(mgr)
             .with_api(api)
             .with_hub(out.clone())
+            .with_sleep(Arc::new(cueferryd::sleep::SleepTimer::new(out.clone())))
             .with_remote(RemoteRoute {
                 soloist_hub,
                 handle,
@@ -83,6 +84,12 @@ async fn start_with_slow(
         tasks: vec![mux, poller, server_task],
         handler,
     }
+}
+
+/// A server that no other test had before. `MockServer::start` reuses servers, so a late request of a finished test
+/// could be counted by a test that expects none.
+async fn unshared_server() -> MockServer {
+    MockServer::builder().start().await
 }
 
 fn code_of(e: ClientError) -> ErrorCode {
@@ -243,7 +250,7 @@ async fn the_device_list_is_untouched_when_soloist_is_not_the_target() {
 
 #[tokio::test]
 async fn a_media_key_never_goes_to_another_device() {
-    let server = MockServer::start().await;
+    let server = unshared_server().await;
     mount_player(&server, Some(echo_player())).await;
     for status in [200, 204] {
         Mock::given(method("PUT"))
@@ -271,7 +278,7 @@ async fn a_media_key_never_goes_to_another_device() {
 
 #[tokio::test]
 async fn a_media_key_on_soloist_uses_soloist_only() {
-    let server = MockServer::start().await;
+    let server = unshared_server().await;
     mount_player(&server, Some(echo_player())).await;
     let env = start(&server, true, 0).await;
     // No backend is attached in this test, so the key fails, without a Web API call.
@@ -296,7 +303,7 @@ async fn a_media_key_on_soloist_uses_soloist_only() {
 
 #[tokio::test]
 async fn controls_stay_on_soloist_when_it_is_active() {
-    let server = MockServer::start().await;
+    let server = unshared_server().await;
     mount_player(&server, Some(echo_player())).await;
     let env = start(&server, true, 0).await;
     // No backend (Soloist) is attached, so an operation aimed at Soloist is Unavailable.
@@ -1126,4 +1133,80 @@ async fn the_state_already_shows_the_change_when_the_command_returns() {
         "track",
         "repeat right after the command"
     );
+}
+
+// ---- The sleep timer ----
+
+use cueferryd::sleep::Stop;
+
+async fn mount_pause(server: &MockServer) {
+    Mock::given(method("PUT"))
+        .and(path("/me/player/pause"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn the_sleep_timer_is_set_shown_and_cleared() {
+    let server = MockServer::start().await;
+    mount_player(&server, None).await;
+    let env = start(&server, false, 0).await;
+    let mut c = Client::new(env.path.clone());
+    assert_eq!(
+        c.read("sleep.get", json!({})).await.unwrap(),
+        json!({"sleep": null})
+    );
+    let before = common::now() * 1000;
+    let v = c.mutate("sleep.set", json!({"minutes": 30})).await.unwrap();
+    let left = v["sleep"]["until_ms"].as_u64().unwrap() - before;
+    assert!((1_800_000..1_810_000).contains(&left), "{left}");
+    assert_eq!(c.read("sleep.get", json!({})).await.unwrap(), v);
+    assert_eq!(env.out.snapshot().2["sleep"], v["sleep"]);
+    let v = c.mutate("sleep.set", json!({"track": true})).await.unwrap();
+    assert_eq!(v, json!({"sleep": {"track": true}}));
+    let v = c.mutate("sleep.clear", json!({})).await.unwrap();
+    assert_eq!(v, json!({"sleep": null}));
+    for bad in [
+        json!({}),
+        json!({"minutes": 0}),
+        json!({"minutes": 1441}),
+        json!({"minutes": "5"}),
+        json!({"track": false}),
+        json!({"minutes": 5, "track": true}),
+    ] {
+        let e = c.mutate("sleep.set", bad.clone()).await.unwrap_err();
+        assert_eq!(code_of(e), ErrorCode::BadRequest, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn the_sleep_timer_pauses_another_device_only_if_it_plays() {
+    for (playing, pauses) in [(true, 1), (false, 0)] {
+        let server = MockServer::start().await;
+        let mut p = echo_player();
+        p["is_playing"] = json!(playing);
+        mount_player(&server, Some(p)).await;
+        mount_pause(&server).await;
+        let env = start(&server, false, 0).await;
+        assert_eq!(env.handler.stop_for_sleep(None).await, Ok(Stop::Done));
+        assert_eq!(hits(&server, "PUT", "/me/player/pause").await, pauses);
+        // At 61 seconds of 200, it is not the end of the track.
+        let uri = Some("spotify:track:2U".to_string());
+        let r = env.handler.stop_for_sleep(uri).await;
+        assert!(matches!(r, Ok(Stop::NotYet(_))), "{r:?}");
+        assert_eq!(hits(&server, "PUT", "/me/player/pause").await, pauses);
+    }
+}
+
+#[tokio::test]
+async fn the_sleep_timer_does_not_take_an_error_for_silence() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/me/player"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    assert!(env.handler.stop_for_sleep(None).await.is_err());
 }

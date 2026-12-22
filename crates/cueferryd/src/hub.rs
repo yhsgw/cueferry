@@ -19,6 +19,8 @@ pub struct Hub {
 struct Inner {
     seq: u64,
     state: Value,
+    /// The sleep timer (`null` when it is off). It is not part of what is published, so it is put into every state.
+    sleep: Value,
     subs: Vec<mpsc::Sender<Event>>,
 }
 
@@ -39,6 +41,7 @@ impl Hub {
             inner: Mutex::new(Inner {
                 seq: 0,
                 state: initial,
+                sleep: Value::Null,
                 subs: Vec::new(),
             }),
         }
@@ -54,7 +57,25 @@ impl Hub {
 
     /// Update the state and deliver it to all subscribers. Does not wait. Returns the sequence number.
     pub fn publish(&self, state: Value) -> u64 {
+        let g = self.lock();
+        self.deliver(g, state)
+    }
+
+    /// Show the sleep timer (`null`: it is off) in the state from now on.
+    pub fn set_sleep(&self, sleep: Value) {
         let mut g = self.lock();
+        g.sleep = sleep;
+        let state = g.state.clone();
+        self.deliver(g, state);
+    }
+
+    fn deliver(&self, mut g: std::sync::MutexGuard<'_, Inner>, mut state: Value) -> u64 {
+        if let Some(fields) = state.as_object_mut() {
+            fields.remove("sleep");
+            if !g.sleep.is_null() {
+                fields.insert("sleep".into(), g.sleep.clone());
+            }
+        }
         g.seq += 1;
         g.state = state;
         let ev = Event::new("state", self.generation, g.seq, g.state.clone());
@@ -81,7 +102,7 @@ impl Hub {
     }
 
     pub fn subscriber_count(&self) -> usize {
-        self.lock().subs.len()
+        self.lock().subs.iter().filter(|s| !s.is_closed()).count()
     }
 }
 
@@ -153,6 +174,14 @@ mod tests {
         assert_eq!(hub.subscriber_count(), 1);
         drop(sub);
         hub.publish(json!({}));
+        assert_eq!(hub.subscriber_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_closed_subscriber_is_not_counted_even_before_a_publish() {
+        let hub = Hub::new(1, json!({}), 4);
+        let sub = hub.subscribe();
+        drop(sub);
         assert_eq!(hub.subscriber_count(), 0);
     }
 

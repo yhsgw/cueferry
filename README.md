@@ -18,7 +18,7 @@ Search, add to the queue, and switch tabs: a short recording with made-up data.
 
 | Area | What you can do |
 |---|---|
-| **Playback and devices** | play, pause, next, previous, seek, volume, shuffle, repeat, and choose where to play (this PC or another Spotify Connect device) |
+| **Playback and devices** | play, pause, next, previous, seek, volume, shuffle, repeat, a [sleep timer](docs/playback.md#sleep-timer), and choose where to play (this PC or another Spotify Connect device) |
 | **Find and browse** | search for tracks, albums, artists, and playlists; browse an artist's albums and an album's tracks; recently played tracks |
 | **Queue** | add a track, show the upcoming tracks, and skip forward to a queued row in the TUI |
 | **Library and playlists** | favorites, saved albums, followed artists, and creating, changing, and deleting playlists |

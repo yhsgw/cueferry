@@ -160,6 +160,28 @@ pub enum Mode {
     Confirm,
     /// Typing the name of a new playlist (`N`).
     NewPlaylist,
+    /// Choosing when the sleep timer pauses playback (`z`).
+    Sleep,
+}
+
+/// A row of the choice that `z` opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SleepChoice {
+    Minutes(u32),
+    TrackEnd,
+    Off,
+}
+
+impl SleepChoice {
+    pub const ALL: [SleepChoice; 7] = [
+        SleepChoice::Minutes(15),
+        SleepChoice::Minutes(30),
+        SleepChoice::Minutes(45),
+        SleepChoice::Minutes(60),
+        SleepChoice::Minutes(90),
+        SleepChoice::TrackEnd,
+        SleepChoice::Off,
+    ];
 }
 
 /// One row of the launcher: the key shown, the description, and the key it presses.
@@ -267,6 +289,8 @@ pub enum Cmd {
         kind: Kind,
     },
     QueueAdd(String),
+    /// Set the sleep timer, or turn it off.
+    Sleep(SleepChoice),
     /// Add a track to favorites (Liked Songs); if it is already there, remove it.
     ToggleFavorite(String),
     /// Check whether a track is a favorite (for display).
@@ -470,6 +494,8 @@ pub struct App {
     edits: edit::Edits,
     /// What `x` asks about.
     pub removal: Option<Removal>,
+    /// The row of the sleep timer's choice under the cursor.
+    pub sleep_cursor: usize,
     /// The name typed after `N`.
     pub new_name: String,
     pub menu: Menu,
@@ -554,6 +580,7 @@ impl App {
             picker: None,
             edits: Default::default(),
             removal: None,
+            sleep_cursor: 0,
             new_name: String::new(),
             liked: None,
             liked_asked: None,
@@ -1168,13 +1195,13 @@ impl App {
         }
     }
 
-    /// The cover to draw now, or `None` (not enabled, no room, the setup guide or the language picker is on screen,
+    /// The cover to draw now, or `None` (not enabled, no room, the setup guide or a picker over the player is on screen,
     /// or what was fetched is not the cover of the track that is playing).
     pub fn cover_shown(&self) -> Option<&Cover> {
         if !self.cover_enabled
             || self.link != Link::Connected
             || self.blocker.is_some()
-            || self.mode == Mode::Language
+            || matches!(self.mode, Mode::Language | Mode::Sleep)
             || !self.cover_room()
         {
             return None;

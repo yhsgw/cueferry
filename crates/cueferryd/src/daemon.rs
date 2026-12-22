@@ -19,6 +19,7 @@ use std::sync::Arc;
 mod library;
 mod params;
 mod playback;
+mod sleep;
 use params::*;
 
 pub struct DaemonHandler<S: TokenStore> {
@@ -33,6 +34,7 @@ pub struct DaemonHandler<S: TokenStore> {
     remote: Option<RemoteRoute>,
     /// The scopes this build asks for. `system.status` reports the ones the stored login lacks.
     required_scopes: Vec<String>,
+    sleep: Option<Arc<crate::sleep::SleepTimer>>,
     /// Serializes `playback.skip_to`, so two of them (or a check and its skips) never interleave.
     skip_lock: tokio::sync::Mutex<()>,
     /// Fetches a cover image (replaced in tests). One fetch at a time, and the last cover is kept.
@@ -98,6 +100,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             supervisor: None,
             remote: None,
             required_scopes: Vec::new(),
+            sleep: None,
             skip_lock: tokio::sync::Mutex::new(()),
             cover_fetch: None,
             cover: tokio::sync::Mutex::new(None),
@@ -141,6 +144,11 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
     /// Replace how covers are fetched (for tests: the real one goes to Spotify's image CDN).
     pub fn with_cover_fetcher(mut self, f: CoverFetcher) -> Self {
         self.cover_fetch = Some(f);
+        self
+    }
+    /// The sleep timer (`sleep.*`). `crate::sleep::run` has to run for it.
+    pub fn with_sleep(mut self, timer: Arc<crate::sleep::SleepTimer>) -> Self {
+        self.sleep = Some(timer);
         self
     }
     pub fn with_backend(mut self, backend: SoloistHandle) -> Self {
@@ -225,6 +233,18 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
 }
 
 type HandlerError = (ErrorCode, String);
+
+/// Run the sleep timer: it stops playback through `handler`.
+pub fn spawn_sleep<S: TokenStore + Send + Sync + 'static>(
+    timer: Arc<crate::sleep::SleepTimer>,
+    handler: Arc<DaemonHandler<S>>,
+) -> tokio::task::JoinHandle<()> {
+    let stop = move |ending| {
+        let handler = handler.clone();
+        async move { handler.stop_for_sleep(ending).await }
+    };
+    tokio::spawn(crate::sleep::run(timer, crate::remote::now_ms, stop))
+}
 
 /// Map a token-management error to an IPC error. Details (wording that may contain a token) are not shown.
 fn map_token_error(e: TokenError) -> HandlerError {
@@ -389,6 +409,9 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
             "playback.volume" => self.playback_volume(p).await,
             "playback.shuffle" => self.playback_shuffle(p).await,
             "playback.repeat" => self.playback_repeat(p).await,
+            "sleep.get" => self.sleep_get(),
+            "sleep.set" => self.sleep_set(p),
+            "sleep.clear" => self.sleep_clear(),
             "device.use" => self.device_use(p).await,
             "playlist.list" => self.playlist_list(p).await,
             "playlist.items" => self.playlist_items(p).await,

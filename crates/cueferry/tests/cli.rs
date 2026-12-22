@@ -1670,3 +1670,48 @@ async fn web_urls_are_only_made_from_plain_ids() {
         assert_eq!(o.stdout, "[]\n", "{bad}");
     }
 }
+
+// ---- The sleep timer ----
+
+#[tokio::test]
+async fn sleep_sets_shows_and_clears_the_timer() {
+    let until = (now() + 30 * 60) * 1000;
+    let (_b, socket, log, task) = recorder_with(json!({"sleep": {"until_ms": until}})).await;
+    let o = cueferry(&socket, &["sleep", "30"]).await;
+    assert_eq!((o.code, o.stdout.trim()), (0, "Playback pauses in 30 min."));
+    let o = cueferry(&socket, &["sleep"]).await;
+    assert!(o.stdout.contains("30 min"), "{}", o.stdout);
+    let o = cueferry(&socket, &["--json", "sleep"]).await;
+    let v: Value = serde_json::from_str(&o.stdout).unwrap();
+    assert_eq!(v, json!({"sleep": {"until_ms": until}}));
+    task.abort();
+    let want = [
+        ("sleep.set".to_string(), json!({"minutes": 30})),
+        ("sleep.get".to_string(), json!({})),
+        ("sleep.get".to_string(), json!({})),
+    ];
+    assert_eq!(calls(&log), want);
+
+    let (_b, socket, log, task) = recorder_with(json!({"sleep": {"track": true}})).await;
+    let o = cueferry(&socket, &["sleep", "track"]).await;
+    assert!(o.stdout.contains("end of the track"), "{}", o.stdout);
+    assert_eq!(calls(&log)[0].1, json!({"track": true}));
+    task.abort();
+
+    let (_b, socket, log, task) = recorder_with(json!({"sleep": null})).await;
+    for args in [vec!["sleep", "off"], vec!["sleep"]] {
+        let o = cueferry(&socket, &args).await;
+        assert!(o.stdout.contains("sleep timer is off"), "{}", o.stdout);
+    }
+    assert_eq!(calls(&log)[0].0, "sleep.clear");
+    task.abort();
+}
+
+#[tokio::test]
+async fn sleep_refuses_other_arguments_before_asking_the_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = dir.path().join("none.sock");
+    for bad in ["0", "1441", "-5", "soon", "1.5"] {
+        assert_eq!(cueferry(&s, &["sleep", bad]).await.code, 1, "{bad}");
+    }
+}

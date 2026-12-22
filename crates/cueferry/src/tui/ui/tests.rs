@@ -1538,3 +1538,48 @@ fn the_name_of_a_new_playlist_is_shown_while_it_is_typed() {
     assert!(s.contains("New private playlist: 夜 walk▏"), "{s}");
     assert!(s.contains("Enter Create"), "{s}");
 }
+
+// ---- The sleep timer ----
+
+#[test]
+fn the_status_line_says_when_the_sleep_timer_pauses() {
+    let mut a = app();
+    let with = |a: &mut App, sleep: serde_json::Value| {
+        let mut st = state();
+        st["sleep"] = sleep;
+        a.set_state(&st);
+        render(a, 100, 20)
+    };
+    assert!(!with(&mut a, json!(null)).contains("Sleep"));
+    let until = |ms: u64| json!({"until_ms": 11_000 + ms});
+    for (left_ms, want) in [
+        (30 * 60_000, "Sleep: 30 min"),
+        (29 * 60_000 + 1, "Sleep: 30 min"),
+        (500, "Sleep: 1 min"),
+        // The time is up and the daemon is still at it.
+        (0, "Sleep: 1 min"),
+    ] {
+        let s = with(&mut a, until(left_ms));
+        assert!(s.contains(want), "{left_ms}: {s}");
+    }
+    assert!(with(&mut a, json!({"track": true})).contains("Sleep: end of the track"));
+}
+
+#[test]
+fn the_choice_of_the_sleep_timer_is_drawn() {
+    let mut a = app();
+    a.handle_key(KeyEvent::from(KeyCode::Char('z')));
+    let s = render(&a, 80, 20);
+    for want in [
+        "> 15 min",
+        "90 min",
+        "End of the track",
+        "Off",
+        "Enter Confirm",
+    ] {
+        assert!(s.contains(want), "{want}: {s}");
+    }
+    for (w, h) in [(1, 1), (10, 3), (20, 8)] {
+        render(&a, w, h);
+    }
+}

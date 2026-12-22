@@ -65,6 +65,7 @@ pub fn actions(app: &App) -> Vec<Action> {
         act("→", ts!("tui-hint-seek"), Some(KeyCode::Right), None),
         act("s", ts!("tui-hint-shuffle"), Some(c('s')), None),
         act("r", ts!("tui-hint-repeat"), Some(c('r')), None),
+        act("z", ts!("tui-hint-sleep"), Some(c('z')), None),
         act(
             "/",
             ts!("tui-hint-search"),
@@ -259,7 +260,7 @@ pub fn actions(app: &App) -> Vec<Action> {
     v
 }
 
-/// The key hints, most important first. One row: the transport keys (`n`, `p`, `+`, `-`, `<`, `>`, `m`, `←`, `→`, `s`, `r`), `f`, `c` and `L`
+/// The key hints, most important first. One row: the transport keys (`n`, `p`, `+`, `-`, `<`, `>`, `m`, `←`, `→`, `s`, `r`), `z`, `f`, `c` and `L`
 /// are in the launcher (`?`) only, so that the row is the context: what to search, what Enter does here, how to go back.
 pub fn hint_row(app: &App) -> Vec<(&'static str, &'static str)> {
     let mut hints: Vec<Hint> = actions(app).into_iter().filter_map(|a| a.hint).collect();
@@ -312,6 +313,13 @@ pub fn mode_hints(app: &App) -> Vec<(&'static str, &'static str)> {
             ("Ctrl-U", ts!("tui-hint-clear")),
         ],
         Mode::Confirm => vec![quit, cancel, ("y", ts!("tui-hint-remove"))],
+        Mode::Sleep => vec![
+            quit,
+            cancel,
+            ("Enter", ts!("tui-hint-confirm")),
+            select,
+            ("j/k", ts!("tui-hint-select")),
+        ],
         Mode::NewPlaylist => vec![
             quit,
             cancel,
@@ -406,7 +414,7 @@ mod tests {
     #[test]
     fn the_bar_leaves_out_what_the_launcher_has_and_still_offers_it_there() {
         let left_out = [
-            "n", "p", "+", "-", ">", "<", "m", "←", "→", "s", "r", "f", "F", "c", "C", "L",
+            "n", "p", "+", "-", ">", "<", "m", "←", "→", "s", "r", "f", "F", "c", "C", "L", "z",
         ];
         for tab in Tab::ALL {
             let a = app_on(tab);
@@ -495,6 +503,7 @@ mod tests {
             (Mode::Language, vec!["Enter", "Esc", "↑↓", "1~9", "Ctrl-C"]),
             (Mode::Filter, vec!["Enter", "Esc", "↑↓", "Ctrl-U", "Ctrl-C"]),
             (Mode::Confirm, vec!["y", "Esc", "Ctrl-C"]),
+            (Mode::Sleep, vec!["Enter", "Esc", "↑↓", "j/k", "Ctrl-C"]),
             (Mode::NewPlaylist, vec!["Enter", "Esc", "Ctrl-U", "Ctrl-C"]),
         ] {
             let got = keys(mode);
@@ -509,6 +518,7 @@ mod tests {
             Mode::Pick,
             Mode::Language,
             Mode::Filter,
+            Mode::Sleep,
         ] {
             let mut a = app_on(Tab::Search);
             a.mode = mode;

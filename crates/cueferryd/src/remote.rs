@@ -249,7 +249,7 @@ impl RemoteHandle {
     }
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -305,6 +305,8 @@ pub fn spawn_poller<S: TokenStore + Send + Sync + 'static>(
             }
             match api.player().await {
                 Ok(Some(p)) => {
+                    // The position is from now, not from after the queue was read.
+                    let read_ms = now_ms();
                     let uri = p["item"]["uri"].as_str().map(str::to_string);
                     let mut wait = None;
                     if requested || queue_stale || uri != last_uri {
@@ -333,7 +335,7 @@ pub fn spawn_poller<S: TokenStore + Send + Sync + 'static>(
                             }
                         }
                     }
-                    let mut v = remote_view(&p, now_ms());
+                    let mut v = remote_view(&p, read_ms);
                     v["queue"] = queue.clone();
                     if let Ok(mut h) = held.lock() {
                         h.apply(&mut v, Instant::now());
