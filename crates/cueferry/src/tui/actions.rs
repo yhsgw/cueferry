@@ -98,7 +98,14 @@ pub fn actions(app: &App) -> Vec<Action> {
     };
     if app.list_open() {
         v.extend([
-            enter(ts!("tui-hint-play"), 50),
+            enter(
+                if app.track_selected() {
+                    ts!("tui-hint-play-from-here")
+                } else {
+                    ts!("tui-hint-play")
+                },
+                50,
+            ),
             act(
                 "a",
                 ts!("tui-hint-queue"),
@@ -106,10 +113,10 @@ pub fn actions(app: &App) -> Vec<Action> {
                 same(51, "a", ts!("tui-hint-queue")),
             ),
             act(
-                "P",
-                ts!("tui-hint-play-from-here"),
-                Some(c('P')),
-                same(53, "P", ts!("tui-hint-play-from-here")),
+                "i",
+                ts!("tui-hint-play-one"),
+                Some(c('i')),
+                same(53, "i", ts!("tui-hint-play-one")),
             ),
             act(
                 "o",
@@ -384,6 +391,7 @@ mod tests {
                 uri: "spotify:album:1".into(),
                 detail: None,
                 album: None,
+                position: None,
             }]),
             None,
         );
@@ -411,6 +419,7 @@ mod tests {
             uri: "spotify:album:1".into(),
             detail: None,
             album: None,
+            position: None,
         }]));
         assert!(!keys(&a).contains(&"t") && !keys(&a).contains(&"S"));
     }

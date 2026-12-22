@@ -156,12 +156,14 @@ fn search_results_mark_the_selection() {
                 uri: "spotify:track:1".into(),
                 detail: Some("Art".into()),
                 album: None,
+                position: None,
             },
             Item {
                 name: "second".into(),
                 uri: "spotify:track:2".into(),
                 detail: None,
                 album: None,
+                position: None,
             },
         ],
         None,
@@ -463,6 +465,7 @@ fn home_shows_loading_empty_failed_and_ready_states() {
         uri: "spotify:album:1".into(),
         detail: Some("Artist".into()),
         album: None,
+        position: None,
     }]));
     let ready = render(&r, 100, 20);
     assert!(ready.contains("Album A — Artist"), "{ready}");
@@ -737,6 +740,7 @@ fn a_list_opened_in_home_shows_its_title_and_the_hint() {
         uri: "spotify:album:A1".into(),
         detail: None,
         album: None,
+        position: None,
     }]));
     let Some(Cmd::OpenBrowse { token, kind, .. }) =
         a.handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE))
@@ -748,6 +752,7 @@ fn a_list_opened_in_home_shows_its_title_and_the_hint() {
         uri: "spotify:track:1".into(),
         detail: Some("Origa".into()),
         album: None,
+        position: None,
     }];
     a.on_browse_items(token, kind, "Album A", Ok(rows), None);
     let s = render(&a, 90, 20);
@@ -776,6 +781,7 @@ fn a_list_in_the_library_is_drawn_and_tiny_screens_do_not_panic() {
             uri: "spotify:album:1".into(),
             detail: None,
             album: None,
+            position: None,
         }]),
         None,
     );
@@ -1271,6 +1277,7 @@ fn the_row_of_the_playing_track_is_marked() {
         uri: uri.into(),
         detail: None,
         album: None,
+        position: None,
     };
     let mut a = app();
     a.results = vec![
@@ -1307,6 +1314,7 @@ fn a_long_list_says_how_much_is_shown_and_that_more_is_coming() {
         uri: "spotify:track:5".into(),
         detail: None,
         album: None,
+        position: None,
     };
     let source = Source::Browse(Browse::SavedTracks, String::new());
     let more = More::new(source, Next::Offset(50), Some(120));

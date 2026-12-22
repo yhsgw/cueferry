@@ -960,9 +960,12 @@ async fn player_play_uris_sends_them_all_in_order_and_validates_first() {
         .mount(&server)
         .await;
     let c = client(&server, true);
-    c.player_play_uris(&["spotify:track:a1".into(), "spotify:track:b2".into()])
-        .await
-        .unwrap();
+    c.player_play_uris(
+        None,
+        &["spotify:track:a1".into(), "spotify:track:b2".into()],
+    )
+    .await
+    .unwrap();
     // Nothing is sent for a bad list: empty, a context, a broken URI, or too many.
     let many: Vec<String> = (0..=MAX_PLAY_URIS)
         .map(|i| format!("spotify:track:t{i}"))
@@ -974,11 +977,84 @@ async fn player_play_uris_sends_them_all_in_order_and_validates_first() {
         many,
     ] {
         assert_eq!(
-            c.player_play_uris(&bad).await.unwrap_err(),
+            c.player_play_uris(None, &bad).await.unwrap_err(),
             ApiError::InvalidInput
         );
     }
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn player_play_list_starts_at_a_track_or_a_row_on_the_given_device() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/me/player/play"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let c = client(&server, true);
+    let (list, first) = ("spotify:album:AL", "spotify:track:a1");
+    c.player_play_list(Some("d&1"), list, first, None)
+        .await
+        .unwrap();
+    c.player_play_list(None, list, first, Some(3))
+        .await
+        .unwrap();
+    for (list, first) in [("spotify:artist:AR", first), (list, "spotify:album:AL")] {
+        assert_eq!(
+            c.player_play_list(None, list, first, None)
+                .await
+                .unwrap_err(),
+            ApiError::InvalidInput
+        );
+    }
+    let sent: Vec<(Option<String>, Value)> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r.url.query().map(str::to_string),
+                serde_json::from_slice(&r.body).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (
+                Some("device_id=d%261".to_string()),
+                json!({"context_uri": list, "offset": {"uri": first}})
+            ),
+            (
+                None,
+                json!({"context_uri": list, "offset": {"position": 3}})
+            ),
+        ]
+    );
+}
+
+#[test]
+fn only_a_call_that_certainly_did_not_run_may_be_sent_another_way() {
+    let rejected = |status| ApiError::Rejected {
+        status,
+        message: String::new(),
+    };
+    for e in [
+        ApiError::NotFound,
+        rejected(400),
+        ApiError::Network("x".into()),
+    ] {
+        assert!(e.did_not_run(), "{e:?}");
+    }
+    for e in [
+        ApiError::Server(502),
+        ApiError::OutcomeUnknown,
+        rejected(408),
+    ] {
+        assert!(!e.did_not_run(), "{e:?}");
+    }
 }
 
 #[tokio::test]

@@ -4,8 +4,9 @@ mod common;
 
 use cueferry_proto::ErrorCode;
 use cueferry_proto::client::{Client, ClientError};
-use cueferryd::daemon::DaemonHandler;
+use cueferryd::daemon::{DaemonHandler, RemoteRoute};
 use cueferryd::hub::Hub;
+use cueferryd::remote::spawn_poller;
 use cueferryd::soloist;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -88,6 +89,9 @@ async fn fake_soloist(fail_queue_on: Option<usize>) -> Fake {
         loop {
             let (s, _) = l.accept().await.unwrap();
             let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
+            let auth = json!({"type": "auth_state", "logged_in": true, "is_active": true,
+                              "device_name": "cueferry-soloist"});
+            ws.send(Message::text(auth.to_string())).await.unwrap();
             ws.send(Message::text(snapshot().to_string()))
                 .await
                 .unwrap();
@@ -336,4 +340,228 @@ async fn a_refused_queue_add_is_not_retried_on_the_web_api() {
         .unwrap_err();
     assert!(code_of(e).1.contains("nope"));
     assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+// ---- Soloist as the target, told through the Web API where in a list to start ----
+
+const SOLOIST: &str = "cueferry-soloist";
+
+/// The daemon as it really is: a fake Soloist, and the Web API for what its WebSocket cannot do.
+async fn start_routed(server: &MockServer, soloist_dir: PathBuf) -> Daemon {
+    let (mgr, api) = common::logged_in(server);
+    let hub = Arc::new(Hub::new(1, json!({}), 4));
+    let backend = soloist::spawn(soloist_dir, hub.clone());
+    let (tx, _rx) = tokio::sync::watch::channel(None);
+    let (_active_tx, active_rx) = tokio::sync::watch::channel(true);
+    // Nobody watches, so it never polls.
+    let (handle, _poller) = spawn_poller(
+        api.clone(),
+        tx,
+        hub.clone(),
+        Arc::new(std::sync::atomic::AtomicUsize::new(100)),
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+        active_rx,
+    );
+    let handler = Arc::new(
+        DaemonHandler::new(mgr)
+            .with_api(api)
+            .with_hub(hub.clone())
+            .with_backend(backend)
+            .with_remote(RemoteRoute {
+                soloist_hub: hub.clone(),
+                handle,
+            }),
+    );
+    let (base, path, task) = common::serve_on_socket(handler, hub.clone());
+    let d = Daemon {
+        hub,
+        path,
+        _base: base,
+        task,
+    };
+    queue_ready(&d).await;
+    d
+}
+
+fn device(id: &str, name: &str) -> Value {
+    json!({"id": id, "name": name, "type": "Computer", "is_active": true, "is_restricted": false})
+}
+
+async fn mount_devices(server: &MockServer, devices: Vec<Value>) {
+    Mock::given(method("GET"))
+        .and(path("/me/player/devices"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"devices": devices})))
+        .mount(server)
+        .await;
+}
+
+async fn mount_play(server: &MockServer, r: ResponseTemplate) {
+    Mock::given(method("PUT"))
+        .and(path("/me/player/play"))
+        .respond_with(r)
+        .mount(server)
+        .await;
+}
+
+/// The plays the fake Spotify received: the `device_id` and the body.
+async fn plays(server: &MockServer) -> Vec<(String, Value)> {
+    let all = server.received_requests().await.unwrap();
+    all.iter()
+        .filter(|r| r.method.as_str() == "PUT" && r.url.path() == "/me/player/play")
+        .map(|r| {
+            let id = r.url.query_pairs().find(|(k, _)| k == "device_id");
+            (
+                id.map(|(_, v)| v.into_owned()).unwrap_or_default(),
+                serde_json::from_slice(&r.body).unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn from_playlist() -> Value {
+    json!({"uris": ["spotify:track:a1", "spotify:track:b2"], "context": "spotify:playlist:PL"})
+}
+
+#[tokio::test]
+async fn on_soloist_a_list_starts_at_the_row_and_nothing_is_queued() {
+    let server = MockServer::start().await;
+    mount_devices(
+        &server,
+        vec![device("room1", "Room"), device("solo1", SOLOIST)],
+    )
+    .await;
+    mount_play(&server, ResponseTemplate::new(204)).await;
+    let fake = fake_soloist(None).await;
+    let d = start_routed(&server, fake.dir.path().to_path_buf()).await;
+    let mut c = Client::new(d.path.clone());
+    c.mutate("playback.play_tracks", from_playlist())
+        .await
+        .unwrap();
+    let mut with_row = from_playlist();
+    with_row["position"] = json!(120);
+    c.mutate("playback.play_tracks", with_row).await.unwrap();
+    // A list that is not a playlist or an album goes as its tracks.
+    c.mutate(
+        "playback.play_tracks",
+        json!({"uris": ["spotify:track:a1", "spotify:track:b2"]}),
+    )
+    .await
+    .unwrap();
+    let to = |body: Value| ("solo1".to_string(), body);
+    assert_eq!(
+        plays(&server).await,
+        [
+            to(
+                json!({"context_uri": "spotify:playlist:PL", "offset": {"uri": "spotify:track:a1"}})
+            ),
+            to(json!({"context_uri": "spotify:playlist:PL", "offset": {"position": 120}})),
+            to(json!({"uris": ["spotify:track:a1", "spotify:track:b2"]})),
+        ]
+    );
+    assert!(fake.sent().is_empty(), "{:?}", fake.sent());
+}
+
+const OVER_THE_WEBSOCKET: [&str; 2] = ["play:spotify:track:a1", "add_to_queue:spotify:track:b2"];
+
+#[tokio::test]
+async fn when_soloist_cannot_be_told_apart_the_list_goes_over_its_websocket() {
+    for devices in [
+        vec![device("room1", "Room")],
+        vec![device("s1", SOLOIST), device("s2", SOLOIST)],
+        vec![json!({"id": null, "name": SOLOIST, "is_restricted": false})],
+        vec![json!({"id": "s1", "name": SOLOIST, "is_restricted": true})],
+    ] {
+        let server = MockServer::start().await;
+        mount_devices(&server, devices.clone()).await;
+        mount_play(&server, ResponseTemplate::new(204)).await;
+        let fake = fake_soloist(None).await;
+        let d = start_routed(&server, fake.dir.path().to_path_buf()).await;
+        Client::new(d.path.clone())
+            .mutate("playback.play_tracks", from_playlist())
+            .await
+            .unwrap();
+        assert_eq!(fake.sent(), OVER_THE_WEBSOCKET, "{devices:?}");
+        assert!(plays(&server).await.is_empty(), "{devices:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_play_goes_over_the_websocket_once() {
+    for status in [400, 403, 404, 429] {
+        let server = MockServer::start().await;
+        mount_devices(&server, vec![device("solo1", SOLOIST)]).await;
+        mount_play(&server, ResponseTemplate::new(status)).await;
+        let fake = fake_soloist(None).await;
+        let d = start_routed(&server, fake.dir.path().to_path_buf()).await;
+        Client::new(d.path.clone())
+            .mutate("playback.play_tracks", from_playlist())
+            .await
+            .unwrap();
+        assert_eq!(plays(&server).await.len(), 1, "{status}");
+        assert_eq!(fake.sent(), OVER_THE_WEBSOCKET, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_play_that_may_have_started_is_never_repeated() {
+    let server = MockServer::start().await;
+    mount_devices(&server, vec![device("solo1", SOLOIST)]).await;
+    mount_play(&server, ResponseTemplate::new(502)).await;
+    let fake = fake_soloist(None).await;
+    let d = start_routed(&server, fake.dir.path().to_path_buf()).await;
+    let r = Client::new(d.path.clone())
+        .mutate("playback.play_tracks", from_playlist())
+        .await;
+    assert!(r.is_err());
+    assert_eq!(plays(&server).await.len(), 1);
+    assert!(fake.sent().is_empty(), "{:?}", fake.sent());
+}
+
+#[tokio::test]
+async fn a_slow_device_list_does_not_hold_the_playback_up() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/me/player/devices"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"devices": [device("solo1", SOLOIST)]}))
+                .set_delay(Duration::from_secs(20)),
+        )
+        .mount(&server)
+        .await;
+    let fake = fake_soloist(None).await;
+    let d = start_routed(&server, fake.dir.path().to_path_buf()).await;
+    // The server of the tests gives a request 5 seconds.
+    Client::new(d.path.clone())
+        .mutate("playback.play_tracks", from_playlist())
+        .await
+        .unwrap();
+    assert_eq!(fake.sent(), OVER_THE_WEBSOCKET);
+}
+
+#[tokio::test]
+async fn a_bad_context_or_position_is_refused_before_anything_is_sent() {
+    let server = MockServer::start().await;
+    mount_devices(&server, vec![device("solo1", SOLOIST)]).await;
+    mount_play(&server, ResponseTemplate::new(204)).await;
+    let fake = fake_soloist(None).await;
+    let d = start_routed(&server, fake.dir.path().to_path_buf()).await;
+    for (key, value) in [
+        ("context", json!(7)),
+        ("context", json!("spotify:track:a1")),
+        // Spotify starts only an album or a playlist at a row.
+        ("context", json!("spotify:artist:AR")),
+        ("position", json!(-1)),
+        ("position", json!("3")),
+    ] {
+        let mut p = from_playlist();
+        p[key] = value;
+        let e = Client::new(d.path.clone())
+            .mutate("playback.play_tracks", p.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(code_of(e).0, ErrorCode::BadRequest, "{p}");
+    }
+    assert!(plays(&server).await.is_empty() && fake.sent().is_empty());
 }

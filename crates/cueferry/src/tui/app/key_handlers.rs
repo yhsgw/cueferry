@@ -158,7 +158,7 @@ impl App {
         };
         // These start a track (perhaps the same one) somewhere else than the last seek.
         if let Some(
-            Cmd::Play(Some(_)) | Cmd::PlayTracks(_) | Cmd::Next | Cmd::Prev | Cmd::SkipTo { .. },
+            Cmd::Play(Some(_)) | Cmd::PlayTracks(..) | Cmd::Next | Cmd::Prev | Cmd::SkipTo { .. },
         ) = cmd
         {
             self.held_seek = None;
@@ -355,7 +355,12 @@ impl App {
             // Open a playlist, an album, or an artist from the list on screen, over it.
             KeyCode::Char('o') if self.shown_items().is_some() => {
                 let (open, name) = self.open_target()?;
-                let token = self.begin_open();
+                let uri = match &open {
+                    (None, id) => Some(format!("spotify:playlist:{id}")),
+                    (Some(Browse::Album), id) => Some(format!("spotify:album:{id}")),
+                    _ => None,
+                };
+                let token = self.begin_open(uri);
                 Some(match open {
                     (None, id) => Cmd::OpenPlaylist { token, id, name },
                     (Some(kind), id) => Cmd::OpenBrowse {
@@ -409,35 +414,18 @@ impl App {
                     _ => Browse::Recent,
                 };
                 Some(Cmd::OpenBrowse {
-                    token: self.begin_open(),
+                    token: self.begin_open(None),
                     kind,
                     id: String::new(),
                     name: String::new(),
                 })
             }
             // In a list or the search results: play from the selected row to the end (at most what the daemon accepts).
-            KeyCode::Char('P') if self.shown_items().is_some() => {
-                let rows = self.shown_items()?;
-                if rows.is_empty() {
-                    return None;
-                }
-                // The cursor has to be on a track. Rows further down that are not playable (an album, or a malformed URI)
-                // are left out, so the daemon, which refuses a whole list for one bad URI, never gets one.
-                if !rows
-                    .get(self.selected)
-                    .is_some_and(|i| valid_playable_uri(&i.uri))
-                {
-                    self.message = Some(ts!("tui-play-from-here-tracks").into());
-                    return None;
-                }
-                let uris: Vec<String> = rows
-                    .iter()
-                    .skip(self.selected)
-                    .filter(|i| valid_playable_uri(&i.uri))
-                    .take(cueferry_proto::PLAY_TRACKS_MAX)
-                    .map(|i| i.uri.clone())
-                    .collect();
-                Some(Cmd::PlayTracks(uris))
+            KeyCode::Char('P') if self.shown_items().is_some() => self.play_from_here(),
+            // Only this track (in the search results `Enter` does that).
+            KeyCode::Char('i') if self.shown_items().is_some() => {
+                let it = self.selected_item()?;
+                valid_playable_uri(&it.uri).then(|| Cmd::Play(Some(it.uri.clone())))
             }
             KeyCode::Char('P') if self.tab == Tab::Library && !self.list_open() => {
                 let p = self.playlists.get(self.selected)?;
@@ -489,11 +477,11 @@ impl App {
             }
             // Open the tracks of the selected album in the results list (Esc comes back here).
             KeyCode::Char('o') if self.tab == Tab::Home && !self.list_open() => {
-                let it = self.home.get(self.selected)?;
+                let it = self.home.get(self.selected)?.clone();
                 let id = it.uri.strip_prefix("spotify:album:")?.to_string();
                 let name = it.name.clone();
                 Some(Cmd::OpenBrowse {
-                    token: self.begin_open(),
+                    token: self.begin_open(Some(it.uri.clone())),
                     kind: Browse::Album,
                     id,
                     name,
@@ -509,11 +497,13 @@ impl App {
                 let (id, name) = (p.id.clone(), p.name.clone());
                 Some(Cmd::OpenPlaylist {
                     // A number shared with search. Results of earlier searches, or of a list opened earlier, are not used.
-                    token: self.begin_open(),
+                    token: self.begin_open(Some(format!("spotify:playlist:{id}"))),
                     id,
                     name,
                 })
             }
+            // In an opened list a track plays on to the end of the list. The search results are not a list to play on.
+            KeyCode::Enter if self.list_open() && self.track_selected() => self.play_from_here(),
             KeyCode::Enter => {
                 let it = self.selected_item()?;
                 if valid_playable_uri(&it.uri) || valid_context_uri(&it.uri) {

@@ -40,20 +40,49 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
     }
 
     /// Play several tracks in order, starting with the first (`PUT /me/player/play` with `uris`).
-    pub async fn player_play_uris(&self, uris: &[String]) -> Result<(), ApiError> {
+    /// `device_id`: the device to play on; the active one if absent.
+    pub async fn player_play_uris(
+        &self,
+        device_id: Option<&str>,
+        uris: &[String],
+    ) -> Result<(), ApiError> {
         if uris.is_empty()
             || uris.len() > MAX_PLAY_URIS
             || !uris.iter().all(|u| valid_playable_uri(u))
         {
             return Err(ApiError::InvalidInput);
         }
-        let url = self.url("me/player/play", &[])?;
-        self.send_json(
-            reqwest::Method::PUT,
-            url,
-            &serde_json::json!({"uris": uris}),
+        self.play_on(device_id, serde_json::json!({"uris": uris}))
+            .await
+    }
+
+    /// Play an album or a playlist from the track `first`. `position` (its 0-based row in the whole list) tells apart
+    /// a track that is in the list more than once.
+    pub async fn player_play_list(
+        &self,
+        device_id: Option<&str>,
+        list: &str,
+        first: &str,
+        position: Option<u32>,
+    ) -> Result<(), ApiError> {
+        if !valid_list_uri(list) || !valid_playable_uri(first) {
+            return Err(ApiError::InvalidInput);
+        }
+        let offset = match position {
+            Some(n) => serde_json::json!({"position": n}),
+            None => serde_json::json!({"uri": first}),
+        };
+        self.play_on(
+            device_id,
+            serde_json::json!({"context_uri": list, "offset": offset}),
         )
-        .await?;
+        .await
+    }
+
+    async fn play_on(&self, device_id: Option<&str>, body: Value) -> Result<(), ApiError> {
+        let query: Vec<_> = device_id.map(|id| ("device_id", id)).into_iter().collect();
+        let url = self.url("me/player/play", &query)?;
+        self.send_json(reqwest::Method::PUT, url, &body).await?;
         Ok(())
     }
 

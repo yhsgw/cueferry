@@ -199,7 +199,7 @@ pub enum Cmd {
     SetLang(cueferry_i18n::Lang),
     Play(Option<String>),
     /// Play these tracks in order (the first now, the rest after it).
-    PlayTracks(Vec<String>),
+    PlayTracks(Vec<String>, Option<ListStart>),
     Pause,
     Next,
     Prev,
@@ -295,6 +295,17 @@ pub struct Item {
     pub detail: Option<String>,
     /// The album (name, URI) of a track, when the answer had it. `o` on the track opens it.
     pub album: Option<(String, String)>,
+    /// The 0-based row in the whole playlist. It can be more than the row on screen: unreadable rows are left out.
+    pub position: Option<u32>,
+}
+
+/// Where the first of `Cmd::PlayTracks` is: Spotify can start an album or a playlist there and play all the rest of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListStart {
+    /// The URI of the album or playlist.
+    pub list: String,
+    /// The row, when the track is in the list more than once.
+    pub position: Option<u32>,
 }
 
 /// A list opened from a tab (a playlist, an album, top artists, ...). It is shown in that tab, over the tab's own content.
@@ -303,6 +314,8 @@ pub struct ListView {
     pub title: String,
     pub items: Vec<Item>,
     pub more: Option<More>,
+    /// The URI of the album or playlist these are the tracks of.
+    pub uri: Option<String>,
 }
 
 /// One opened list, with the cursor of what is below it (the tab's own content, or the list it was opened from).
@@ -363,6 +376,8 @@ pub struct App {
     stacks: [Stack; 3],
     /// The tab the latest opened list was asked for (the answer is shown there even if the user has moved on).
     open_tab: Tab,
+    /// The album or playlist being opened (`ListView::uri`).
+    opening: Option<String>,
     pub selected: usize,
     pub last_search_id: u64,
     /// A search was sent and its answer has not come yet. While it is true, closing a list does not move
@@ -449,6 +464,7 @@ impl App {
             results_more: None,
             stacks: Default::default(),
             open_tab: Tab::Search,
+            opening: None,
             selected: 0,
             last_search_id: 0,
             search_pending: false,
@@ -676,6 +692,7 @@ impl App {
                     title: message,
                     items,
                     more,
+                    uri: self.opening.take(),
                 };
                 self.push_view(self.open_tab, view);
             }
@@ -747,7 +764,9 @@ impl App {
     }
 
     /// Prepare to ask for a list to open in the current tab. Returns the number that tells the answer apart from older ones.
-    fn begin_open(&mut self) -> u64 {
+    /// `uri`: the album or playlist whose tracks are asked for.
+    fn begin_open(&mut self, uri: Option<String>) -> u64 {
+        self.opening = uri;
         // A search still in flight is superseded: its answer will be dropped, so the same term can be sent again.
         if self.search_pending {
             self.search_pending = false;
@@ -861,6 +880,40 @@ impl App {
             .collect()
     }
 
+    /// Whether the selected row of a list or the search results is a track (or an episode).
+    pub fn track_selected(&self) -> bool {
+        self.selected_item()
+            .is_some_and(|i| valid_playable_uri(&i.uri))
+    }
+
+    /// Play from the selected row to the end of the list. The cursor has to be on a track. Rows further down that are
+    /// not playable (an album, or a malformed URI) are left out, so the daemon, which refuses a whole list for one bad
+    /// URI, never gets one.
+    fn play_from_here(&mut self) -> Option<Cmd> {
+        let rows = self.shown_items()?;
+        let first = rows.get(self.selected)?;
+        if !valid_playable_uri(&first.uri) {
+            self.message = Some(ts!("tui-play-from-here-tracks").into());
+            return None;
+        }
+        let uris: Vec<String> = rows
+            .iter()
+            .skip(self.selected)
+            .filter(|i| valid_playable_uri(&i.uri))
+            .take(cueferry_proto::PLAY_TRACKS_MAX)
+            .map(|i| i.uri.clone())
+            .collect();
+        // The track itself says where to start, which stays right when the list was edited elsewhere. The row number is
+        // for a track that is there twice.
+        let twice = rows.iter().filter(|i| i.uri == first.uri).count() > 1;
+        let position = first.position.filter(|_| twice);
+        let list = self.list_view().and_then(|v| v.uri.clone());
+        Some(Cmd::PlayTracks(
+            uris,
+            list.map(|list| ListStart { list, position }),
+        ))
+    }
+
     /// What `o` opens for the selected row: a playlist, an album, an artist, or the album of a track.
     /// Returns what to open (`None` for a playlist, else the kind of browse, with its ID) and the name.
     fn open_target(&self) -> Option<((Option<Browse>, String), String)> {
@@ -909,7 +962,7 @@ impl App {
                 Tab::Devices => !self.devices.is_empty(),
                 Tab::Search => false,
             },
-            "P" if on_items => selected.is_some_and(|i| valid_playable_uri(&i.uri)),
+            "P" | "i" if on_items => selected.is_some_and(|i| valid_playable_uri(&i.uri)),
             "P" => !self.playlists.is_empty(),
             "F" | "C" => self
                 .selected_track()
