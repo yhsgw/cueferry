@@ -9,10 +9,12 @@ use cueferry_i18n::{t, ts};
 use cueferry_proto::uri::{valid_context_uri, valid_playable_uri, valid_track_uri};
 use serde_json::Value;
 
+mod edit;
 mod find;
 mod key_handlers;
 mod paging;
 
+pub use edit::{Edit, Removal};
 pub use paging::{More, Next, Rows, Source};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +156,10 @@ pub enum Mode {
     Language,
     /// Typing the text that filters the list on screen (`v`).
     Filter,
+    /// Asking whether to remove a track from the opened playlist (`x`).
+    Confirm,
+    /// Typing the name of a new playlist (`N`).
+    NewPlaylist,
 }
 
 /// One row of the launcher: the key shown, the description, and the key it presses.
@@ -291,6 +297,12 @@ pub enum Cmd {
         source: Source,
         next: Next,
     },
+    /// Change a playlist. One at a time: the next is sent after the answer (`App::on_edited`).
+    Edit(Edit),
+    /// Read the opened playlist with this ID again, in place.
+    ReloadPlaylist(String),
+    /// Create a private playlist with this name.
+    CreatePlaylist(String),
     /// Open a playlist's contents.
     OpenPlaylist {
         /// A number that prevents mixing up results (shared with search). Only the latest is used.
@@ -454,6 +466,12 @@ pub struct App {
     /// How many more times a list that disagrees with the playback state may be fetched again.
     devices_retries: u8,
     pub picker: Option<Picker>,
+    /// The changes to playlists that are not saved yet (`app/edit.rs`).
+    edits: edit::Edits,
+    /// What `x` asks about.
+    pub removal: Option<Removal>,
+    /// The name typed after `N`.
+    pub new_name: String,
     pub menu: Menu,
     /// The row of the language picker under the cursor (an index into `Lang::picker_order()`).
     pub lang_cursor: usize,
@@ -534,6 +552,9 @@ impl App {
             devices_reload_at: None,
             devices_retries: 0,
             picker: None,
+            edits: Default::default(),
+            removal: None,
+            new_name: String::new(),
             liked: None,
             liked_asked: None,
             blocker: None,
@@ -728,11 +749,13 @@ impl App {
         match r {
             Ok(items) => {
                 self.message = Some(message.clone().into());
+                let uri = self.opening.take();
+                self.note_opened(uri.as_deref());
                 let view = ListView {
                     title: message,
                     items,
                     more,
-                    uri: self.opening.take(),
+                    uri,
                 };
                 self.push_view(self.open_tab, view);
             }
@@ -1026,6 +1049,8 @@ impl App {
             "P" | "i" if on_items => selected.is_some_and(|i| valid_playable_uri(&i.uri)),
             "P" => self.playlist_at(self.selected).is_some(),
             "b" => self.artist_target().is_some(),
+            "x" => selected.is_some_and(|i| valid_playable_uri(&i.uri)),
+            "J" | "K" => self.filter.is_empty() && self.list_len() > 1,
             "F" | "C" => self
                 .selected_track()
                 .is_some_and(|(uri, _)| valid_track_uri(&uri)),
@@ -1256,21 +1281,22 @@ impl App {
         self.edited_ms = Some(self.now_ms);
     }
 
-    /// A paste (bracketed paste) into the search field or the filter. Line breaks become spaces; elsewhere it is ignored.
+    /// A paste (bracketed paste) into the search field, the filter or the name of a new playlist. Line breaks become spaces; elsewhere it is ignored.
     pub fn on_paste(&mut self, text: &str) {
+        let one_line = text.chars().map(|c| if c.is_control() { ' ' } else { c });
         if self.mode == Mode::Filter {
-            self.filter
-                .extend(text.chars().map(|c| if c.is_control() { ' ' } else { c }));
+            self.filter.extend(one_line);
             self.settle_cursor();
+            return;
+        }
+        if self.mode == Mode::NewPlaylist {
+            self.new_name.extend(one_line);
             return;
         }
         if self.mode != Mode::Input {
             return;
         }
-        let one_line: String = text
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect();
+        let one_line: String = one_line.collect();
         let one_line = one_line.split_whitespace().collect::<Vec<_>>().join(" ");
         // Keep a space that separates the paste from what is around it.
         let lead = text.starts_with(char::is_whitespace) && !one_line.is_empty();
@@ -1483,5 +1509,7 @@ fn follow_queue(old: &[Track], new: &[Track], at: usize) -> usize {
 
 #[cfg(test)]
 use super::message::MESSAGE_MS;
+#[cfg(test)]
+mod edit_tests;
 #[cfg(test)]
 mod tests;

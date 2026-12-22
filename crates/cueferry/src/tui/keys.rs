@@ -20,6 +20,10 @@ pub const ACTIONS: &[(&str, char)] = &[
     ("artist", 'b'),
     ("filter", 'v'),
     ("go_to_playing", '.'),
+    ("move_down", 'J'),
+    ("move_up", 'K'),
+    ("remove", 'x'),
+    ("new_playlist", 'N'),
     ("favorite", 'f'),
     ("favorite_selected", 'F'),
     ("playlist_add", 'c'),
@@ -189,6 +193,13 @@ mod tests {
     }
 
     #[test]
+    fn the_example_in_the_docs_is_valid() {
+        let docs = include_str!("../../../../docs/configuration.md");
+        let example = docs.split("```").find(|b| b.contains("\nnext = "));
+        KeyMap::parse(example.expect("an example")).unwrap();
+    }
+
+    #[test]
     fn an_empty_file_changes_nothing() {
         let m = KeyMap::parse("\n# nothing here\n").unwrap();
         assert_eq!(m, KeyMap::default());
@@ -216,8 +227,8 @@ mod tests {
         let m = KeyMap::parse("favorite = y\nvolume_up = u").unwrap();
         assert_eq!(m.show("f/F"), "y/F");
         assert_eq!(m.show("+/-"), "u/-");
-        let m = KeyMap::parse("play_pause = x").unwrap();
-        assert_eq!(m.show("space"), "x");
+        let m = KeyMap::parse("play_pause = z").unwrap();
+        assert_eq!(m.show("space"), "z");
     }
 
     #[test]

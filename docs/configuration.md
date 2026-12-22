@@ -17,7 +17,7 @@ Example:
 
 ```
 next = e
-prev = b
+prev = w
 play_pause = space
 ```
 
@@ -36,6 +36,10 @@ play_pause = space
 | `artist` | b |
 | `filter` | v |
 | `go_to_playing` | . |
+| `move_down` | J |
+| `move_up` | K |
+| `remove` | x |
+| `new_playlist` | N |
 | `favorite` | f |
 | `favorite_selected` | F |
 | `playlist_add` | c |

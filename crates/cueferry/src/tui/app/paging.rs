@@ -68,6 +68,21 @@ impl More {
         self.total
     }
 
+    /// Forget the page that is on its way (its answer is dropped). It is asked for again by the next key.
+    pub(super) fn drop_page(&mut self) {
+        self.loading = None;
+    }
+
+    /// The part that was read became this many rows longer (or shorter), so what is left starts later (or earlier).
+    pub(super) fn shift(&mut self, rows: i64) {
+        let by = |n: u32| u32::try_from(i64::from(n) + rows).unwrap_or(0);
+        if let Next::Offset(n) = &mut self.next {
+            *n = by(*n);
+        }
+        self.total = self.total.map(by);
+        self.drop_page();
+    }
+
     pub fn loading(&self) -> bool {
         self.loading.is_some()
     }
@@ -76,6 +91,9 @@ impl More {
 impl App {
     /// After a key that moves down: ask for the next page if the cursor is near the end of what was read.
     pub(super) fn ask_for_more(&mut self) -> Option<Cmd> {
+        if self.mode != Mode::Pick && self.unsettled_here() {
+            return None;
+        }
         let (now, token) = (self.now_ms, self.more_token + 1);
         let (cursor, len) = match &self.picker {
             Some(p) if self.mode == Mode::Pick => (p.selected, self.pick_candidates().len()),

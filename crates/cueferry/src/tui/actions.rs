@@ -132,6 +132,23 @@ pub fn actions(app: &App) -> Vec<Action> {
                 same(52, "o", ts!("tui-hint-open")),
             ),
         ]);
+        if app.can_edit() {
+            v.extend([
+                act(
+                    "J",
+                    ts!("tui-menu-move-down"),
+                    Some(c('J')),
+                    same(55, "J/K", ts!("tui-hint-move-row")),
+                ),
+                act("K", ts!("tui-menu-move-up"), Some(c('K')), None),
+                act(
+                    "x",
+                    ts!("tui-hint-remove"),
+                    Some(c('x')),
+                    same(56, "x", ts!("tui-hint-remove")),
+                ),
+            ]);
+        }
     } else {
         match app.tab {
             Tab::Search => v.extend([
@@ -177,6 +194,12 @@ pub fn actions(app: &App) -> Vec<Action> {
                     ts!("tui-hint-filter"),
                     Some(c('v')),
                     same(53, "v", ts!("tui-hint-filter")),
+                ),
+                act(
+                    "N",
+                    ts!("tui-hint-new-playlist"),
+                    Some(c('N')),
+                    same(54, "N", ts!("tui-hint-new-playlist")),
                 ),
                 act("A", ts!("tui-opened-saved-albums"), Some(c('A')), None),
                 act("R", ts!("tui-opened-followed-artists"), Some(c('R')), None),
@@ -286,6 +309,13 @@ pub fn mode_hints(app: &App) -> Vec<(&'static str, &'static str)> {
             ("Esc", ts!("tui-hint-clear")),
             ("Enter", ts!("tui-hint-confirm")),
             select,
+            ("Ctrl-U", ts!("tui-hint-clear")),
+        ],
+        Mode::Confirm => vec![quit, cancel, ("y", ts!("tui-hint-remove"))],
+        Mode::NewPlaylist => vec![
+            quit,
+            cancel,
+            ("Enter", ts!("tui-hint-create")),
             ("Ctrl-U", ts!("tui-hint-clear")),
         ],
         // The same table feeds the launcher, so the two cannot disagree.
@@ -464,6 +494,8 @@ mod tests {
             (Mode::Pick, vec!["Enter", "Esc", "↑↓", "j/k", "Ctrl-C"]),
             (Mode::Language, vec!["Enter", "Esc", "↑↓", "1~9", "Ctrl-C"]),
             (Mode::Filter, vec!["Enter", "Esc", "↑↓", "Ctrl-U", "Ctrl-C"]),
+            (Mode::Confirm, vec!["y", "Esc", "Ctrl-C"]),
+            (Mode::NewPlaylist, vec!["Enter", "Esc", "Ctrl-U", "Ctrl-C"]),
         ] {
             let got = keys(mode);
             for k in want {

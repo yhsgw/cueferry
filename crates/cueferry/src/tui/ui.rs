@@ -17,7 +17,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph, Wrap};
 
 fn mmss(ms: u64) -> String {
     let s = ms / 1000;
@@ -42,6 +42,9 @@ pub fn draw(f: &mut Frame, app: &App) {
     draw_help(f, app, rows[4]);
     if app.mode == Mode::Pick {
         draw_picker(f, app, rows[2]);
+    }
+    if app.mode == Mode::Confirm {
+        draw_removal(f, app, rows[2]);
     }
     if app.mode == Mode::Menu {
         draw_menu(f, app, rows[2]);
@@ -183,6 +186,37 @@ fn draw_picker(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(block, rect);
     let selected = pick.selected.min(names.len().saturating_sub(1));
     render_list(f, inner, names, selected, ts!("tui-picker-empty"));
+}
+
+/// The question whether to remove a track from the playlist. Drawn over the body.
+fn draw_removal(f: &mut Frame, app: &App, area: Rect) {
+    let Some(r) = &app.removal else { return };
+    let mut lines = vec![Line::styled(
+        r.name.clone(),
+        Style::default().add_modifier(Modifier::BOLD),
+    )];
+    lines.extend(app.removal_notes().into_iter().map(Line::raw));
+    let width = area.width.min(60);
+    // A wrapped line can need one row more than its cells do: it breaks between words.
+    let inner = usize::from(width.saturating_sub(2)).max(1);
+    let rows = |l: &Line| match l.width().div_ceil(inner) {
+        0 | 1 => 1,
+        n => n + 1,
+    };
+    let height = lines.iter().map(rows).sum::<usize>() as u16 + 2;
+    let height = height.min(area.height);
+    let text = Paragraph::new(lines).wrap(Wrap { trim: true });
+    let rect = Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y,
+        width,
+        height,
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(ts!("tui-remove-title"));
+    f.render_widget(Clear, rect);
+    f.render_widget(text.block(block), rect);
 }
 
 /// One line. The key name is reversed and the description is shown normally. Items that do not fit are dropped.
@@ -764,6 +798,16 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
                 text = format!("{}{caret}", app.filter),
                 shown = app.visible_rows().len(),
                 read = app.list_len()
+            ),
+            Style::default().fg(Color::Cyan),
+        ));
+        spans.push(Span::raw("  "));
+    }
+    if app.mode == Mode::NewPlaylist {
+        spans.push(Span::styled(
+            t!(
+                "tui-new-playlist-status",
+                text = format!("{}▏", app.new_name)
             ),
             Style::default().fg(Color::Cyan),
         ));

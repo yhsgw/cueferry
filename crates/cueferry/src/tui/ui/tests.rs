@@ -1504,3 +1504,37 @@ fn the_queue_has_the_same_columns() {
     a.view.queue[0].duration_ms = 0;
     assert!(!render(&a, 100, 20).contains("0:00"));
 }
+
+// ---- Changing a playlist ----
+
+#[test]
+fn the_question_before_a_removal_shows_the_track_and_the_keys() {
+    use crate::tui::app::Removal;
+    let mut a = app();
+    a.mode = Mode::Confirm;
+    a.removal = Some(Removal {
+        id: "p1".into(),
+        uri: "spotify:track:1".into(),
+        name: "long name ".repeat(12) + "end",
+    });
+    let s = render(&a, 80, 20);
+    assert!(s.contains("Remove from the playlist?"), "{s}");
+    assert!(s.contains("end"), "a long name is wrapped: {s}");
+    assert!(s.contains("y Remove") && s.contains("Esc Cancel"), "{s}");
+    for (w, h) in [(1, 1), (3, 4), (20, 8)] {
+        render(&a, w, h);
+    }
+}
+
+#[test]
+fn the_name_of_a_new_playlist_is_shown_while_it_is_typed() {
+    let mut a = app();
+    a.tab = Tab::Library;
+    a.handle_key(KeyEvent::from(KeyCode::Char('N')));
+    for c in "夜 walk".chars() {
+        a.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    let s = render(&a, 80, 20);
+    assert!(s.contains("New private playlist: 夜 walk▏"), "{s}");
+    assert!(s.contains("Enter Create"), "{s}");
+}
