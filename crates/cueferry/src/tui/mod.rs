@@ -91,6 +91,11 @@ fn items_of(v: &Value) -> Vec<Item> {
     items_in(&v["items"])
 }
 
+/// The name and URI of an album or an artist.
+fn named(v: &Value) -> Option<(String, String)> {
+    Some((v["name"].as_str()?.into(), v["uri"].as_str()?.into()))
+}
+
 /// The rows of a JSON array of items.
 fn items_in(rows: &Value) -> Vec<Item> {
     rows.as_array()
@@ -101,10 +106,8 @@ fn items_in(rows: &Value) -> Vec<Item> {
                         name: i["name"].as_str()?.to_string(),
                         uri: i["uri"].as_str()?.to_string(),
                         detail: i["detail"].as_str().map(str::to_string),
-                        album: match (i["album"]["name"].as_str(), i["album"]["uri"].as_str()) {
-                            (Some(n), Some(u)) => Some((n.to_string(), u.to_string())),
-                            _ => None,
-                        },
+                        album: named(&i["album"]),
+                        artist: named(&i["artist"]),
                         position: i["position"].as_u64().and_then(|n| n.try_into().ok()),
                     })
                 })

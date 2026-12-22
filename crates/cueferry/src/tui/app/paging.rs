@@ -180,7 +180,7 @@ impl App {
         }
         // Adjust only the cursor of the tab being shown (do not move the cursor of another tab).
         if self.tab == Tab::Library && !self.list_open() {
-            self.selected = self.selected.min(self.playlists.len().saturating_sub(1));
+            self.selected = self.selected.min(self.list_len().saturating_sub(1));
             self.settle_cursor();
         }
     }

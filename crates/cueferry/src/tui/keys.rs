@@ -17,6 +17,7 @@ pub const ACTIONS: &[(&str, char)] = &[
     ("queue_add", 'a'),
     ("open", 'o'),
     ("play_one", 'i'),
+    ("artist", 'b'),
     ("filter", 'v'),
     ("go_to_playing", '.'),
     ("favorite", 'f'),
@@ -197,7 +198,7 @@ mod tests {
 
     #[test]
     fn a_rebound_action_answers_to_the_new_key_only() {
-        let m = KeyMap::parse("next = e   # my key\nplay_pause = space\nprev = b").unwrap();
+        let m = KeyMap::parse("next = e   # my key\nplay_pause = space\nprev = w").unwrap();
         assert_eq!(
             m.translate('e'),
             Some('n'),
@@ -206,7 +207,7 @@ mod tests {
         assert_eq!(m.translate('n'), None, "the old key no longer responds");
         assert_eq!(m.translate('x'), Some('x'), "other keys are untouched");
         assert_eq!(m.show("n"), "e");
-        assert_eq!(m.show("p"), "b");
+        assert_eq!(m.show("p"), "w");
         assert_eq!(m.show("Enter"), "Enter", "words are never rewritten");
     }
 

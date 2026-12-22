@@ -28,7 +28,10 @@ impl App {
                             let album = it.album.as_ref().map_or("", |(name, _)| name);
                             has(&[&it.name, it.detail.as_deref().unwrap_or(""), album])
                         }
-                        None => self.playlists.get(n).is_none_or(|p| has(&[&p.name])),
+                        None => match self.playlist_at(n) {
+                            Some(p) => has(&[&p.name]),
+                            None => has(&[&Browse::LIBRARY[n].1.title("")]),
+                        },
                     }
             })
             .collect()

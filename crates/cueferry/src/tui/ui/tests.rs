@@ -156,6 +156,7 @@ fn search_results_mark_the_selection() {
                 uri: "spotify:track:1".into(),
                 detail: Some("Art".into()),
                 album: None,
+                artist: None,
                 position: None,
             },
             Item {
@@ -163,6 +164,7 @@ fn search_results_mark_the_selection() {
                 uri: "spotify:track:2".into(),
                 detail: None,
                 album: None,
+                artist: None,
                 position: None,
             },
         ],
@@ -416,9 +418,14 @@ fn library_tab_lists_playlists_with_the_selection_marked() {
         ],
         None,
     );
-    a.selected = 1;
+    a.selected = crate::tui::app::Browse::LIBRARY.len() + 1;
     let s = render(&a, 90, 20);
     assert!(s.contains("mix (3 tracks)"), "{s}");
+    // The lists of yours, with the keys that open them.
+    assert!(
+        s.contains("Liked Songs  S") && s.contains("Your top artists  t"),
+        "{s}"
+    );
     assert!(
         s.lines()
             .find(|l| l.contains("other"))
@@ -465,6 +472,7 @@ fn home_shows_loading_empty_failed_and_ready_states() {
         uri: "spotify:album:1".into(),
         detail: Some("Artist".into()),
         album: None,
+        artist: None,
         position: None,
     }]));
     let ready = render(&r, 100, 20);
@@ -740,6 +748,7 @@ fn a_list_opened_in_home_shows_its_title_and_the_hint() {
         uri: "spotify:album:A1".into(),
         detail: None,
         album: None,
+        artist: None,
         position: None,
     }]));
     let Some(Cmd::OpenBrowse { token, kind, .. }) =
@@ -752,6 +761,7 @@ fn a_list_opened_in_home_shows_its_title_and_the_hint() {
         uri: "spotify:track:1".into(),
         detail: Some("Origa".into()),
         album: None,
+        artist: None,
         position: None,
     }];
     a.on_browse_items(token, kind, "Album A", Ok(rows), None);
@@ -781,6 +791,7 @@ fn a_list_in_the_library_is_drawn_and_tiny_screens_do_not_panic() {
             uri: "spotify:album:1".into(),
             detail: None,
             album: None,
+            artist: None,
             position: None,
         }]),
         None,
@@ -1277,6 +1288,7 @@ fn the_row_of_the_playing_track_is_marked() {
         uri: uri.into(),
         detail: None,
         album: None,
+        artist: None,
         position: None,
     };
     let mut a = app();
@@ -1314,6 +1326,7 @@ fn a_long_list_says_how_much_is_shown_and_that_more_is_coming() {
         uri: "spotify:track:5".into(),
         detail: None,
         album: None,
+        artist: None,
         position: None,
     };
     let source = Source::Browse(Browse::SavedTracks, String::new());
@@ -1349,18 +1362,20 @@ fn a_filter_draws_the_matching_rows_and_says_how_many() {
         None,
     );
     a.handle_key(KeyEvent::from(KeyCode::Char('v')));
-    a.handle_key(KeyEvent::from(KeyCode::Char('w')));
+    for c in "walk".chars() {
+        a.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
     let s = render(&a, 80, 24);
     assert!(
         s.contains("> evening walk") && !s.contains("morning"),
         "{s}"
     );
-    assert!(s.contains("Filter: w▏ (1/2)"), "{s}");
+    assert!(s.contains("Filter: walk▏ (1/7)"), "{s}");
     a.handle_key(KeyEvent::from(KeyCode::Char('q')));
     a.handle_key(KeyEvent::from(KeyCode::Enter));
     let s = render(&a, 80, 24);
     assert!(
-        s.contains("No row matches") && s.contains("Filter: wq (0/2)"),
+        s.contains("No row matches") && s.contains("Filter: walkq (0/7)"),
         "{s}"
     );
 }

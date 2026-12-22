@@ -63,12 +63,15 @@ pub struct SearchItem {
     pub detail: Option<String>,
     /// The album of a track, when the response has it (a search, the history, your top tracks, a playlist).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub album: Option<AlbumRef>,
+    pub album: Option<Named>,
+    /// The first artist of a track or an album, when the response has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artist: Option<Named>,
 }
 
-/// The album a track belongs to.
+/// The name and URI of what a row belongs to (the album or the artist).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AlbumRef {
+pub struct Named {
     pub name: String,
     pub uri: String,
 }
@@ -96,7 +99,9 @@ pub struct PlaylistEntry {
     pub uri: String,
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub album: Option<AlbumRef>,
+    pub album: Option<Named>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artist: Option<Named>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -592,19 +597,24 @@ fn parse_item(kind: SearchKind, v: &Value) -> Option<SearchItem> {
         SearchKind::Playlist => v["owner"]["display_name"].as_str().map(str::to_string),
     };
     // A track says which album it is on (it may be missing, as in the tracks of an album).
-    let album = (kind == SearchKind::Track)
-        .then(|| {
-            Some(AlbumRef {
-                name: v["album"]["name"].as_str()?.to_string(),
-                uri: v["album"]["uri"].as_str()?.to_string(),
-            })
+    let named = |v: &Value| {
+        Some(Named {
+            name: v["name"].as_str()?.to_string(),
+            uri: v["uri"].as_str()?.to_string(),
         })
+    };
+    let album = (kind == SearchKind::Track)
+        .then(|| named(&v["album"]))
+        .flatten();
+    let artist = matches!(kind, SearchKind::Track | SearchKind::Album)
+        .then(|| named(&v["artists"][0]))
         .flatten();
     Some(SearchItem {
         name,
         uri,
         detail,
         album,
+        artist,
     })
 }
 
