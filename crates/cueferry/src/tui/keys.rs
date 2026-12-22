@@ -17,6 +17,8 @@ pub const ACTIONS: &[(&str, char)] = &[
     ("queue_add", 'a'),
     ("open", 'o'),
     ("play_one", 'i'),
+    ("filter", 'v'),
+    ("go_to_playing", '.'),
     ("favorite", 'f'),
     ("favorite_selected", 'F'),
     ("playlist_add", 'c'),
@@ -180,7 +182,7 @@ mod tests {
 
     #[test]
     fn keys_of_the_removed_home_lists_can_be_bound_now() {
-        for k in ['d', 'w', 'v'] {
+        for k in ['d', 'w'] {
             assert!(KeyMap::parse(&format!("next = {k}")).is_ok(), "{k}");
         }
     }

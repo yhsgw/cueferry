@@ -562,9 +562,10 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             render_list(f, area, items, app.selected, empty);
         }
         Tab::Library => {
-            let mut items: Vec<ListItem> = app
-                .playlists
+            let rows = app.visible_rows();
+            let mut items: Vec<ListItem> = rows
                 .iter()
+                .filter_map(|&n| app.playlists.get(n))
                 .map(|p| {
                     let mut s = match p.total_items {
                         Some(n) => t!("tui-playlist-track-count", name = p.name, n = n),
@@ -578,7 +579,8 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                 })
                 .collect();
             push_loading(app, &mut items);
-            render_list(f, area, items, app.selected, ts!("tui-playlists-none"));
+            let empty = no_match(app).unwrap_or(ts!("tui-playlists-none"));
+            render_list(f, area, items, cursor_in(app, &rows), empty);
         }
     }
 }
@@ -600,9 +602,30 @@ fn draw_list_view(f: &mut Frame, app: &App, view: &crate::tui::app::ListView, ar
         Span::styled(ts!("tui-list-hint"), Style::default().fg(Color::DarkGray)),
     ];
     f.render_widget(Paragraph::new(Line::from(spans)), parts[0]);
-    let mut items: Vec<ListItem> = view.items.iter().map(|it| item_row(app, it)).collect();
+    let rows = app.visible_rows();
+    let mut items: Vec<ListItem> = rows
+        .iter()
+        .map(|&n| item_row(app, &view.items[n]))
+        .collect();
     push_loading(app, &mut items);
-    render_list(f, parts[1], items, app.selected, ts!("tui-no-results"));
+    let empty = no_match(app).unwrap_or(ts!("tui-no-results"));
+    render_list(f, parts[1], items, cursor_in(app, &rows), empty);
+}
+
+/// Where the cursor is among the rows that are drawn.
+fn cursor_in(app: &App, rows: &[usize]) -> usize {
+    rows.partition_point(|&n| n < app.selected)
+}
+
+/// What to say when the filter leaves no row.
+fn no_match(app: &App) -> Option<&'static str> {
+    (!app.filter.is_empty()).then(|| {
+        if app.more_here().is_some() {
+            ts!("tui-filter-none-yet")
+        } else {
+            ts!("tui-filter-none")
+        }
+    })
 }
 
 /// While the next page is on its way, say so below the last row (the cursor cannot go there).
@@ -697,6 +720,20 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         return;
     }
     let mut spans: Vec<Span> = Vec::new();
+    // First, so that what is typed is always seen: the filter in use (while it is typed, with a caret), and how many of the rows read so far it leaves.
+    if app.mode == Mode::Filter || !app.filter.is_empty() {
+        let caret = if app.mode == Mode::Filter { "▏" } else { "" };
+        spans.push(Span::styled(
+            t!(
+                "tui-filter-status",
+                text = format!("{}{caret}", app.filter),
+                shown = app.visible_rows().len(),
+                read = app.list_len()
+            ),
+            Style::default().fg(Color::Cyan),
+        ));
+        spans.push(Span::raw("  "));
+    }
     if app.link == Link::Disconnected {
         spans.push(Span::styled(
             ts!("tui-banner-disconnected"),

@@ -79,7 +79,7 @@ pub fn actions(app: &App) -> Vec<Action> {
             same(20, "?", ts!("tui-hint-menu")),
         ),
     ];
-    if app.can_go_back() {
+    if app.can_go_back() || !app.filter.is_empty() {
         v.push(act(
             "Esc",
             ts!("tui-hint-back"),
@@ -117,6 +117,12 @@ pub fn actions(app: &App) -> Vec<Action> {
                 ts!("tui-hint-play-one"),
                 Some(c('i')),
                 same(53, "i", ts!("tui-hint-play-one")),
+            ),
+            act(
+                "v",
+                ts!("tui-hint-filter"),
+                Some(c('v')),
+                same(54, "v", ts!("tui-hint-filter")),
             ),
             act(
                 "o",
@@ -169,6 +175,12 @@ pub fn actions(app: &App) -> Vec<Action> {
                     Some(c('S')),
                     same(52, "S/A/R/H/t", ts!("tui-hint-library-lists")),
                 ),
+                act(
+                    "v",
+                    ts!("tui-hint-filter"),
+                    Some(c('v')),
+                    same(53, "v", ts!("tui-hint-filter")),
+                ),
                 act("A", ts!("tui-opened-saved-albums"), Some(c('A')), None),
                 act("R", ts!("tui-opened-followed-artists"), Some(c('R')), None),
                 act("H", ts!("tui-opened-recent"), Some(c('H')), None),
@@ -186,6 +198,9 @@ pub fn actions(app: &App) -> Vec<Action> {
                 ),
             ]),
         }
+    }
+    if app.list_open() || app.tab == Tab::Search {
+        v.push(act(".", ts!("tui-hint-go-to-playing"), Some(c('.')), None));
     }
     v.extend([
         act("f", ts!("tui-hint-favorite"), Some(c('f')), None),
@@ -267,6 +282,13 @@ pub fn mode_hints(app: &App) -> Vec<(&'static str, &'static str)> {
             ("Enter", ts!("tui-hint-confirm")),
             select,
             ("1~9", ts!("tui-hint-quick")),
+        ],
+        Mode::Filter => vec![
+            quit,
+            ("Esc", ts!("tui-hint-clear")),
+            ("Enter", ts!("tui-hint-confirm")),
+            select,
+            ("Ctrl-U", ts!("tui-hint-clear")),
         ],
         // The same table feeds the launcher, so the two cannot disagree.
         Mode::Normal => hint_row(app),
@@ -439,6 +461,7 @@ mod tests {
             (Mode::Menu, vec!["Enter", "Esc", "↑↓", "Ctrl-n/p", "Ctrl-C"]),
             (Mode::Pick, vec!["Enter", "Esc", "↑↓", "j/k", "Ctrl-C"]),
             (Mode::Language, vec!["Enter", "Esc", "↑↓", "1~9", "Ctrl-C"]),
+            (Mode::Filter, vec!["Enter", "Esc", "↑↓", "Ctrl-U", "Ctrl-C"]),
         ] {
             let got = keys(mode);
             for k in want {
@@ -446,7 +469,13 @@ mod tests {
             }
         }
         // Ctrl-C leads the row, so a narrow screen keeps it.
-        for mode in [Mode::Input, Mode::Menu, Mode::Pick, Mode::Language] {
+        for mode in [
+            Mode::Input,
+            Mode::Menu,
+            Mode::Pick,
+            Mode::Language,
+            Mode::Filter,
+        ] {
             let mut a = app_on(Tab::Search);
             a.mode = mode;
             assert_eq!(mode_hints(&a)[0].0, "Ctrl-C", "{mode:?}");

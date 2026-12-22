@@ -79,7 +79,11 @@ impl App {
         let (now, token) = (self.now_ms, self.more_token + 1);
         let (cursor, len) = match &self.picker {
             Some(p) if self.mode == Mode::Pick => (p.selected, self.pick_candidates().len()),
-            _ => (self.selected, self.list_len()),
+            // With a filter, near the end of the rows that are drawn.
+            _ => {
+                let rows = self.visible_rows();
+                (rows.partition_point(|&n| n < self.selected), rows.len())
+            }
         };
         let more = self.more_here_mut()?;
         let ahead = match more.source {
@@ -156,6 +160,8 @@ impl App {
                 self.message = Some(Message::error(t!("tui-error", e = e)));
             }
         }
+        drop(lists);
+        self.settle_cursor();
     }
 
     /// Receive the first page of the playlists. They are fetched again each time the Library or the picker opens; if the
@@ -175,6 +181,7 @@ impl App {
         // Adjust only the cursor of the tab being shown (do not move the cursor of another tab).
         if self.tab == Tab::Library && !self.list_open() {
             self.selected = self.selected.min(self.playlists.len().saturating_sub(1));
+            self.settle_cursor();
         }
     }
 }

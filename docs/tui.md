@@ -149,6 +149,13 @@ A playlist, an album, an artist's albums, saved albums, your top artists, and so
 - `a` queues a track, `o` opens an album, artist, or playlist.
 - The track that is playing is marked with `▶` (`⏸` when paused), here, on Home and in the search results.
 
+### Find a row
+
+- `v` filters an opened list, or the playlists in the Library: type, and only the rows that have every word you typed (in the title, the artist or the album) stay. `Enter` keeps the filter and gives the keys back; `Esc` shows every row again, with the cursor on the same row. Opening or closing a list, or going to another tab, also ends it.
+- The filter looks at the rows that were read so far (the numbers after it are the rows shown and the rows read). `↓` or `j` on the last one reads more of a long list.
+- `Enter` on a filtered track still goes on with the whole list, not only with the rows shown.
+- `.` moves the cursor to the track that is playing, if it is in the opened list or the search results; press it again for the next place it is in.
+
 ### Long lists
 
 A list is read 50 rows at a time (10 for a search). When the cursor comes near the last row, the next rows are read and added below it.

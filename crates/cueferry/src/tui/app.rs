@@ -9,6 +9,7 @@ use cueferry_i18n::{t, ts};
 use cueferry_proto::uri::{valid_context_uri, valid_playable_uri, valid_track_uri};
 use serde_json::Value;
 
+mod find;
 mod key_handlers;
 mod paging;
 
@@ -139,6 +140,8 @@ pub enum Mode {
     Menu,
     /// Choosing the display language (`L`).
     Language,
+    /// Typing the text that filters the list on screen (`v`).
+    Filter,
 }
 
 /// One row of the launcher: the key shown, the description, and the key it presses.
@@ -376,6 +379,8 @@ pub struct App {
     stacks: [Stack; 3],
     /// The tab the latest opened list was asked for (the answer is shown there even if the user has moved on).
     open_tab: Tab,
+    /// Only the rows of the list on screen that have this text are drawn (`app/find.rs`). It ends with that list.
+    pub filter: String,
     /// The album or playlist being opened (`ListView::uri`).
     opening: Option<String>,
     pub selected: usize,
@@ -465,6 +470,7 @@ impl App {
             stacks: Default::default(),
             open_tab: Tab::Search,
             opening: None,
+            filter: String::new(),
             selected: 0,
             last_search_id: 0,
             search_pending: false,
@@ -714,6 +720,7 @@ impl App {
         });
         st.top_cursor = 0;
         if shown {
+            self.end_filter();
             self.selected = 0;
         }
     }
@@ -736,6 +743,7 @@ impl App {
         };
         let st = &mut self.stacks[i];
         if let Some(level) = st.levels.pop() {
+            self.end_filter();
             self.selected = level.parent_cursor;
             self.selected = self.selected.min(self.list_len().saturating_sub(1));
         }
@@ -782,6 +790,7 @@ impl App {
         if t == self.tab {
             return;
         }
+        self.end_filter();
         // The tabs that can hold lists remember their cursor (of the list, or of their own content). The queue and
         // the devices follow live state, so they start at the top.
         if let Some(i) = stack_index(self.tab) {
@@ -834,8 +843,7 @@ impl App {
                 .get(self.selected)
                 .map(|t| (t.uri.clone(), t.title()));
         }
-        self.shown_items()?
-            .get(self.selected)
+        self.selected_item()
             .map(|i| (i.uri.clone(), i.name.clone()))
     }
 
@@ -941,6 +949,9 @@ impl App {
         let on_items = self.shown_items().is_some();
         let selected = self.selected_item();
         match key {
+            "v" => self.can_filter(),
+            "." => self.view.track.is_some(),
+            "Enter" | "P" | "o" if self.row_hidden() => false,
             "O" => self
                 .view
                 .track
@@ -999,6 +1010,7 @@ impl App {
         // The new results are what the Search tab shows now; lists opened from the older ones are closed.
         self.stacks[0] = Stack::default();
         if self.tab == Tab::Search {
+            self.end_filter();
             self.selected = 0;
         }
         // An empty answer is said in the list area (`SearchState::Empty`), not twice.
@@ -1167,8 +1179,14 @@ impl App {
         self.edited_ms = Some(self.now_ms);
     }
 
-    /// A paste (bracketed paste) into the search field. Line breaks become spaces; outside the field it is ignored.
+    /// A paste (bracketed paste) into the search field or the filter. Line breaks become spaces; elsewhere it is ignored.
     pub fn on_paste(&mut self, text: &str) {
+        if self.mode == Mode::Filter {
+            self.filter
+                .extend(text.chars().map(|c| if c.is_control() { ' ' } else { c }));
+            self.settle_cursor();
+            return;
+        }
         if self.mode != Mode::Input {
             return;
         }
@@ -1231,7 +1249,7 @@ impl App {
         cmd
     }
 
-    fn list_len(&self) -> usize {
+    pub fn list_len(&self) -> usize {
         if let Some(v) = self.list_view() {
             return v.items.len();
         }
@@ -1245,6 +1263,9 @@ impl App {
     }
 
     fn selected_item(&self) -> Option<&Item> {
+        if self.row_hidden() {
+            return None;
+        }
         self.shown_items()?.get(self.selected)
     }
 
@@ -1255,6 +1276,7 @@ impl App {
 
     /// Go to a tab. Pressing the key of the tab you are on shows its own content again (its open lists are closed).
     fn goto(&mut self, t: Tab) -> Option<Cmd> {
+        self.end_filter();
         if t == self.tab {
             if !self.search_pending {
                 self.last_search_id += 1;
