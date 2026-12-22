@@ -119,6 +119,8 @@ In these lists, `o` opens an album or an artist, and `Enter` plays.
 
 Playlists: `Enter` opens a playlist, and `P` plays it.
 
+Inside an opened playlist, `Enter` plays the selected track only, and `P` plays from the selected track to the end of the list. An opened playlist shows its first 50 tracks, so that is also how far `P` can go. See [Play a whole list](#play-a-whole-list).
+
 > [!WARNING]
 > **Someone else's playlist (one you follow) cannot be read, because of a Spotify restriction.** It is marked `[play only]`, and `Enter` plays it without opening it (`cueferry playlist list` says "content unavailable").
 
