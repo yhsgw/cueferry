@@ -9,7 +9,7 @@ pub mod keys;
 pub mod message;
 pub mod ui;
 
-use app::{App, Browse, Cmd, Device, Item, Link, More, Next, Playlist, Rows, Source};
+use app::{App, Browse, Cmd, Device, Found, Item, Link, More, Next, Playlist, Rows, Source};
 use crossterm::event::{Event, EventStream, KeyEventKind};
 use cueferry_i18n::{t, ts};
 use cueferry_proto::client::{Client, Subscriber};
@@ -27,7 +27,7 @@ enum Msg {
     State(Value),
     Link(bool),
     Done(Result<String, String>),
-    Search(u64, Result<Vec<Item>, String>, Option<More>),
+    Search(u64, Result<Vec<Found>, String>),
     Playlists(Result<Vec<Playlist>, String>, Option<More>),
     PlaylistItems(u64, String, Result<Vec<Item>, String>, Option<More>),
     /// The next page of a list: its token, the rows, and what is left.
@@ -184,12 +184,8 @@ fn next_page(source: &Source, from: &Next, v: &Value) -> Option<More> {
     Some(More::new(source.clone(), next, total))
 }
 
-/// Fetch one page of a list, and tell what is left after it (a read).
-async fn fetch_page(
-    socket: &Path,
-    source: &Source,
-    from: &Next,
-) -> Result<(Value, Option<More>), String> {
+/// The request for one page of a list.
+fn page_request(source: &Source, from: &Next) -> (&'static str, Value) {
     let (method, mut params) = match source {
         Source::Search { query, kind } => (
             "search",
@@ -211,10 +207,43 @@ async fn fetch_page(
         ),
     };
     match from {
+        // One request finds every kind; the later pages are for the kind on screen.
+        Next::Offset(0) if matches!(source, Source::Search { .. }) => params["all"] = json!(true),
         Next::Offset(0) => {}
         Next::Offset(n) => params["offset"] = json!(n),
         Next::After(id) => params["after"] = json!(id),
     }
+    (method, params)
+}
+
+/// What a search for `kind` found, kind by kind. The others are there unless `cueferryd` is an older one.
+fn search_kinds_of(query: &str, kind: app::Kind, v: &Value) -> Vec<Found> {
+    let rows_of = |k: app::Kind| match k == kind {
+        true => &v["items"],
+        false => &v["others"][k.as_str()],
+    };
+    app::Kind::ALL
+        .into_iter()
+        .filter(|&k| rows_of(k).is_array())
+        .map(|k| {
+            let source = Source::Search {
+                query: query.to_string(),
+                kind: k,
+            };
+            let page = json!({"items": rows_of(k)});
+            let more = next_page(&source, &Next::Offset(0), &page);
+            (k, items_of(&page), more)
+        })
+        .collect()
+}
+
+/// Fetch one page of a list, and tell what is left after it (a read).
+async fn fetch_page(
+    socket: &Path,
+    source: &Source,
+    from: &Next,
+) -> Result<(Value, Option<More>), String> {
+    let (method, params) = page_request(source, from);
     let v = Client::new(socket.to_path_buf())
         .read(method, params)
         .await
@@ -423,10 +452,12 @@ fn dispatch(
             cueferry_i18n::set_process_lang(next);
         }
         Cmd::Search { id, query, kind } => {
-            let source = Source::Search { query, kind };
+            let source = Source::Search {
+                query: query.clone(),
+                kind,
+            };
             spawn_page(socket, source, Next::Offset(0), tx.clone(), move |r| {
-                let (r, more) = first_page(r, items_of);
-                Msg::Search(id, r, more)
+                Msg::Search(id, r.map(|(v, _)| search_kinds_of(&query, kind, &v)))
             });
         }
         Cmd::LoadPlaylists => {
@@ -760,8 +791,12 @@ pub async fn run(socket: &Path) -> i32 {
                 Msg::Diagnosis(b) => app.on_diagnosis(b),
                 Msg::Cover(c) => app.on_cover(c),
                 Msg::Liked(uri, saved) => app.on_liked(&uri, saved),
-                Msg::Search(id, Ok(items), more) => app.on_search_result(id, items, more),
-                Msg::Search(id, Err(e), _) => app.on_search_error(id, e),
+                Msg::Search(id, Ok(found)) => {
+                    if let Some(cmd) = app.on_search_kinds(id, found) {
+                        dispatch(&mut app, cmd, socket, &tx, &cmd_tx);
+                    }
+                }
+                Msg::Search(id, Err(e)) => app.on_search_error(id, e),
             },
             _ = tick.tick() => {}
         }
@@ -989,5 +1024,35 @@ mod page_tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn the_first_search_asks_for_every_kind_and_the_next_pages_for_one() {
+        let kind = app::Kind::Album;
+        let source = Source::Search {
+            query: "x".into(),
+            kind,
+        };
+        let (method, params) = page_request(&source, &Next::Offset(0));
+        assert_eq!((method, &params["all"]), ("search", &json!(true)));
+        let (_, params) = page_request(&source, &Next::Offset(10));
+        assert_eq!((params.get("all"), &params["offset"]), (None, &json!(10)));
+
+        let row = json!([{"name": "n", "uri": "spotify:track:1"}]);
+        let v = json!({"kind": "album", "items": row,
+                       "others": {"track": row, "playlist": []}});
+        let got: Vec<_> = search_kinds_of("x", kind, &v)
+            .into_iter()
+            .map(|(k, items, more)| (k, items.len(), more.map(|m| m.next().clone())))
+            .collect();
+        let next = Some(Next::Offset(10));
+        assert_eq!(
+            got,
+            [
+                (app::Kind::Track, 1, next.clone()),
+                (app::Kind::Album, 1, next),
+                (app::Kind::Playlist, 0, None),
+            ]
+        );
     }
 }

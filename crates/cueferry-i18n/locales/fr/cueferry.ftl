@@ -335,6 +335,7 @@ daemon-arg-id-required = id est obligatoire
 daemon-arg-uris-required = uris est obligatoire (un tableau)
 daemon-arg-uris-strings = uris doit être un tableau de chaînes
 daemon-arg-min-integer = { $key } doit être un entier supérieur ou égal à 0
+daemon-arg-boolean = { $key } doit être true ou false
 daemon-arg-string = { $key } doit être une chaîne
 daemon-arg-kind = kind invalide
 daemon-no-login = La connexion n'est pas configurée

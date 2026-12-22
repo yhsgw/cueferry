@@ -335,3 +335,56 @@ async fn failed_login_reports_a_fixed_message_without_server_text() {
     assert!(!msg.contains("SECRET-DESC-TEXT"), "{msg}");
     assert!(msg.contains("invalid_client"), "{msg}");
 }
+
+#[tokio::test]
+async fn one_request_can_search_every_kind() {
+    let server = MockServer::start().await;
+    let row = |kind: &str| json!({"items": [{"name": kind, "uri": format!("spotify:{kind}:1")}]});
+    Mock::given(method("GET"))
+        .and(path("/search"))
+        // `artists` is missing from the answer.
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "tracks": row("track"), "albums": row("album"), "playlists": {"items": [null]}
+        })))
+        .mount(&server)
+        .await;
+    let d = start(&server, true).await;
+    let mut c = Client::new(d.path.clone());
+    let v = c
+        .read(
+            "search",
+            json!({"q": "x", "kind": "album", "limit": 10, "all": true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (&v["kind"], &v["items"][0]["name"]),
+        (&json!("album"), &json!("album"))
+    );
+    assert_eq!(v["others"]["track"][0]["name"], "track");
+    assert_eq!(v["others"]["playlist"], json!([]));
+    assert!(v["others"].get("artist").is_none() && v["others"].get("album").is_none());
+    // Without it, only the kind that was asked for.
+    let v = c.read("search", json!({"q": "x"})).await.unwrap();
+    assert!(v.get("others").is_none());
+    let types: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| {
+            r.url
+                .query_pairs()
+                .find(|(k, _)| k == "type")
+                .unwrap()
+                .1
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(types, ["album,track,artist,playlist", "track"]);
+    let e = c
+        .read("search", json!({"q": "x", "all": "yes"}))
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(e), ErrorCode::BadRequest);
+}

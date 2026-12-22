@@ -335,6 +335,7 @@ daemon-arg-id-required = id es obligatorio
 daemon-arg-uris-required = uris es obligatorio (una matriz)
 daemon-arg-uris-strings = uris debe ser una matriz de cadenas
 daemon-arg-min-integer = { $key } debe ser un entero mayor o igual que 0
+daemon-arg-boolean = { $key } debe ser true o false
 daemon-arg-string = { $key } debe ser una cadena
 daemon-arg-kind = kind no válido
 daemon-no-login = El inicio de sesión no está configurado

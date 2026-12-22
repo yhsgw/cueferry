@@ -325,12 +325,37 @@ impl<S: TokenStore + Send + Sync + 'static> Handler for DaemonHandler<S> {
                 let kind = parse_kind(p)?;
                 let limit = u32_param(p, "limit", 5)?;
                 let offset = u32_param(p, "offset", 0)?;
-                let items = self
+                let all = match p.get("all") {
+                    None => false,
+                    Some(v) => v
+                        .as_bool()
+                        .ok_or_else(|| bad(&t!("daemon-arg-boolean", key = "all")))?,
+                };
+                if !all {
+                    let items = self
+                        .api()?
+                        .search(q, kind, limit, offset)
+                        .await
+                        .map_err(map_api_error)?;
+                    return Ok(json!({"kind": kind, "items": items}));
+                }
+                // Every kind for the price of one request: the one asked for as always, and the rest beside it.
+                let mut kinds = vec![kind];
+                kinds.extend(SearchKind::ALL.into_iter().filter(|k| *k != kind));
+                let found = self
                     .api()?
-                    .search(q, kind, limit, offset)
+                    .search_kinds(q, &kinds, limit, offset)
                     .await
                     .map_err(map_api_error)?;
-                Ok(json!({"kind": kind, "items": items}))
+                let (mut items, mut others) = (json!([]), json!({}));
+                for (k, rows) in found {
+                    if k == kind {
+                        items = json!(rows);
+                    } else {
+                        others[k.as_str()] = json!(rows);
+                    }
+                }
+                Ok(json!({"kind": kind, "items": items, "others": others}))
             }
             "queue.add" => {
                 let uri = str_param(p, "uri")?;

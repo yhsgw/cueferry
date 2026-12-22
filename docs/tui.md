@@ -103,7 +103,7 @@ You can hold a volume or seek key: the presses that wait for an answer are sent 
 - **Search runs automatically 0.4 seconds after you stop typing.** `Enter` confirms; `↑` / `↓` select results while typing.
 - `←` / `→`, `Home` / `End`, `Backspace` and `Delete` edit at the caret. `Ctrl-U` clears.
 - A paste goes in as one line (the search starts when you stop typing).
-- `[` `]` (`Tab` while typing) switch between tracks, albums, artists, and playlists, searching again with the same terms.
+- `[` `]` (`Tab` while typing) switch between tracks, albums, artists, and playlists. One search finds all four, so the switch is immediate, and each keeps its own cursor and the rows you read on.
 - When there is nothing to list, the tab says whether it is searching, found nothing for the term, or failed (`Enter` tries again).
 
 ## Queue
