@@ -12,7 +12,7 @@
 use crate::auth::{TokenError, TokenManager};
 use crate::store::TokenStore;
 use cueferry_i18n::{t, ts};
-use cueferry_proto::uri::{valid_context_uri, valid_playable_uri, valid_track_uri};
+use cueferry_proto::uri::{valid_context_uri, valid_list_uri, valid_playable_uri, valid_track_uri};
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::Arc;
@@ -162,6 +162,34 @@ pub enum ApiError {
     TokenUnavailable(String),
     /// The token store (keyring) is unavailable. Not a network problem; retrying will not help.
     TokenStoreUnavailable,
+}
+
+impl ApiError {
+    /// Spotify answered a call and refused it for what it asked: it did not run.
+    pub fn refused(&self) -> bool {
+        match self {
+            Self::Forbidden(_) | Self::NotFound => true,
+            // 408: the server gave up waiting, which says nothing about what it did.
+            Self::Rejected { status, .. } => (400..500).contains(status) && *status != 408,
+            _ => false,
+        }
+    }
+
+    /// The call certainly did not run (refused, or never sent). `Server` and `OutcomeUnknown` may have run.
+    pub fn did_not_run(&self) -> bool {
+        self.refused()
+            || matches!(
+                self,
+                Self::NoActiveDevice
+                    | Self::RateLimited { .. }
+                    | Self::Network(_)
+                    | Self::NeedsLogin
+                    | Self::Unauthorized
+                    | Self::TokenUnavailable(_)
+                    | Self::TokenStoreUnavailable
+                    | Self::InvalidInput
+            )
+    }
 }
 
 impl std::fmt::Display for ApiError {

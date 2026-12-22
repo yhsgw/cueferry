@@ -105,11 +105,24 @@ fn items_in(rows: &Value) -> Vec<Item> {
                             (Some(n), Some(u)) => Some((n.to_string(), u.to_string())),
                             _ => None,
                         },
+                        position: i["position"].as_u64().and_then(|n| n.try_into().ok()),
                     })
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The parameters of `playback.play_tracks`. An older `cueferryd` reads only `uris`, and plays those.
+fn play_tracks_params(uris: &[String], from: Option<app::ListStart>) -> Value {
+    let mut p = json!({"uris": uris});
+    if let Some(from) = from {
+        p["context"] = json!(from.list);
+        if let Some(n) = from.position {
+            p["position"] = json!(n);
+        }
+    }
+    p
 }
 
 /// The rows of a `playlist.list` answer.
@@ -603,9 +616,9 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
                 continue;
             }
             Cmd::QueueAdd(uri) => ("queue.add", json!({"uri": uri}), ts!("tui-queue-added")),
-            Cmd::PlayTracks(uris) => (
+            Cmd::PlayTracks(uris, from) => (
                 "playback.play_tracks",
-                json!({"uris": uris}),
+                play_tracks_params(&uris, from),
                 ts!("tui-playing-from-here"),
             ),
         };
@@ -781,6 +794,29 @@ mod tests {
     use super::*;
     use cueferry_i18n::Lang;
     use std::cell::RefCell;
+
+    #[test]
+    fn play_tracks_carries_the_list_and_the_row_only_when_there_is_one() {
+        let uris = ["spotify:track:a".to_string()];
+        let from = |position| {
+            let list = "spotify:album:A".to_string();
+            Some(app::ListStart { list, position })
+        };
+        assert_eq!(play_tracks_params(&uris, None), json!({"uris": uris}));
+        assert_eq!(
+            play_tracks_params(&uris, from(None)),
+            json!({"uris": uris, "context": "spotify:album:A"})
+        );
+        assert_eq!(play_tracks_params(&uris, from(Some(4)))["position"], 4);
+    }
+
+    #[test]
+    fn a_playlist_row_keeps_its_position() {
+        let v = json!({"items": [{"name": "x", "uri": "spotify:track:a", "position": 7},
+                                  {"name": "y", "uri": "spotify:track:b"}]});
+        let at: Vec<_> = items_of(&v).iter().map(|i| i.position).collect();
+        assert_eq!(at, [Some(7), None]);
+    }
 
     #[test]
     fn language_switch_message_is_in_the_new_language_and_reports_the_save() {

@@ -16,6 +16,7 @@ pub const ACTIONS: &[(&str, char)] = &[
     ("search", '/'),
     ("queue_add", 'a'),
     ("open", 'o'),
+    ("play_one", 'i'),
     ("favorite", 'f'),
     ("favorite_selected", 'F'),
     ("playlist_add", 'c'),

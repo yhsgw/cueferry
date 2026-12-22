@@ -29,6 +29,12 @@ pub fn valid_context_uri(uri: &str) -> bool {
     )
 }
 
+/// `spotify:album|playlist:<id>`: the contexts Spotify can start at a given row.
+pub fn valid_list_uri(uri: &str) -> bool {
+    valid_context_uri(uri)
+        && (uri.starts_with("spotify:album:") || uri.starts_with("spotify:playlist:"))
+}
+
 /// An album cover on Spotify's image CDN: exactly `https://i.scdn.co/image/<id>` (the id is letters and digits).
 /// Nothing else is ever fetched for a cover, so a URL from a track's data cannot make the daemon visit another host.
 pub fn valid_cover_url(url: &str) -> bool {

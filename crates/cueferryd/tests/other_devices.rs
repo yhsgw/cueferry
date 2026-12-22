@@ -729,8 +729,57 @@ async fn a_list_goes_to_another_device_in_one_request_in_order() {
     assert_eq!(hits(&server, "POST", "/me/player/queue").await, 0);
 }
 
+/// The `device_id` and the body of every play the fake Spotify received.
+async fn plays(server: &MockServer) -> Vec<(String, Value)> {
+    let all = server.received_requests().await.unwrap();
+    all.iter()
+        .filter(|r| r.method.as_str() == "PUT" && r.url.path() == "/me/player/play")
+        .map(|r| {
+            let id = r.url.query_pairs().find(|(k, _)| k == "device_id");
+            (
+                id.map(|(_, v)| v.into_owned()).unwrap_or_default(),
+                serde_json::from_slice(&r.body).unwrap(),
+            )
+        })
+        .collect()
+}
+
 #[tokio::test]
-async fn a_list_stays_on_soloist_when_it_is_active_and_spends_no_web_api_request() {
+async fn a_list_starts_at_its_row_on_the_device_that_was_found_playing() {
+    let server = MockServer::start().await;
+    mount_player(&server, Some(echo_player())).await;
+    // The list itself is refused (it is gone, for example): its tracks are sent to the same device, once.
+    Mock::given(method("PUT"))
+        .and(path("/me/player/play"))
+        .and(body_json(json!({"uris": ["spotify:track:a1"]})))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/me/player/play"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let env = start(&server, false, 0).await;
+    Client::new(env.path.clone())
+        .mutate(
+            "playback.play_tracks",
+            json!({"uris": ["spotify:track:a1"], "context": "spotify:album:AL"}),
+        )
+        .await
+        .unwrap();
+    let to = |body: Value| ("d1".to_string(), body);
+    assert_eq!(
+        plays(&server).await,
+        [
+            to(json!({"context_uri": "spotify:album:AL", "offset": {"uri": "spotify:track:a1"}})),
+            to(json!({"uris": ["spotify:track:a1"]})),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_list_stays_on_soloist_when_it_is_active_and_never_goes_to_another_device() {
     let server = MockServer::start().await;
     mount_player(&server, Some(echo_player())).await;
     let env = start(&server, true, 0).await;
@@ -743,11 +792,7 @@ async fn a_list_stays_on_soloist_when_it_is_active_and_spends_no_web_api_request
         .await
         .unwrap_err();
     assert_eq!(code_of(e), ErrorCode::Unavailable);
-    let all = server.received_requests().await.unwrap();
-    assert!(
-        all.iter().all(|r| !r.url.path().starts_with("/me/player")),
-        "{all:?}"
-    );
+    assert!(plays(&server).await.is_empty());
 }
 
 #[tokio::test]

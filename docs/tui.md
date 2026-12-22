@@ -127,11 +127,11 @@ You can hold a volume or seek key: the presses that wait for an answer are sent 
 | `H` | your recently played tracks (a track played several times in a row is listed once) |
 | `t` | your top artists (the last six months; one request each time you press it) |
 
-In these lists, `o` opens an album or an artist, and `Enter` plays.
+In these lists, `o` opens an album or an artist. `Enter` plays an album or an artist, and on a track it plays on from there.
 
 Playlists: `Enter` opens a playlist, and `P` plays it.
 
-Inside an opened playlist, `Enter` plays the selected track only, and `P` plays from the selected track to the end of the list. `P` plays at most 50 tracks, and only those that were read so far (see [Long lists](#long-lists)). See [Play a whole list](#play-a-whole-list).
+Inside an opened playlist, `Enter` plays from the selected track on, and `i` plays only that track. See [Play a whole list](#play-a-whole-list).
 
 > [!WARNING]
 > **Someone else's playlist (one you follow) cannot be read, because of a Spotify restriction.** It is marked `[play only]`, and `Enter` plays it without opening it (`cueferry playlist list` says "content unavailable").
@@ -145,7 +145,8 @@ A playlist, an album, an artist's albums, saved albums, your top artists, and so
 - The title is shown above the rows.
 - `Esc` (or `q`) closes the list, one step at a time if you opened lists inside lists, putting the cursor back.
 - Each tab keeps its lists when you leave it and come back. Pressing the key of the tab you are on (`4` on Library) closes them.
-- `Enter` plays a row, `a` queues a track, `o` opens an album, artist, or playlist.
+- `Enter` on a track plays it and goes on with the rest of the list; `i` plays only that track. `Enter` on an album, artist, or playlist plays it.
+- `a` queues a track, `o` opens an album, artist, or playlist.
 - The track that is playing is marked with `▶` (`⏸` when paused), here, on Home and in the search results.
 
 ### Long lists
@@ -160,16 +161,18 @@ A list is read 50 rows at a time (10 for a search). When the cursor comes near t
 
 | Key | Action |
 |---|---|
-| `Enter` | plays (albums, artists, and playlists play as a context) |
+| `Enter` | plays: one track, or a whole album, artist, or playlist |
+| `P` | plays from the selected track through the results below it |
 | `a` | adds to the queue (tracks only) |
 | `o` | opens a playlist, an album (its tracks), an artist (its albums), or, on a track, the album it is on; open an album from the artist's list with `o` again |
 
 ### Play a whole list
 
-`P` in an opened list or in the search results plays from the selected row to the end (up to 50 tracks; rows that are not tracks are skipped).
+`Enter` on a track in an opened list plays from there to the end (`P` does the same). In the search results, that is `P`.
 
-- **When this PC (Soloist) is the target**, Soloist can start only one URI. The first track plays and the rest are added to the queue in order. Tracks already in the queue play before them, and a failure partway says how far it got.
-- **On another device**, the whole list is sent in one request.
+- **A playlist or an album** plays to its end, also past the rows that were read so far. With shuffle on, the selected track plays first and the rest are shuffled by Spotify.
+- **Any other list** (Liked Songs, the history, the search results) plays up to 50 tracks, only from the rows that were read so far (see [Long lists](#long-lists)). Rows that are not tracks are skipped.
+- **When this PC (Soloist) is the target** and Spotify does not accept the request for it, the first track plays and the rest are added to the queue in order, up to 50 tracks. Tracks already in the queue play before them, and a failure partway says how far it got.
 
 ## Favorites and adding to playlists
 

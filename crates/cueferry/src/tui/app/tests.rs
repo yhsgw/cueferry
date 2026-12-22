@@ -37,12 +37,14 @@ fn items() -> Vec<Item> {
             uri: "spotify:track:1".into(),
             detail: Some("Origa".into()),
             album: None,
+            position: None,
         },
         Item {
             name: "an album".into(),
             uri: "spotify:album:9".into(),
             detail: None,
             album: None,
+            position: None,
         },
     ]
 }
@@ -688,10 +690,13 @@ fn opened_playlist_items_are_shown_in_the_library_so_play_and_queue_keys_work() 
         a.handle_key(key('a')),
         Some(Cmd::QueueAdd("spotify:track:1".into()))
     );
-    // Inside the list, Enter plays the row instead of opening a playlist.
+    // Inside the list, Enter plays on from the row instead of opening a playlist.
     assert_eq!(
         a.handle_key(code(KeyCode::Enter)),
-        Some(Cmd::Play(Some("spotify:track:1".into())))
+        Some(Cmd::PlayTracks(
+            vec!["spotify:track:1".into()],
+            from("spotify:playlist:p1", None)
+        ))
     );
 }
 
@@ -1076,12 +1081,14 @@ fn playlists_in_results_play_with_enter_and_open_with_o() {
                 uri: "spotify:playlist:abc".into(),
                 detail: None,
                 album: None,
+                position: None,
             },
             Item {
                 name: "rise".into(),
                 uri: "spotify:track:1".into(),
                 detail: None,
                 album: None,
+                position: None,
             },
         ],
         None,
@@ -1122,18 +1129,21 @@ fn o_opens_an_album_or_an_artist_from_the_results() {
                 uri: "spotify:album:9".into(),
                 detail: Some("X".into()),
                 album: None,
+                position: None,
             },
             Item {
                 name: "an artist".into(),
                 uri: "spotify:artist:7".into(),
                 detail: None,
                 album: None,
+                position: None,
             },
             Item {
                 name: "rise".into(),
                 uri: "spotify:track:1".into(),
                 detail: None,
                 album: None,
+                position: None,
             },
         ],
         None,
@@ -1179,6 +1189,7 @@ fn opened_browse_items_are_shown_over_the_results_and_a_stale_answer_is_dropped(
         uri: "spotify:track:11".into(),
         detail: None,
         album: None,
+        position: None,
     }];
     a.on_browse_items(token, Browse::Album, "an album", Ok(tracks.clone()), None);
     assert_eq!(a.shown_items().unwrap(), tracks.as_slice());
@@ -1241,6 +1252,7 @@ fn library_keys_open_saved_albums_followed_artists_and_history() {
         uri: "spotify:album:1".into(),
         detail: None,
         album: None,
+        position: None,
     }];
     a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums.clone()), None);
     assert_eq!(a.tab, Tab::Library);
@@ -1256,6 +1268,7 @@ fn opened_from_library(a: &mut App) {
         uri: "spotify:album:1".into(),
         detail: None,
         album: None,
+        position: None,
     }];
     a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums), None);
     assert_eq!(
@@ -1346,6 +1359,7 @@ fn searched_then_opened_album(a: &mut App) -> Vec<Item> {
         uri: "spotify:track:11".into(),
         detail: None,
         album: None,
+        position: None,
     }];
     a.on_browse_items(token, Browse::Album, "an album", Ok(tracks), None);
     before
@@ -1387,6 +1401,7 @@ fn opening_in_steps_goes_back_in_steps() {
         uri: "spotify:artist:7".into(),
         detail: None,
         album: None,
+        position: None,
     }];
     let step = |a: &mut App, rows: Vec<Item>| {
         a.handle_key(key('o'));
@@ -1398,6 +1413,7 @@ fn opening_in_steps_goes_back_in_steps() {
         uri: "spotify:artist:8".into(),
         detail: None,
         album: None,
+        position: None,
     }];
     let third = items();
     step(&mut a, second.clone());
@@ -2037,12 +2053,14 @@ fn albums() -> Vec<Item> {
             uri: "spotify:album:A1".into(),
             detail: Some("Origa".into()),
             album: None,
+            position: None,
         },
         Item {
             name: "Album Two".into(),
             uri: "spotify:album:A2".into(),
             detail: None,
             album: None,
+            position: None,
         },
     ]
 }
@@ -2384,8 +2402,11 @@ fn the_menu_in_a_list_offers_the_list_actions_not_the_tab_root_ones() {
     opened_from_library(&mut a);
     let keys: Vec<&str> = a.menu_entries().iter().map(|m| m.key).collect();
     assert!(keys.contains(&"a") && keys.contains(&"o") && keys.contains(&"Esc"));
-    // P is "play from here" in a list; the Library root keys (A/R/H) are not offered.
-    assert!(keys.contains(&"P") && !keys.contains(&"H"), "{keys:?}");
+    // Enter is "play from here" in a list, so P has no row of its own; the Library root keys (A/R/H) are not offered.
+    assert!(
+        keys.contains(&"i") && !keys.contains(&"P") && !keys.contains(&"H"),
+        "{keys:?}"
+    );
 }
 
 #[test]
@@ -2436,12 +2457,14 @@ fn track_with_album() -> Vec<Item> {
             uri: "spotify:track:1".into(),
             detail: None,
             album: Some(("Al7".into(), "spotify:album:A7".into())),
+            position: None,
         },
         Item {
             name: "bare".into(),
             uri: "spotify:track:2".into(),
             detail: None,
             album: None,
+            position: None,
         },
     ]
 }
@@ -2533,6 +2556,7 @@ fn three_tracks() -> Vec<Item> {
             uri: format!("spotify:track:T{n}"),
             detail: None,
             album: None,
+            position: None,
         })
         .collect()
 }
@@ -2545,10 +2569,10 @@ fn p_in_a_list_plays_from_the_selected_row_to_the_end() {
     a.handle_key(key('j'));
     assert_eq!(
         a.handle_key(key('P')),
-        Some(Cmd::PlayTracks(vec![
-            "spotify:track:T2".into(),
-            "spotify:track:T3".into()
-        ]))
+        Some(Cmd::PlayTracks(
+            vec!["spotify:track:T2".into(), "spotify:track:T3".into()],
+            from("spotify:album:A1", None)
+        ))
     );
 }
 
@@ -2561,11 +2585,14 @@ fn p_works_on_search_results_too_and_keeps_only_playable_rows() {
     a.on_search_result(1, rows, None);
     assert_eq!(
         a.handle_key(key('P')),
-        Some(Cmd::PlayTracks(vec![
-            "spotify:track:T1".into(),
-            "spotify:track:T2".into(),
-            "spotify:track:T3".into()
-        ]))
+        Some(Cmd::PlayTracks(
+            vec![
+                "spotify:track:T1".into(),
+                "spotify:track:T2".into(),
+                "spotify:track:T3".into()
+            ],
+            None
+        ))
     );
 }
 
@@ -2579,10 +2606,11 @@ fn p_is_limited_to_the_most_the_daemon_accepts() {
             uri: format!("spotify:track:T{n}"),
             detail: None,
             album: None,
+            position: None,
         })
         .collect();
     a.on_search_result(1, many, None);
-    let Some(Cmd::PlayTracks(uris)) = a.handle_key(key('P')) else {
+    let Some(Cmd::PlayTracks(uris, _)) = a.handle_key(key('P')) else {
         panic!("P should play the list");
     };
     assert_eq!(uris.len(), cueferry_proto::PLAY_TRACKS_MAX);
@@ -2740,10 +2768,11 @@ fn p_never_sends_a_uri_the_daemon_would_refuse() {
         uri: (*u).into(),
         detail: None,
         album: None,
+        position: None,
     })
     .collect();
     a.on_browse_items(token, kind, "", Ok(rows), None);
-    let Some(Cmd::PlayTracks(uris)) = a.handle_key(key('P')) else {
+    let Some(Cmd::PlayTracks(uris, _)) = a.handle_key(key('P')) else {
         panic!("P should play from the first row");
     };
     assert_eq!(uris, vec!["spotify:track:T1", "spotify:track:T4"]);
@@ -3232,6 +3261,7 @@ fn rows(from: usize, n: usize) -> Vec<Item> {
             uri: format!("spotify:track:{i}"),
             detail: None,
             album: None,
+            position: None,
         })
         .collect()
 }
@@ -3248,7 +3278,7 @@ fn liked_source() -> Source {
 fn long_list() -> App {
     let mut a = App::new();
     a.tab = Tab::Library;
-    let token = a.begin_open();
+    let token = a.begin_open(None);
     a.on_browse_items(
         token,
         Browse::SavedTracks,
@@ -3295,7 +3325,7 @@ fn a_late_page_goes_to_its_own_list_or_nowhere() {
     // Another list was opened over it: the page still goes to the list below.
     let mut a = long_list();
     let (token, _) = asked(a.handle_key(key('G')));
-    let open = a.begin_open();
+    let open = a.begin_open(None);
     a.on_browse_items(open, Browse::Album, "x", Ok(rows(500, 3)), None);
     a.on_more(token, Ok((Rows::Items(rows(50, 50)), None)));
     assert_eq!(a.list_view().unwrap().items.len(), 3);
@@ -3381,4 +3411,104 @@ fn the_playlist_picker_reaches_the_later_playlists_too() {
     let (token, _) = asked(a.handle_key(key('j')));
     a.on_more(token, Ok((Rows::Playlists(lists(50, 20)), None)));
     assert_eq!(a.pick_candidates().len(), 70);
+}
+
+// ---- `Enter` in an opened list plays on from the row ----
+
+fn from(list: &str, position: Option<u32>) -> Option<ListStart> {
+    let list = list.to_string();
+    Some(ListStart { list, position })
+}
+
+/// The Library with a playlist open, whose rows are these tracks (`T<n>`) at positions 10, 11, ...
+fn opened_playlist(tracks: &[u32]) -> App {
+    let mut a = App::new();
+    a.tab = Tab::Library;
+    a.on_playlists(playlists(), None);
+    let Some(Cmd::OpenPlaylist { token, .. }) = a.handle_key(code(KeyCode::Enter)) else {
+        panic!("Enter should open the playlist");
+    };
+    let row = |(i, n): (usize, &u32)| Item {
+        position: Some(10 + i as u32),
+        uri: format!("spotify:track:T{n}"),
+        ..three_tracks().remove(0)
+    };
+    let rows = tracks.iter().enumerate().map(row).collect();
+    a.on_playlist_items(token, "x", Ok(rows), None);
+    a
+}
+
+#[test]
+fn enter_in_a_playlist_plays_on_from_the_row() {
+    let mut a = opened_playlist(&[1, 2, 3]);
+    let list = format!("spotify:playlist:{}", playlists()[0].id);
+    a.handle_key(key('j'));
+    let want = Some(Cmd::PlayTracks(
+        vec!["spotify:track:T2".into(), "spotify:track:T3".into()],
+        from(&list, None),
+    ));
+    assert_eq!(a.handle_key(code(KeyCode::Enter)), want);
+    assert_eq!(a.handle_key(key('P')), want, "P is the same there");
+    assert_eq!(
+        a.handle_key(key('i')),
+        Some(Cmd::Play(Some("spotify:track:T2".into()))),
+        "only this track"
+    );
+}
+
+#[test]
+fn a_track_that_is_in_the_playlist_twice_is_told_apart_by_its_position() {
+    let mut a = opened_playlist(&[1, 2, 1]);
+    a.handle_key(key('G'));
+    let list = format!("spotify:playlist:{}", playlists()[0].id);
+    assert_eq!(
+        a.handle_key(code(KeyCode::Enter)),
+        Some(Cmd::PlayTracks(
+            vec!["spotify:track:T1".into()],
+            from(&list, Some(12))
+        ))
+    );
+}
+
+#[test]
+fn enter_in_a_list_that_spotify_cannot_start_sends_the_tracks() {
+    let mut a = long_list();
+    a.selected = 48;
+    let Some(Cmd::PlayTracks(uris, None)) = a.handle_key(code(KeyCode::Enter)) else {
+        panic!("Enter should play on");
+    };
+    assert_eq!(uris.len(), 2);
+}
+
+#[test]
+fn enter_plays_one_search_result_and_an_album_row_as_an_album() {
+    let mut a = App::new();
+    a.last_search_id = 1;
+    a.on_search_result(1, three_tracks(), None);
+    assert_eq!(
+        a.handle_key(code(KeyCode::Enter)),
+        Some(Cmd::Play(Some("spotify:track:T1".into())))
+    );
+    // An album in an opened list (the saved albums).
+    let token = a.begin_open(None);
+    a.on_browse_items(
+        token,
+        Browse::SavedAlbums,
+        "",
+        Ok(items()[1..].to_vec()),
+        None,
+    );
+    let uri = items()[1].uri.clone();
+    assert_eq!(
+        a.handle_key(code(KeyCode::Enter)),
+        Some(Cmd::Play(Some(uri)))
+    );
+    assert!(!visible_keys(&a).contains(&"i"));
+    assert_eq!(a.handle_key(key('i')), None);
+}
+
+#[test]
+fn the_launcher_offers_only_this_track_in_an_opened_list() {
+    let a = opened_playlist(&[1, 2]);
+    assert!(visible_keys(&a).contains(&"i"));
 }

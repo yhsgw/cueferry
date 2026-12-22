@@ -293,7 +293,7 @@ async fn the_player_does_what_it_is_told() {
 
     // A list of tracks, and a whole album.
     let uris = ["spotify:track:DEMO5", "spotify:track:DEMO3"].map(String::from);
-    api.player_play_uris(&uris).await.unwrap();
+    api.player_play_uris(None, &uris).await.unwrap();
     assert_eq!(state().await["item"]["uri"], uris[0].as_str());
     assert_eq!(state().await["is_playing"], true);
     let q = api.player_queue().await.unwrap().unwrap()["queue"].clone();

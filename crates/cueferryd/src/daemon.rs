@@ -64,10 +64,19 @@ pub struct RemoteRoute {
     pub handle: crate::remote::RemoteHandle,
 }
 
+/// The rows of a list to play (`playback.play_tracks`).
+struct Rows {
+    /// The tracks from the chosen row on.
+    uris: Vec<String>,
+    /// The album or playlist they are in, and the row of the first one when its URI is not enough to find it.
+    list: Option<(String, Option<u32>)>,
+}
+
 /// Playback operations (common to Soloist and other devices).
 enum Op {
     Play(Option<String>),
-    PlayUris(Vec<String>),
+    /// The rows, and the ID of the device to play them on.
+    PlayRows(Rows, Option<String>),
     Pause,
     Next,
     Prev,

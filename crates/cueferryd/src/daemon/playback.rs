@@ -46,13 +46,28 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         {
             return Err(bad(&t!("daemon-arg-play-tracks-item", index = index)));
         }
-        // Another device takes the whole list in one call.
-        if self.use_remote().await? {
-            return self.remote_op(Op::PlayUris(uris)).await;
+        let position = opt_u32(p, "position")?;
+        let list = opt_str(p, "context")?;
+        if list.is_some_and(|l| !cueferry_proto::uri::valid_list_uri(l)) {
+            return Err(bad(ts!("daemon-arg-play-context")));
         }
-        // Soloist plays one URI: play the first, then queue the rest in order. One at a time, so a skip or
-        // another list never lands between them.
+        let rows = Rows {
+            uris,
+            list: list.map(|l| (l.to_string(), position)),
+        };
+        // One at a time, so a skip or another list never lands between the commands below.
         let _one_at_a_time = self.skip_lock.lock().await;
+        // Another device takes the whole list in one call.
+        if let Some(player) = self.remote_player().await? {
+            // The device that was found playing, even if another one takes over before the call.
+            let device = player["device"]["id"].as_str().map(str::to_string);
+            return self.remote_op(Op::PlayRows(rows, device)).await;
+        }
+        if self.play_rows_on_soloist(&rows).await? {
+            return Ok(json!({}));
+        }
+        // Soloist's WebSocket plays one URI: play the first, then queue the rest in order.
+        let uris = rows.uris;
         self.backend_cmd("play", json!({"uri": uris[0]})).await?;
         for (i, uri) in uris.iter().enumerate().skip(1) {
             if let Err((code, msg)) = self.backend_cmd("add_to_queue", json!({"uri": uri})).await {
@@ -68,6 +83,43 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             }
         }
         Ok(json!({}))
+    }
+
+    /// Have Soloist play a list through the Web API, which can start an album or a playlist at a row and takes several
+    /// tracks without queueing them (a queue cannot be cleared). `false`: nothing was played, and Soloist's WebSocket
+    /// has to do it. An error is a call that may have run, so the list must not be played a second time.
+    async fn play_rows_on_soloist(&self, rows: &Rows) -> Result<bool, HandlerError> {
+        /// How long finding Soloist's device ID may hold the playback up.
+        const FIND_DEVICE: std::time::Duration = std::time::Duration::from_secs(3);
+        let (Some(r), Some(api)) = (&self.remote, &self.api) else {
+            return Ok(false);
+        };
+        if rows.uris.len() == 1 && rows.list.is_none() {
+            return Ok(false);
+        }
+        let was_active = self.soloist_is_active();
+        let (_, _, soloist) = r.soloist_hub.snapshot();
+        let Some(name) = soloist["device_name"].as_str().filter(|n| !n.is_empty()) else {
+            return Ok(false);
+        };
+        // The ID is read each time: one that is remembered could be another device's by now.
+        let Ok(Ok(devices)) = tokio::time::timeout(FIND_DEVICE, api.devices()).await else {
+            return Ok(false);
+        };
+        let mut named = devices.iter().filter(|d| d.name == name);
+        let id = match (named.next(), named.next()) {
+            (Some(d), None) if !d.is_restricted => d.id.as_deref(),
+            _ => None,
+        };
+        let Some(id) = id else {
+            return Ok(false);
+        };
+        match play_rows(api, Some(id), rows).await {
+            Ok(()) => Ok(true),
+            // If the target moved to another device meanwhile, Soloist must not start over its WebSocket.
+            Err(e) if e.did_not_run() && was_active == self.soloist_is_active() => Ok(false),
+            Err(e) => Err(map_api_error(e)),
+        }
     }
 
     pub(super) async fn playback_pause(&self) -> Result<Value, HandlerError> {
@@ -277,7 +329,16 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
         };
         match op {
             Op::Play(uri) => api.player_play(uri.as_deref()).await,
-            Op::PlayUris(uris) => api.player_play_uris(&uris).await,
+            Op::PlayRows(rows, device) => {
+                let id = device.as_deref();
+                match play_rows(api, id, &rows).await {
+                    // The list cannot be played (it is gone, for example): play its tracks.
+                    Err(e) if rows.list.is_some() && e.refused() => {
+                        api.player_play_uris(id, &rows.uris).await
+                    }
+                    r => r,
+                }
+            }
             Op::Pause => api.player_pause().await,
             Op::Next => api.player_skip(true).await,
             Op::Prev => api.player_skip(false).await,
@@ -445,5 +506,20 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             .as_ref()
             .ok_or_else(|| (ErrorCode::Unavailable, ts!("daemon-no-backend").into()))?;
         b.command(command, params).await.map_err(map_command_error)
+    }
+}
+
+/// Play the album or playlist from the row, or the tracks when they are not from one.
+async fn play_rows<S: TokenStore + Send + Sync + 'static>(
+    api: &ApiClient<S>,
+    device_id: Option<&str>,
+    rows: &Rows,
+) -> Result<(), ApiError> {
+    match &rows.list {
+        Some((list, position)) => {
+            api.player_play_list(device_id, list, &rows.uris[0], *position)
+                .await
+        }
+        None => api.player_play_uris(device_id, &rows.uris).await,
     }
 }
