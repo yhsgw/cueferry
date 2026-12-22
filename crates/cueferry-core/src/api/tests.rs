@@ -709,14 +709,25 @@ fn a_track_and_an_album_say_who_their_first_artist_is() {
     }
 }
 
+#[test]
+fn a_track_says_how_long_it_is_and_other_kinds_do_not() {
+    let wire = |kind, v| serde_json::to_value(parse_item(kind, &v).unwrap()).unwrap();
+    let track = json!({"name": "t", "uri": "spotify:track:1", "duration_ms": 200_000});
+    assert_eq!(wire(SearchKind::Track, track)["duration_ms"], 200_000);
+    let bare = json!({"name": "t", "uri": "spotify:track:1"});
+    assert!(wire(SearchKind::Track, bare).get("duration_ms").is_none());
+    let album = json!({"name": "a", "uri": "spotify:album:1", "duration_ms": 1});
+    assert!(wire(SearchKind::Album, album).get("duration_ms").is_none());
+}
+
 #[tokio::test]
-async fn playlist_entries_keep_the_album_and_the_artist_of_each_track() {
+async fn playlist_entries_keep_the_album_the_artist_and_the_length_of_each_track() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/playlists/abc123/items"))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({"total": 1, "items": [
-                {"item": {"name": "n", "uri": "spotify:track:1",
+                {"item": {"name": "n", "uri": "spotify:track:1", "duration_ms": 61_000,
                           "artists": [{"name": "One", "uri": "spotify:artist:R1"}],
                           "album": {"name": "Al", "uri": "spotify:album:A1"}}}
             ]})),
@@ -730,6 +741,7 @@ async fn playlist_entries_keep_the_album_and_the_artist_of_each_track() {
     let it = &page.items[0];
     assert_eq!(it.album.as_ref().unwrap().uri, "spotify:album:A1");
     assert_eq!(it.artist.as_ref().unwrap().uri, "spotify:artist:R1");
+    assert_eq!(serde_json::to_value(it).unwrap()["duration_ms"], 61_000);
 }
 
 #[tokio::test]

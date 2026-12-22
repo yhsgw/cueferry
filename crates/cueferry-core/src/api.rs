@@ -69,6 +69,9 @@ pub struct SearchItem {
     /// The first artist of a track or an album, when the response has it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artist: Option<Named>,
+    /// The length of a track, when the response has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 /// The name and URI of what a row belongs to (the album or the artist).
@@ -104,6 +107,8 @@ pub struct PlaylistEntry {
     pub album: Option<Named>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artist: Option<Named>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -632,12 +637,16 @@ fn parse_item(kind: SearchKind, v: &Value) -> Option<SearchItem> {
     let artist = matches!(kind, SearchKind::Track | SearchKind::Album)
         .then(|| named(&v["artists"][0]))
         .flatten();
+    let duration_ms = (kind == SearchKind::Track)
+        .then(|| v["duration_ms"].as_u64())
+        .flatten();
     Some(SearchItem {
         name,
         uri,
         detail,
         album,
         artist,
+        duration_ms,
     })
 }
 

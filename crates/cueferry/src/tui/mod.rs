@@ -109,6 +109,7 @@ fn items_in(rows: &Value) -> Vec<Item> {
                         album: named(&i["album"]),
                         artist: named(&i["artist"]),
                         position: i["position"].as_u64().and_then(|n| n.try_into().ok()),
+                        duration_ms: i["duration_ms"].as_u64().filter(|&ms| ms > 0),
                     })
                 })
                 .collect()
@@ -823,6 +824,16 @@ pub async fn run(socket: &Path) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_row_keeps_the_length_when_the_daemon_sent_one() {
+        let v = json!({"items": [
+            {"name": "a", "uri": "spotify:track:1", "duration_ms": 61_000},
+            {"name": "b", "uri": "spotify:track:2", "duration_ms": 0},
+            {"name": "c", "uri": "spotify:track:3"}]});
+        let lengths: Vec<_> = items_of(&v).iter().map(|i| i.duration_ms).collect();
+        assert_eq!(lengths, [Some(61_000), None, None]);
+    }
+
     #[test]
     fn only_high_asks_for_the_high_contrast_look() {
         assert!(high_contrast(Some("high")) && high_contrast(Some(" HIGH ")));
