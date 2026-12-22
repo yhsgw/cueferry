@@ -33,6 +33,7 @@ play_pause = space
 | `queue_add` | a |
 | `open` | o |
 | `play_one` | i |
+| `artist` | b |
 | `filter` | v |
 | `go_to_playing` | . |
 | `favorite` | f |

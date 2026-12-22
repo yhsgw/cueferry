@@ -1,7 +1,7 @@
 //! TUI drawing. It only reads the state (`App`) and does not change it.
 
 use super::actions::mode_hints;
-use super::app::{App, Item, Kind, Link, Mode, More, SearchState, Tab};
+use super::app::{App, Browse, Item, Kind, Link, Mode, More, SearchState, Tab};
 use super::cover::{COVER_COLS, COVER_ROWS};
 use crate::diagnosis::Blocker;
 use cueferry_proto::paths::Os;
@@ -565,8 +565,17 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             let rows = app.visible_rows();
             let mut items: Vec<ListItem> = rows
                 .iter()
-                .filter_map(|&n| app.playlists.get(n))
-                .map(|p| {
+                .map(|&n| {
+                    let Some(p) = app.playlist_at(n) else {
+                        let (key, list) = Browse::LIBRARY[n];
+                        return ListItem::new(Line::from(vec![
+                            Span::raw(list.title("")),
+                            Span::styled(
+                                format!("  {key}"),
+                                Style::default().add_modifier(Modifier::DIM),
+                            ),
+                        ]));
+                    };
                     let mut s = match p.total_items {
                         Some(n) => t!("tui-playlist-track-count", name = p.name, n = n),
                         None => p.name.clone(),
@@ -579,8 +588,19 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                 })
                 .collect();
             push_loading(app, &mut items);
-            let empty = no_match(app).unwrap_or(ts!("tui-playlists-none"));
-            render_list(f, area, items, cursor_in(app, &rows), empty);
+            if app.playlists.is_empty() && app.filter.is_empty() {
+                items.push(
+                    ListItem::new(ts!("tui-playlists-none"))
+                        .style(Style::default().fg(Color::DarkGray)),
+                );
+            }
+            render_list(
+                f,
+                area,
+                items,
+                cursor_in(app, &rows),
+                no_match(app).unwrap_or(""),
+            );
         }
     }
 }

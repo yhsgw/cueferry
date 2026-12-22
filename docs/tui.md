@@ -119,6 +119,8 @@ You can hold a volume or seek key: the presses that wait for an answer are sent 
 
 ## Library
 
+The first rows are your own lists, and your playlists follow. `Enter` (or `o`) opens the selected one. The keys on the right of the rows open the same lists from anywhere in the tab.
+
 | Key | Shows (in the results list) |
 |---|---|
 | `S` | your Liked Songs, newest first |
@@ -147,6 +149,7 @@ A playlist, an album, an artist's albums, saved albums, your top artists, and so
 - Each tab keeps its lists when you leave it and come back. Pressing the key of the tab you are on (`4` on Library) closes them.
 - `Enter` on a track plays it and goes on with the rest of the list; `i` plays only that track. `Enter` on an album, artist, or playlist plays it.
 - `a` queues a track, `o` opens an album, artist, or playlist.
+- `b` on a track or an album opens the albums of its artist (the first one, if there are several). It works in the search results and on Home too.
 - The track that is playing is marked with `▶` (`⏸` when paused), here, on Home and in the search results.
 
 ### Find a row

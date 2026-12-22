@@ -194,6 +194,30 @@ pub enum Browse {
     TopArtists,
 }
 
+impl Browse {
+    /// The lists of yours that the Library tab shows as rows above the playlists, with the keys that open them.
+    pub const LIBRARY: [(char, Browse); 5] = [
+        ('S', Browse::SavedTracks),
+        ('A', Browse::SavedAlbums),
+        ('R', Browse::FollowedArtists),
+        ('H', Browse::Recent),
+        ('t', Browse::TopArtists),
+    ];
+
+    /// The title of the list. `name`: the album or the artist (a list of yours has none).
+    pub fn title(self, name: &str) -> String {
+        match self {
+            Browse::Album => t!("tui-opened-album", name = name),
+            Browse::Artist => t!("tui-opened-artist", name = name),
+            Browse::SavedTracks => ts!("tui-opened-saved-tracks").to_string(),
+            Browse::SavedAlbums => ts!("tui-opened-saved-albums").to_string(),
+            Browse::FollowedArtists => ts!("tui-opened-followed-artists").to_string(),
+            Browse::Recent => ts!("tui-opened-recent").to_string(),
+            Browse::TopArtists => ts!("tui-opened-top-artists").to_string(),
+        }
+    }
+}
+
 /// A request to `cueferryd` that comes from a key press.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
@@ -298,6 +322,8 @@ pub struct Item {
     pub detail: Option<String>,
     /// The album (name, URI) of a track, when the answer had it. `o` on the track opens it.
     pub album: Option<(String, String)>,
+    /// The first artist (name, URI) of a track or an album, when the answer had it. `b` opens it.
+    pub artist: Option<(String, String)>,
     /// The 0-based row in the whole playlist. It can be more than the row on screen: unreadable rows are left out.
     pub position: Option<u32>,
 }
@@ -669,16 +695,7 @@ impl App {
         r: Result<Vec<Item>, String>,
         more: Option<More>,
     ) {
-        let message = match kind {
-            Browse::Album => t!("tui-opened-album", name = name),
-            Browse::Artist => t!("tui-opened-artist", name = name),
-            Browse::SavedTracks => ts!("tui-opened-saved-tracks").to_string(),
-            Browse::SavedAlbums => ts!("tui-opened-saved-albums").to_string(),
-            Browse::FollowedArtists => ts!("tui-opened-followed-artists").to_string(),
-            Browse::Recent => ts!("tui-opened-recent").to_string(),
-            Browse::TopArtists => ts!("tui-opened-top-artists").to_string(),
-        };
-        self.on_opened(token, message, r, more);
+        self.on_opened(token, kind.title(name), r, more);
     }
 
     fn on_opened(
@@ -888,6 +905,22 @@ impl App {
             .collect()
     }
 
+    /// The playlist in a row of the Library tab. The rows above the playlists are `Browse::LIBRARY`.
+    pub fn playlist_at(&self, row: usize) -> Option<&Playlist> {
+        self.playlists.get(row.checked_sub(Browse::LIBRARY.len())?)
+    }
+
+    /// The artist (ID, name) of the selected track or album: in a list, the search results, or on Home.
+    fn artist_target(&self) -> Option<(String, String)> {
+        let it = match self.tab {
+            Tab::Home if !self.list_open() => self.home.get(self.selected),
+            _ => self.selected_item(),
+        }?;
+        let (name, uri) = it.artist.as_ref()?;
+        let id = uri.strip_prefix("spotify:artist:")?;
+        Some((id.to_string(), name.clone()))
+    }
+
     /// Whether the selected row of a list or the search results is a track (or an episode).
     pub fn track_selected(&self) -> bool {
         self.selected_item()
@@ -968,13 +1001,14 @@ impl App {
             }
             "Enter" => match self.tab {
                 Tab::Home => !self.home.is_empty(),
-                Tab::Library => !self.playlists.is_empty(),
+                Tab::Library => true,
                 Tab::Queue => !self.view.queue.is_empty(),
                 Tab::Devices => !self.devices.is_empty(),
                 Tab::Search => false,
             },
             "P" | "i" if on_items => selected.is_some_and(|i| valid_playable_uri(&i.uri)),
-            "P" => !self.playlists.is_empty(),
+            "P" => self.playlist_at(self.selected).is_some(),
+            "b" => self.artist_target().is_some(),
             "F" | "C" => self
                 .selected_track()
                 .is_some_and(|(uri, _)| valid_track_uri(&uri)),
@@ -1256,7 +1290,7 @@ impl App {
         match self.tab {
             Tab::Search => self.results.len(),
             Tab::Queue => self.view.queue.len(),
-            Tab::Library => self.playlists.len(),
+            Tab::Library => Browse::LIBRARY.len() + self.playlists.len(),
             Tab::Devices => self.devices.len(),
             Tab::Home => self.home.len(),
         }

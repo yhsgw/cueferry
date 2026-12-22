@@ -118,6 +118,7 @@ pub fn actions(app: &App) -> Vec<Action> {
                 Some(c('i')),
                 same(53, "i", ts!("tui-hint-play-one")),
             ),
+            act("b", ts!("tui-hint-artist"), Some(c('b')), None),
             act(
                 "v",
                 ts!("tui-hint-filter"),
@@ -153,6 +154,7 @@ pub fn actions(app: &App) -> Vec<Action> {
                     Some(c('o')),
                     same(53, "o", ts!("tui-hint-open")),
                 ),
+                act("b", ts!("tui-hint-artist"), Some(c('b')), None),
                 act(
                     "]",
                     ts!("tui-menu-kind-next"),
@@ -169,12 +171,7 @@ pub fn actions(app: &App) -> Vec<Action> {
                     Some(c('P')),
                     same(51, "P", ts!("tui-hint-play")),
                 ),
-                act(
-                    "S",
-                    ts!("tui-opened-saved-tracks"),
-                    Some(c('S')),
-                    same(52, "S/A/R/H/t", ts!("tui-hint-library-lists")),
-                ),
+                act("S", ts!("tui-opened-saved-tracks"), Some(c('S')), None),
                 act(
                     "v",
                     ts!("tui-hint-filter"),
@@ -196,6 +193,7 @@ pub fn actions(app: &App) -> Vec<Action> {
                     Some(c('o')),
                     same(51, "o", ts!("tui-hint-open-album")),
                 ),
+                act("b", ts!("tui-hint-artist"), Some(c('b')), None),
             ]),
         }
     }
@@ -413,6 +411,7 @@ mod tests {
                 uri: "spotify:album:1".into(),
                 detail: None,
                 album: None,
+                artist: None,
                 position: None,
             }]),
             None,
@@ -441,6 +440,7 @@ mod tests {
             uri: "spotify:album:1".into(),
             detail: None,
             album: None,
+            artist: None,
             position: None,
         }]));
         assert!(!keys(&a).contains(&"t") && !keys(&a).contains(&"S"));

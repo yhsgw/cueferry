@@ -37,6 +37,7 @@ fn items() -> Vec<Item> {
             uri: "spotify:track:1".into(),
             detail: Some("Origa".into()),
             album: None,
+            artist: None,
             position: None,
         },
         Item {
@@ -44,6 +45,7 @@ fn items() -> Vec<Item> {
             uri: "spotify:album:9".into(),
             detail: None,
             album: None,
+            artist: None,
             position: None,
         },
     ]
@@ -628,6 +630,9 @@ fn a_successful_command_does_not_wipe_an_unrelated_message() {
     assert!(a.message.as_deref().unwrap().contains("failed"));
 }
 
+/// The row of the first playlist in the Library tab: the lists of yours come before them.
+const FIRST_PLAYLIST: usize = Browse::LIBRARY.len();
+
 fn playlists() -> Vec<Playlist> {
     vec![
         Playlist {
@@ -660,10 +665,11 @@ fn library_selection_and_open() {
     let mut a = App::new();
     a.handle_key(key('4'));
     a.on_playlists(playlists(), None);
+    a.selected = FIRST_PLAYLIST;
     a.handle_key(key('j'));
-    assert_eq!(a.selected, 1);
+    assert_eq!(a.selected, FIRST_PLAYLIST + 1);
     a.handle_key(key('j'));
-    assert_eq!(a.selected, 1, "does not go past the end");
+    assert_eq!(a.selected, FIRST_PLAYLIST + 1, "does not go past the end");
     assert_eq!(
         a.handle_key(code(KeyCode::Enter)),
         Some(Cmd::OpenPlaylist {
@@ -679,6 +685,7 @@ fn opened_playlist_items_are_shown_in_the_library_so_play_and_queue_keys_work() 
     let mut a = App::new();
     a.handle_key(key('4'));
     a.on_playlists(playlists(), None);
+    a.selected = FIRST_PLAYLIST;
     a.handle_key(code(KeyCode::Enter)); // open (token 1)
     a.on_playlist_items(1, "mix", Ok(items()), None);
     assert_eq!(a.tab, Tab::Library);
@@ -740,6 +747,7 @@ fn enter_opens_readable_playlists_and_plays_the_ones_whose_items_cannot_be_read(
     let mut a = App::new();
     a.handle_key(key('4'));
     a.on_playlists(mixed_playlists(), None);
+    a.selected = FIRST_PLAYLIST;
     // Readable: open the contents.
     assert!(matches!(
         a.handle_key(code(KeyCode::Enter)),
@@ -765,6 +773,7 @@ fn shift_p_plays_any_playlist_in_the_library() {
     let mut a = App::new();
     a.handle_key(key('4'));
     a.on_playlists(mixed_playlists(), None);
+    a.selected = FIRST_PLAYLIST;
     assert_eq!(
         a.handle_key(key('P')),
         Some(Cmd::Play(Some("spotify:playlist:own".into())))
@@ -782,10 +791,10 @@ fn shift_p_plays_any_playlist_in_the_library() {
 }
 
 #[test]
-fn library_enter_with_no_playlists_does_nothing() {
+fn library_p_with_no_playlists_does_nothing() {
     let mut a = App::new();
     a.handle_key(key('4'));
-    assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+    assert_eq!(a.handle_key(key('P')), None);
 }
 
 // ---- Code-review follow-ups ----
@@ -800,6 +809,7 @@ fn a_late_search_result_cannot_replace_an_opened_playlist_and_vice_versa() {
     };
     a.handle_key(key('4'));
     a.on_playlists(playlists(), None);
+    a.selected = FIRST_PLAYLIST;
     let Some(Cmd::OpenPlaylist { token, .. }) = a.handle_key(code(KeyCode::Enter)) else {
         panic!()
     };
@@ -1081,6 +1091,7 @@ fn playlists_in_results_play_with_enter_and_open_with_o() {
                 uri: "spotify:playlist:abc".into(),
                 detail: None,
                 album: None,
+                artist: None,
                 position: None,
             },
             Item {
@@ -1088,6 +1099,7 @@ fn playlists_in_results_play_with_enter_and_open_with_o() {
                 uri: "spotify:track:1".into(),
                 detail: None,
                 album: None,
+                artist: None,
                 position: None,
             },
         ],
@@ -1129,6 +1141,7 @@ fn o_opens_an_album_or_an_artist_from_the_results() {
                 uri: "spotify:album:9".into(),
                 detail: Some("X".into()),
                 album: None,
+                artist: None,
                 position: None,
             },
             Item {
@@ -1136,6 +1149,7 @@ fn o_opens_an_album_or_an_artist_from_the_results() {
                 uri: "spotify:artist:7".into(),
                 detail: None,
                 album: None,
+                artist: None,
                 position: None,
             },
             Item {
@@ -1143,6 +1157,7 @@ fn o_opens_an_album_or_an_artist_from_the_results() {
                 uri: "spotify:track:1".into(),
                 detail: None,
                 album: None,
+                artist: None,
                 position: None,
             },
         ],
@@ -1189,6 +1204,7 @@ fn opened_browse_items_are_shown_over_the_results_and_a_stale_answer_is_dropped(
         uri: "spotify:track:11".into(),
         detail: None,
         album: None,
+        artist: None,
         position: None,
     }];
     a.on_browse_items(token, Browse::Album, "an album", Ok(tracks.clone()), None);
@@ -1252,6 +1268,7 @@ fn library_keys_open_saved_albums_followed_artists_and_history() {
         uri: "spotify:album:1".into(),
         detail: None,
         album: None,
+        artist: None,
         position: None,
     }];
     a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums.clone()), None);
@@ -1268,6 +1285,7 @@ fn opened_from_library(a: &mut App) {
         uri: "spotify:album:1".into(),
         detail: None,
         album: None,
+        artist: None,
         position: None,
     }];
     a.on_browse_items(token, Browse::SavedAlbums, "", Ok(albums), None);
@@ -1359,6 +1377,7 @@ fn searched_then_opened_album(a: &mut App) -> Vec<Item> {
         uri: "spotify:track:11".into(),
         detail: None,
         album: None,
+        artist: None,
         position: None,
     }];
     a.on_browse_items(token, Browse::Album, "an album", Ok(tracks), None);
@@ -1401,6 +1420,7 @@ fn opening_in_steps_goes_back_in_steps() {
         uri: "spotify:artist:7".into(),
         detail: None,
         album: None,
+        artist: None,
         position: None,
     }];
     let step = |a: &mut App, rows: Vec<Item>| {
@@ -1413,6 +1433,7 @@ fn opening_in_steps_goes_back_in_steps() {
         uri: "spotify:artist:8".into(),
         detail: None,
         album: None,
+        artist: None,
         position: None,
     }];
     let third = items();
@@ -2053,6 +2074,7 @@ fn albums() -> Vec<Item> {
             uri: "spotify:album:A1".into(),
             detail: Some("Origa".into()),
             album: None,
+            artist: None,
             position: None,
         },
         Item {
@@ -2060,6 +2082,7 @@ fn albums() -> Vec<Item> {
             uri: "spotify:album:A2".into(),
             detail: None,
             album: None,
+            artist: None,
             position: None,
         },
     ]
@@ -2435,6 +2458,7 @@ fn a_list_asked_for_and_then_cancelled_does_not_open_later() {
     let mut a = App::new();
     a.on_playlists(playlists(), None);
     a.tab = Tab::Library;
+    a.selected = FIRST_PLAYLIST;
     let Some(Cmd::OpenPlaylist { token, .. }) = a.handle_key(code(KeyCode::Enter)) else {
         panic!("Enter should open the playlist");
     };
@@ -2457,6 +2481,7 @@ fn track_with_album() -> Vec<Item> {
             uri: "spotify:track:1".into(),
             detail: None,
             album: Some(("Al7".into(), "spotify:album:A7".into())),
+            artist: None,
             position: None,
         },
         Item {
@@ -2464,6 +2489,7 @@ fn track_with_album() -> Vec<Item> {
             uri: "spotify:track:2".into(),
             detail: None,
             album: None,
+            artist: None,
             position: None,
         },
     ]
@@ -2539,8 +2565,9 @@ fn the_menu_on_the_library_and_home_roots_follows_the_rows() {
     let mut a = App::new();
     a.tab = Tab::Library;
     let k = visible_keys(&a);
-    assert!(!k.contains(&"P") && !k.contains(&"Enter"), "{k:?}");
+    assert!(!k.contains(&"P") && k.contains(&"Enter"), "{k:?}");
     a.on_playlists(playlists(), None);
+    a.selected = FIRST_PLAYLIST;
     let k = visible_keys(&a);
     assert!(k.contains(&"P") && k.contains(&"Enter"), "{k:?}");
     a.tab = Tab::Home;
@@ -2556,6 +2583,7 @@ fn three_tracks() -> Vec<Item> {
             uri: format!("spotify:track:T{n}"),
             detail: None,
             album: None,
+            artist: None,
             position: None,
         })
         .collect()
@@ -2606,6 +2634,7 @@ fn p_is_limited_to_the_most_the_daemon_accepts() {
             uri: format!("spotify:track:T{n}"),
             detail: None,
             album: None,
+            artist: None,
             position: None,
         })
         .collect();
@@ -2632,6 +2661,7 @@ fn p_keeps_its_library_meaning_on_the_playlists() {
     let mut a = App::new();
     a.tab = Tab::Library;
     a.on_playlists(playlists(), None);
+    a.selected = FIRST_PLAYLIST;
     assert!(matches!(a.handle_key(key('P')), Some(Cmd::Play(Some(_)))));
 }
 
@@ -2768,6 +2798,7 @@ fn p_never_sends_a_uri_the_daemon_would_refuse() {
         uri: (*u).into(),
         detail: None,
         album: None,
+        artist: None,
         position: None,
     })
     .collect();
@@ -3261,6 +3292,7 @@ fn rows(from: usize, n: usize) -> Vec<Item> {
             uri: format!("spotify:track:{i}"),
             detail: None,
             album: None,
+            artist: None,
             position: None,
         })
         .collect()
@@ -3399,7 +3431,7 @@ fn playlists_grow_and_a_reload_keeps_what_was_read_if_nothing_changed() {
     assert_eq!((a.playlists.len(), a.selected), (70, 65));
     // One was added elsewhere: start over from what Spotify says.
     a.on_playlists(lists(0, 50), page(71));
-    assert_eq!((a.playlists.len(), a.selected), (50, 49));
+    assert_eq!((a.playlists.len(), a.selected), (50, FIRST_PLAYLIST + 49));
 }
 
 #[test]
@@ -3425,6 +3457,7 @@ fn opened_playlist(tracks: &[u32]) -> App {
     let mut a = App::new();
     a.tab = Tab::Library;
     a.on_playlists(playlists(), None);
+    a.selected = FIRST_PLAYLIST;
     let Some(Cmd::OpenPlaylist { token, .. }) = a.handle_key(code(KeyCode::Enter)) else {
         panic!("Enter should open the playlist");
     };
@@ -3566,7 +3599,7 @@ fn nothing_is_done_to_a_row_the_filter_hides() {
     typed(&mut a, "zzz");
     a.handle_key(code(KeyCode::Enter));
     assert!(a.visible_rows().is_empty());
-    for k in ['P', 'i', 'o', 'a', 'F', 'C'] {
+    for k in ['P', 'i', 'o', 'a', 'b', 'F', 'C'] {
         assert_eq!(a.handle_key(key(k)), None, "{k}");
         assert_eq!(a.mode, Mode::Normal, "{k}");
     }
@@ -3591,7 +3624,7 @@ fn the_filter_works_on_the_playlists_and_ends_with_the_list_on_screen() {
     a.on_playlists(playlists(), None);
     a.handle_key(key('v'));
     typed(&mut a, "OTH");
-    assert_eq!(a.selected, 1);
+    assert_eq!(a.selected, FIRST_PLAYLIST + 1);
     a.handle_key(code(KeyCode::Enter));
     let Some(Cmd::OpenPlaylist { token, id, .. }) = a.handle_key(code(KeyCode::Enter)) else {
         panic!("Enter should open the playlist");
@@ -3659,4 +3692,67 @@ fn a_dot_goes_to_the_playing_track_and_shows_it_when_the_filter_hides_it() {
     a.handle_key(key('.'));
     assert_eq!(a.selected, 3);
     assert_eq!(a.message.as_deref(), Some(ts!("tui-playing-not-here")));
+}
+
+// ---- the lists above the playlists, and the artist of a row (`b`) ----
+
+#[test]
+fn the_library_starts_with_its_lists_and_enter_opens_them() {
+    for (row, (letter, kind)) in Browse::LIBRARY.into_iter().enumerate() {
+        for k in [code(KeyCode::Enter), key('o'), key(letter)] {
+            let mut a = App::new();
+            a.tab = Tab::Library;
+            a.on_playlists(playlists(), None);
+            for _ in 0..row {
+                a.handle_key(key('j'));
+            }
+            assert!(!visible_keys(&a).contains(&"P"), "nothing to play here");
+            let Some(Cmd::OpenBrowse { kind: got, .. }) = a.handle_key(k) else {
+                panic!("{k:?} on row {row} should open a list");
+            };
+            assert_eq!(got, kind);
+        }
+    }
+    // They are there, and can be filtered, before the playlists have come.
+    let mut a = App::new();
+    a.tab = Tab::Library;
+    a.handle_key(key('v'));
+    typed(&mut a, "liked");
+    assert_eq!(a.visible_rows(), [0]);
+}
+
+#[test]
+fn b_opens_the_albums_of_the_artist_of_a_row() {
+    let by = |uri: &str| {
+        let mut it = items().remove(0);
+        it.artist = Some(("Origa".into(), uri.into()));
+        it
+    };
+    let mut a = App::new();
+    a.last_search_id = 1;
+    a.on_search_result(1, vec![by("spotify:artist:R1"), items().remove(0)], None);
+    assert!(visible_keys(&a).contains(&"b"));
+    let Some(Cmd::OpenBrowse {
+        kind: Browse::Artist,
+        id,
+        name,
+        ..
+    }) = a.handle_key(key('b'))
+    else {
+        panic!("b should open the artist");
+    };
+    assert_eq!((id.as_str(), name.as_str()), ("R1", "Origa"));
+    // A row without one says so.
+    a.handle_key(key('j'));
+    assert!(!visible_keys(&a).contains(&"b"));
+    assert_eq!(a.handle_key(key('b')), None);
+    assert_eq!(a.message.as_deref(), Some(ts!("tui-artist-unknown")));
+    // An album on Home.
+    let mut a = App::new();
+    a.tab = Tab::Home;
+    a.on_home(Ok(vec![by("spotify:artist:R2")]));
+    assert!(matches!(
+        a.handle_key(key('b')),
+        Some(Cmd::OpenBrowse { kind: Browse::Artist, id, .. }) if id == "R2"
+    ));
 }

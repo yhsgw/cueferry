@@ -665,7 +665,7 @@ fn a_track_keeps_the_album_it_came_with_and_other_kinds_do_not() {
     let it = parse_item(SearchKind::Track, &track).unwrap();
     assert_eq!(
         it.album,
-        Some(AlbumRef {
+        Some(Named {
             name: "Al".into(),
             uri: "spotify:album:A1".into()
         })
@@ -688,14 +688,36 @@ fn a_track_keeps_the_album_it_came_with_and_other_kinds_do_not() {
     );
 }
 
+#[test]
+fn a_track_and_an_album_say_who_their_first_artist_is() {
+    let artists = json!([{"name": "One", "uri": "spotify:artist:R1"}, {"name": "Two", "uri": "spotify:artist:R2"}]);
+    for (kind, uri) in [
+        (SearchKind::Track, "spotify:track:1"),
+        (SearchKind::Album, "spotify:album:1"),
+    ] {
+        let it = parse_item(kind, &json!({"name": "n", "uri": uri, "artists": artists})).unwrap();
+        assert_eq!(it.detail.as_deref(), Some("One, Two"));
+        let wire = serde_json::to_value(&it).unwrap();
+        assert_eq!(
+            wire["artist"],
+            json!({"name": "One", "uri": "spotify:artist:R1"})
+        );
+        // Without a URI there is nothing to open, and nothing is sent.
+        let bare = json!({"name": "n", "uri": uri, "artists": [{"name": "One"}]});
+        let wire = serde_json::to_value(parse_item(kind, &bare).unwrap()).unwrap();
+        assert!(wire.get("artist").is_none());
+    }
+}
+
 #[tokio::test]
-async fn playlist_entries_keep_the_album_of_each_track() {
+async fn playlist_entries_keep_the_album_and_the_artist_of_each_track() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/playlists/abc123/items"))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({"total": 1, "items": [
-                {"item": {"name": "n", "uri": "spotify:track:1", "artists": [],
+                {"item": {"name": "n", "uri": "spotify:track:1",
+                          "artists": [{"name": "One", "uri": "spotify:artist:R1"}],
                           "album": {"name": "Al", "uri": "spotify:album:A1"}}}
             ]})),
         )
@@ -705,10 +727,9 @@ async fn playlist_entries_keep_the_album_of_each_track() {
         .playlist_items("abc123", 50, 0)
         .await
         .unwrap();
-    assert_eq!(
-        page.items[0].album.as_ref().unwrap().uri,
-        "spotify:album:A1"
-    );
+    let it = &page.items[0];
+    assert_eq!(it.album.as_ref().unwrap().uri, "spotify:album:A1");
+    assert_eq!(it.artist.as_ref().unwrap().uri, "spotify:artist:R1");
 }
 
 #[tokio::test]

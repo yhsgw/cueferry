@@ -265,10 +265,19 @@ impl App {
         self.run_normal_key(key)
     }
 
+    fn open_library_list(&mut self, kind: Browse) -> Cmd {
+        Cmd::OpenBrowse {
+            token: self.begin_open(None),
+            kind,
+            id: String::new(),
+            name: String::new(),
+        }
+    }
+
     /// The action of a default key. The launcher calls this directly, so the user's key settings do not apply.
     pub(super) fn run_normal_key(&mut self, key: KeyEvent) -> Option<Cmd> {
         // The keys that act on the selected row.
-        if let KeyCode::Enter | KeyCode::Char('P' | 'i' | 'o' | 'a' | 'F' | 'C') = key.code
+        if let KeyCode::Enter | KeyCode::Char('P' | 'i' | 'o' | 'a' | 'b' | 'F' | 'C') = key.code
             && self.row_hidden()
         {
             return None;
@@ -408,22 +417,32 @@ impl App {
                 self.move_cursor(isize::MAX);
                 None
             }
-            // In the library, open your Liked Songs, saved albums, followed artists, history, or top artists in the Library tab.
+            // In the Library, open your Liked Songs, saved albums, followed artists, history, or top artists in the Library tab.
             KeyCode::Char(c @ ('S' | 'A' | 'R' | 'H' | 't'))
                 if self.tab == Tab::Library && !self.list_open() =>
             {
-                let kind = match c {
-                    'S' => Browse::SavedTracks,
-                    'A' => Browse::SavedAlbums,
-                    'R' => Browse::FollowedArtists,
-                    't' => Browse::TopArtists,
-                    _ => Browse::Recent,
+                let (_, kind) = Browse::LIBRARY.into_iter().find(|(k, _)| *k == c)?;
+                Some(self.open_library_list(kind))
+            }
+            // The rows above the playlists are the same lists.
+            KeyCode::Enter | KeyCode::Char('o')
+                if self.tab == Tab::Library
+                    && !self.list_open()
+                    && self.selected < Browse::LIBRARY.len() =>
+            {
+                Some(self.open_library_list(Browse::LIBRARY[self.selected].1))
+            }
+            // The albums of the artist of the selected track or album.
+            KeyCode::Char('b') => {
+                let Some((id, name)) = self.artist_target() else {
+                    self.message = Some(ts!("tui-artist-unknown").into());
+                    return None;
                 };
                 Some(Cmd::OpenBrowse {
                     token: self.begin_open(None),
-                    kind,
-                    id: String::new(),
-                    name: String::new(),
+                    kind: Browse::Artist,
+                    id,
+                    name,
                 })
             }
             // In a list or the search results: play from the selected row to the end (at most what the daemon accepts).
@@ -434,7 +453,7 @@ impl App {
                 valid_playable_uri(&it.uri).then(|| Cmd::Play(Some(it.uri.clone())))
             }
             KeyCode::Char('P') if self.tab == Tab::Library && !self.list_open() => {
-                let p = self.playlists.get(self.selected)?;
+                let p = self.playlist_at(self.selected)?;
                 Some(Cmd::Play(Some(format!("spotify:playlist:{}", p.id))))
             }
             // After a failed search, Enter on the Search tab sends it again.
@@ -494,7 +513,7 @@ impl App {
                 })
             }
             KeyCode::Enter if self.tab == Tab::Library && !self.list_open() => {
-                let p = self.playlists.get(self.selected)?;
+                let p = self.playlist_at(self.selected)?.clone();
                 // The contents of someone else's playlist cannot be fetched because of a Spotify rule. Play it without opening it.
                 if p.readable == Some(false) {
                     self.message = Some(ts!("tui-playlist-play-only").into());
