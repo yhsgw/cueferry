@@ -154,6 +154,7 @@ impl App {
             Mode::Pick => self.handle_pick_key(key),
             Mode::Menu => self.handle_menu_key(key),
             Mode::Language => self.handle_language_key(key),
+            Mode::Filter => self.handle_filter_key(key),
             Mode::Normal => self.handle_normal_key(key),
         };
         // These start a track (perhaps the same one) somewhere else than the last seek.
@@ -171,7 +172,7 @@ impl App {
             }
             _ => false,
         };
-        if down && cmd.is_none() && matches!(self.mode, Mode::Normal | Mode::Pick | Mode::Input) {
+        if down && cmd.is_none() && self.mode != Mode::Menu && self.mode != Mode::Language {
             return self.ask_for_more();
         }
         cmd
@@ -266,6 +267,12 @@ impl App {
 
     /// The action of a default key. The launcher calls this directly, so the user's key settings do not apply.
     pub(super) fn run_normal_key(&mut self, key: KeyEvent) -> Option<Cmd> {
+        // The keys that act on the selected row.
+        if let KeyCode::Enter | KeyCode::Char('P' | 'i' | 'o' | 'a' | 'F' | 'C') = key.code
+            && self.row_hidden()
+        {
+            return None;
+        }
         match key.code {
             KeyCode::Char('?') => {
                 self.menu = Menu::default();
@@ -343,6 +350,7 @@ impl App {
                 self.switch_to(Tab::Search);
                 // Searching shows the search: lists opened over the results are closed (so the same term can be searched again).
                 self.stacks[0] = Stack::default();
+                self.end_filter();
                 self.selected = 0;
                 self.mode = Mode::Input;
                 self.input_cursor = self.input.chars().count();
@@ -377,29 +385,27 @@ impl App {
                 self.goto(tab)
             }
             KeyCode::Char('j') | KeyCode::Down => {
-                if self.selected + 1 < self.list_len() {
-                    self.selected += 1;
-                }
+                self.move_cursor(1);
                 None
             }
             KeyCode::Char('k') | KeyCode::Up => {
-                self.selected = self.selected.saturating_sub(1);
+                self.move_cursor(-1);
                 None
             }
             KeyCode::PageDown => {
-                self.selected = (self.selected + PAGE_ROWS).min(self.list_len().saturating_sub(1));
+                self.move_cursor(PAGE_ROWS as isize);
                 None
             }
             KeyCode::PageUp => {
-                self.selected = self.selected.saturating_sub(PAGE_ROWS);
+                self.move_cursor(-(PAGE_ROWS as isize));
                 None
             }
             KeyCode::Home | KeyCode::Char('g') => {
-                self.selected = 0;
+                self.move_cursor(isize::MIN);
                 None
             }
             KeyCode::End | KeyCode::Char('G') => {
-                self.selected = self.list_len().saturating_sub(1);
+                self.move_cursor(isize::MAX);
                 None
             }
             // In the library, open your Liked Songs, saved albums, followed artists, history, or top artists in the Library tab.
@@ -521,6 +527,19 @@ impl App {
                     self.message = Some(ts!("tui-only-tracks-queue").into());
                     None
                 }
+            }
+            // Show only the rows with a text in them (typing it again edits it).
+            KeyCode::Char('v') if self.can_filter() => {
+                self.mode = Mode::Filter;
+                None
+            }
+            KeyCode::Char('.') => {
+                self.go_to_playing();
+                None
+            }
+            KeyCode::Esc if !self.filter.is_empty() => {
+                self.end_filter();
+                None
             }
             // Close the newest list of this tab.
             KeyCode::Esc => self.close_list(),

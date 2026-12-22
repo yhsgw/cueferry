@@ -1333,3 +1333,34 @@ fn a_long_list_says_how_much_is_shown_and_that_more_is_coming() {
     let s = render(&a, 100, 20);
     assert!(!s.contains("Loading") && !s.contains("/120"), "{s}");
 }
+
+#[test]
+fn a_filter_draws_the_matching_rows_and_says_how_many() {
+    let mut a = App::new();
+    a.tab = Tab::Library;
+    let list = |id: &str, name: &str| crate::tui::app::Playlist {
+        id: id.into(),
+        name: name.into(),
+        total_items: None,
+        readable: None,
+    };
+    a.on_playlists(
+        vec![list("p1", "morning"), list("p2", "evening walk")],
+        None,
+    );
+    a.handle_key(KeyEvent::from(KeyCode::Char('v')));
+    a.handle_key(KeyEvent::from(KeyCode::Char('w')));
+    let s = render(&a, 80, 24);
+    assert!(
+        s.contains("> evening walk") && !s.contains("morning"),
+        "{s}"
+    );
+    assert!(s.contains("Filter: w▏ (1/2)"), "{s}");
+    a.handle_key(KeyEvent::from(KeyCode::Char('q')));
+    a.handle_key(KeyEvent::from(KeyCode::Enter));
+    let s = render(&a, 80, 24);
+    assert!(
+        s.contains("No row matches") && s.contains("Filter: wq (0/2)"),
+        "{s}"
+    );
+}

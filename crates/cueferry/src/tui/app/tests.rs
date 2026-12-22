@@ -3512,3 +3512,151 @@ fn the_launcher_offers_only_this_track_in_an_opened_list() {
     let a = opened_playlist(&[1, 2]);
     assert!(visible_keys(&a).contains(&"i"));
 }
+
+// ---- the filter (`v`) and the way to the playing track (`.`) ----
+
+fn typed(a: &mut App, text: &str) {
+    for c in text.chars() {
+        assert_eq!(a.handle_key(key(c)), None);
+    }
+}
+
+/// An opened playlist T1..T5 with the filter `t2`/`t4`-like names: rows "x1", "y2", "x3", "y4", "x5".
+fn mixed_list() -> App {
+    let mut a = opened_playlist(&[1, 2, 3, 4, 5]);
+    let view = &mut a.stacks[stack_index(Tab::Library).unwrap()].levels[0].view;
+    for (n, it) in view.items.iter_mut().enumerate() {
+        it.name = format!("{}{}", if n % 2 == 0 { "Xa" } else { "Yb" }, n + 1);
+        it.detail = Some("Some Band".into());
+    }
+    a
+}
+
+#[test]
+fn the_filter_moves_over_matching_rows_and_enter_plays_on_in_the_whole_list() {
+    let mut a = mixed_list();
+    a.handle_key(key('v'));
+    assert_eq!(a.mode, Mode::Filter);
+    typed(&mut a, "band yb");
+    assert_eq!((a.visible_rows(), a.selected), (vec![1, 3], 1));
+    assert_eq!(a.handle_key(code(KeyCode::Down)), None);
+    assert_eq!(a.selected, 3);
+    a.handle_key(code(KeyCode::Enter));
+    assert_eq!((a.mode, a.filter.as_str()), (Mode::Normal, "band yb"));
+    for (k, want) in [('j', 3), ('g', 1), ('k', 1), ('G', 3)] {
+        a.handle_key(key(k));
+        assert_eq!(a.selected, want, "{k}");
+    }
+    let Some(Cmd::PlayTracks(uris, _)) = a.handle_key(code(KeyCode::Enter)) else {
+        panic!("Enter should play on");
+    };
+    assert_eq!(uris, ["spotify:track:T4", "spotify:track:T5"]);
+    // Esc ends the filter first (the cursor stays on its row), then closes the list.
+    a.handle_key(code(KeyCode::Esc));
+    assert!(a.filter.is_empty() && a.list_open());
+    assert_eq!(a.selected, 3);
+    a.handle_key(code(KeyCode::Esc));
+    assert!(!a.list_open());
+}
+
+#[test]
+fn nothing_is_done_to_a_row_the_filter_hides() {
+    let mut a = mixed_list();
+    a.handle_key(key('v'));
+    typed(&mut a, "zzz");
+    a.handle_key(code(KeyCode::Enter));
+    assert!(a.visible_rows().is_empty());
+    for k in ['P', 'i', 'o', 'a', 'F', 'C'] {
+        assert_eq!(a.handle_key(key(k)), None, "{k}");
+        assert_eq!(a.mode, Mode::Normal, "{k}");
+    }
+    assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+    let keys = visible_keys(&a);
+    assert!(!keys.contains(&"i") && !keys.contains(&"a"), "{keys:?}");
+    // The playlists in the Library.
+    let mut a = App::new();
+    a.tab = Tab::Library;
+    a.on_playlists(playlists(), None);
+    a.handle_key(key('v'));
+    typed(&mut a, "zzz");
+    a.handle_key(code(KeyCode::Enter));
+    assert_eq!(a.handle_key(code(KeyCode::Enter)), None);
+    assert_eq!(a.handle_key(key('P')), None);
+}
+
+#[test]
+fn the_filter_works_on_the_playlists_and_ends_with_the_list_on_screen() {
+    let mut a = App::new();
+    a.tab = Tab::Library;
+    a.on_playlists(playlists(), None);
+    a.handle_key(key('v'));
+    typed(&mut a, "OTH");
+    assert_eq!(a.selected, 1);
+    a.handle_key(code(KeyCode::Enter));
+    let Some(Cmd::OpenPlaylist { token, id, .. }) = a.handle_key(code(KeyCode::Enter)) else {
+        panic!("Enter should open the playlist");
+    };
+    assert_eq!(id, "p2");
+    // The answer comes while the filter is being edited.
+    a.handle_key(key('v'));
+    a.on_playlist_items(token, "x", Ok(three_tracks()), None);
+    assert_eq!((a.mode, a.filter.as_str()), (Mode::Normal, ""));
+    // Another tab ends it too, and coming back shows every row.
+    a.handle_key(key('v'));
+    typed(&mut a, "t3");
+    a.handle_key(code(KeyCode::Enter));
+    a.handle_key(key('3'));
+    a.handle_key(key('4'));
+    assert_eq!((a.filter.as_str(), a.selected), ("", 2));
+}
+
+#[test]
+fn a_filter_reads_on_when_the_user_moves_down_and_finds_later_rows() {
+    let mut a = long_list();
+    a.handle_key(key('v'));
+    typed(&mut a, "no such row yet");
+    let (token, _) = asked(a.handle_key(code(KeyCode::Down)));
+    let mut page = rows(50, 50);
+    page[7].name = "no such row yet".into();
+    a.on_more(token, Ok((Rows::Items(page), None)));
+    assert_eq!((a.visible_rows(), a.selected), (vec![57], 57));
+}
+
+#[test]
+fn the_filter_text_can_be_edited_and_cancelled() {
+    let mut a = mixed_list();
+    a.handle_key(key('v'));
+    typed(&mut a, "yb2q");
+    a.handle_key(code(KeyCode::Backspace));
+    assert_eq!(a.filter, "yb2");
+    a.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert_eq!((a.filter.as_str(), a.mode), ("", Mode::Filter));
+    typed(&mut a, "yb");
+    a.handle_key(code(KeyCode::Esc));
+    assert_eq!((a.filter.as_str(), a.mode), ("", Mode::Normal));
+    assert!(a.list_open(), "Esc while typing ends only the filter");
+    // Not where there is no such list.
+    a.handle_key(key('3'));
+    a.handle_key(key('v'));
+    assert_eq!(a.mode, Mode::Normal);
+}
+
+#[test]
+fn a_dot_goes_to_the_playing_track_and_shows_it_when_the_filter_hides_it() {
+    let mut a = opened_playlist(&[1, 2, 3, 2]);
+    a.view.track = Some(crate::view::Track {
+        uri: "spotify:track:T2".into(),
+        ..Default::default()
+    });
+    for want in [1, 3, 1] {
+        assert_eq!(a.handle_key(key('.')), None);
+        assert_eq!(a.selected, want);
+    }
+    a.filter = "zzz".into();
+    a.handle_key(key('.'));
+    assert_eq!((a.filter.as_str(), a.selected), ("", 3));
+    a.view.track.as_mut().unwrap().uri = "spotify:track:T9".into();
+    a.handle_key(key('.'));
+    assert_eq!(a.selected, 3);
+    assert_eq!(a.message.as_deref(), Some(ts!("tui-playing-not-here")));
+}
