@@ -295,13 +295,13 @@ lin_run "$tmp/n-bad" --service --dry-run --name >/dev/null; code=$?
 check "name: --name needs a value" [ "$code" -eq 2 ]
 
 # macOS: LocalHostName first, then hostname -s
-h="$tmp/n-mac1"; mkdir -p "$h"; rm -f "$mac_state" "$tmp/hn"; set_lhn "Yohei-MacBook"
+h="$tmp/n-mac1"; mkdir -p "$h"; rm -f "$mac_state" "$tmp/hn"; set_lhn "Room-MacBook"
 out=$(mac_run "$h" --service)
-check "name mac: from LocalHostName" [ "$(mac_name "$h")" = cueferry-yohei-macbook ]
-check "name mac: the name is shown" grep -q 'device name: cueferry-yohei-macbook' <<<"$out"
+check "name mac: from LocalHostName" [ "$(mac_name "$h")" = cueferry-room-macbook ]
+check "name mac: the name is shown" grep -q 'device name: cueferry-room-macbook' <<<"$out"
 check "name mac: no placeholder left" bash -c '! grep -q "@[A-Z_]*@" "$0"' "$h/Library/LaunchAgents/$label.plist"
 set_lhn "Other"; mac_run "$h" --service >/dev/null
-check "name mac: a reinstall keeps the chosen name" [ "$(mac_name "$h")" = cueferry-yohei-macbook ]
+check "name mac: a reinstall keeps the chosen name" [ "$(mac_name "$h")" = cueferry-room-macbook ]
 mac_run "$h" --service --name studio >/dev/null
 check "name mac: --name changes it" [ "$(mac_name "$h")" = studio ]
 sed 's/<string>studio<\/string>/<string>cueferry-soloist<\/string>/' "$h/Library/LaunchAgents/$label.plist" > "$tmp/p" \
