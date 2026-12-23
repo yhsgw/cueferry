@@ -224,6 +224,9 @@ pub fn actions(app: &App) -> Vec<Action> {
     if app.list_open() || app.tab == Tab::Search {
         v.push(act(".", ts!("tui-hint-go-to-playing"), Some(c('.')), None));
     }
+    if app.tab != Tab::Queue {
+        v.push(act("W", ts!("tui-hint-queue-pane"), Some(c('W')), None));
+    }
     v.extend([
         act("f", ts!("tui-hint-favorite"), Some(c('f')), None),
         act("F", ts!("tui-menu-favorite-selected"), Some(c('F')), None),
@@ -261,7 +264,7 @@ pub fn actions(app: &App) -> Vec<Action> {
     v
 }
 
-/// The key hints, most important first. One row: the transport keys (`n`, `p`, `+`, `-`, `<`, `>`, `m`, `←`, `→`, `s`, `r`), `z`, `f`, `c`, `M` and `L`
+/// The key hints, most important first. One row: the transport keys (`n`, `p`, `+`, `-`, `<`, `>`, `m`, `←`, `→`, `s`, `r`), `z`, `f`, `c`, `M`, `W` and `L`
 /// are in the launcher (`?`) only, so that the row is the context: what to search, what Enter does here, how to go back.
 pub fn hint_row(app: &App) -> Vec<(&'static str, &'static str)> {
     let mut hints: Vec<Hint> = actions(app).into_iter().filter_map(|a| a.hint).collect();

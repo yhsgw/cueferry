@@ -22,7 +22,7 @@ Search, add to the queue, and switch tabs: a short recording with made-up data.
 | **Find and browse** | search for tracks, albums, artists, and playlists; browse an artist's albums and an album's tracks; recently played tracks |
 | **Queue** | add a track, show the upcoming tracks, and skip forward to a queued row in the TUI |
 | **Library and playlists** | favorites, saved albums, followed artists, and creating, changing, and deleting playlists |
-| **TUI** | five tabs (Home, Search, Queue, Library, Devices), key hints that follow the screen, a `?` menu of the actions that work now, rebindable keys, a [mini view](docs/tui.md#the-mini-view) for small terminals, and a [cover image](docs/tui.md#cover-art) in terminals that support Kitty graphics |
+| **TUI** | five tabs (Home, Search, Queue, Library, Devices), key hints that follow the screen, a `?` menu of the actions that work now, rebindable keys, a [mini view](docs/tui.md#the-mini-view) for small terminals, the [queue beside the list](docs/tui.md#the-queue-beside-the-list) on wide ones, and a [cover image](docs/tui.md#cover-art) in terminals that support Kitty graphics |
 | **Scripts** | `--json` and `--format` output, stable exit codes, `cueferry watch`, and shell completions |
 | **Media keys** | MPRIS on Linux and Now Playing on macOS |
 | **Languages** | English, Japanese, Korean, Spanish, German, and French |

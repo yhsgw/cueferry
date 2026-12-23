@@ -14,6 +14,7 @@ mod find;
 mod key_handlers;
 mod mini;
 mod paging;
+mod queue_pane;
 
 pub use edit::{Edit, Removal};
 pub use paging::{More, Next, Rows, Source};
@@ -518,6 +519,8 @@ pub struct App {
     pub term_size: (u16, u16),
     /// The mini view was chosen (`M`, `--mini`). A very short terminal shows it in any case (`is_mini`).
     pub mini: bool,
+    /// The queue beside the list was shown or hidden with `W`. `None`: the width of the terminal decides.
+    pub queue_pane: Option<bool>,
     /// The cover that was fetched last, and the URL it was last asked for (a failure is not asked again for the same track).
     cover: Option<Cover>,
     cover_asked: Option<String>,
@@ -592,6 +595,7 @@ impl App {
             cover_enabled: false,
             term_size: (0, 0),
             mini: false,
+            queue_pane: None,
             cover: None,
             cover_asked: None,
             diagnosing: false,
