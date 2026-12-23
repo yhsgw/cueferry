@@ -33,6 +33,7 @@ objc2-foundation = "0.3"
 objc2-media-player = "0.3"
 
 [dev-dependencies]
+tokio = { version = "1.54.1", features = ["test-util"] }
 tempfile = "3.27.0"
 url = "2.5.9"
 wiremock = "0.6.5"

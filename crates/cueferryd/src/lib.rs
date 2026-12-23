@@ -12,6 +12,7 @@ pub mod nowplaying_macos;
 pub mod remote;
 pub mod runtime;
 pub mod server;
+pub mod sleep;
 pub mod soloist;
 pub mod soloist_info;
 pub mod supervisor;

@@ -78,16 +78,19 @@ async fn main() {
         Duration::from_secs(15),
         active_rx,
     );
+    let sleep = Arc::new(cueferryd::sleep::SleepTimer::new(out.clone()));
     let handler = Arc::new(
         DaemonHandler::new(mgr)
             .with_api(api)
             .with_hub(out.clone())
+            .with_sleep(sleep.clone())
             .with_remote(RemoteRoute {
                 soloist_hub,
                 handle,
             }),
     );
 
+    let _sleep = cueferryd::daemon::spawn_sleep(sleep, handler.clone());
     let dir = prepare_runtime_dir(&base).expect("the directory is usable");
     let lock = acquire_lock(&dir).expect("no other demo is running there");
     let listener = bind_socket(&dir, &lock).expect("the socket can be created");

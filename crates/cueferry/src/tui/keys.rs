@@ -1,7 +1,7 @@
 //! Rebinding the TUI's single-character keys (`~/.config/cueferry/keys.conf`).
 //!
 //! Format: one `action = key` per line; `#` starts a comment; `key` is one character or `space`.
-//! A rebound action stops responding to its default key. Typing mode, the playlist and language pickers, `Enter`, the arrows, `Tab`,
+//! A rebound action stops responding to its default key. Typing mode, the playlist, language and sleep timer pickers, `Enter`, the arrows, `Tab`,
 //! the tab numbers `1`-`5`, `j`/`k`/`P`/`=`, and the list commands `t`/`g`/`G`/`S`/`A`/`R`/`H` are fixed and cannot be bound.
 //! The arrows always keep their own meaning, even when `seek_back`/`seek_forward` are rebound.
 
@@ -30,6 +30,7 @@ pub const ACTIONS: &[(&str, char)] = &[
     ("playlist_add_selected", 'C'),
     ("shuffle", 's'),
     ("repeat", 'r'),
+    ("sleep", 'z'),
     ("volume_up", '+'),
     ("volume_down", '-'),
     ("volume_up_big", '>'),
@@ -227,8 +228,8 @@ mod tests {
         let m = KeyMap::parse("favorite = y\nvolume_up = u").unwrap();
         assert_eq!(m.show("f/F"), "y/F");
         assert_eq!(m.show("+/-"), "u/-");
-        let m = KeyMap::parse("play_pause = z").unwrap();
-        assert_eq!(m.show("space"), "z");
+        let m = KeyMap::parse("play_pause = y").unwrap();
+        assert_eq!(m.show("space"), "y");
     }
 
     #[test]

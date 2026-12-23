@@ -517,14 +517,16 @@ mod tests {
                 let e = read_value(&mut fast).await;
                 last = e["seq"].as_u64().unwrap();
             }
-            last
+            // Its connection goes back too: a closed subscriber is not counted.
+            (last, fast)
         });
         let pad = "x".repeat(30_000);
         for i in 1..=200u64 {
             f.hub.publish(json!({"n": i, "pad": pad}));
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
-        assert_eq!(fast_task.await.unwrap(), 200);
+        let (last, _fast) = fast_task.await.unwrap();
+        assert_eq!(last, 200);
         // The slow subscriber has been cut off (only the fast subscriber remains).
         assert_eq!(f.hub.subscriber_count(), 1);
         // When the slow subscriber starts reading, the instruction to fetch again arrives after what had piled up.

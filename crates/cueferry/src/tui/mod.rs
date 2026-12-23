@@ -695,6 +695,10 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
                 }
                 continue;
             }
+            Cmd::Sleep(choice) => {
+                let (method, params) = sleep_request(choice);
+                (method, params, "")
+            }
             Cmd::QueueAdd(uri) => ("queue.add", json!({"uri": uri}), ts!("tui-queue-added")),
             Cmd::PlayTracks(uris, from) => (
                 "playback.play_tracks",
@@ -742,6 +746,15 @@ async fn is_at(client: &mut Client, id: &str, uri: &str, position: u32) -> Resul
     let v = client.read("playlist.items", params).await;
     let v = v.map_err(|e| e.to_string())?;
     Ok(v["items"][0]["uri"] == uri)
+}
+
+/// The request for a choice of the sleep timer.
+fn sleep_request(choice: app::SleepChoice) -> (&'static str, Value) {
+    match choice {
+        app::SleepChoice::Minutes(n) => ("sleep.set", json!({"minutes": n})),
+        app::SleepChoice::TrackEnd => ("sleep.set", json!({"track": true})),
+        app::SleepChoice::Off => ("sleep.clear", json!({})),
+    }
 }
 
 /// Reverse the favorite state and return the new state (whether it is a favorite).
@@ -981,6 +994,23 @@ mod tests {
         // The first look can still see the list as it was before our own last change.
         let (r, seen) = asked(vec![at_row("b"), at_row("a"), json!({})], move_a()).await;
         assert_eq!((r, seen.len()), (Ok(()), 3));
+    }
+
+    #[test]
+    fn each_choice_of_the_sleep_timer_is_one_request() {
+        for (choice, want) in [
+            (
+                app::SleepChoice::Minutes(45),
+                ("sleep.set", json!({"minutes": 45})),
+            ),
+            (
+                app::SleepChoice::TrackEnd,
+                ("sleep.set", json!({"track": true})),
+            ),
+            (app::SleepChoice::Off, ("sleep.clear", json!({}))),
+        ] {
+            assert_eq!(sleep_request(choice), want);
+        }
     }
 
     #[tokio::test]

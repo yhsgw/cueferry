@@ -3,10 +3,10 @@
 mod columns;
 
 use super::actions::mode_hints;
-use super::app::{App, Browse, Item, Kind, Link, Mode, More, SearchState, Tab};
+use super::app::{App, Browse, Item, Kind, Link, Mode, More, SearchState, SleepChoice, Tab};
 use super::cover::{COVER_COLS, COVER_ROWS};
 use crate::diagnosis::Blocker;
-use crate::view::Track;
+use crate::view::{Sleep, Track, minutes_left};
 use columns::{Cells, Columns};
 use cueferry_proto::paths::Os;
 
@@ -52,20 +52,13 @@ pub fn draw(f: &mut Frame, app: &App) {
     if app.mode == Mode::Language {
         draw_language(f, app);
     }
+    if app.mode == Mode::Sleep {
+        draw_sleep(f, app);
+    }
 }
 
 /// The language picker: every language by its own name, `*` on the one in use, the first nine numbered.
-/// It is drawn over everything above the status line and the hint rows (not over the body only: the body can be a single row
-/// on a short screen). If the list does not fit with a frame, the frame is dropped; if even that does not fit, the list scrolls.
 fn draw_language(f: &mut Frame, app: &App) {
-    let full = f.area();
-    let avail = Rect {
-        height: full.height.saturating_sub(2),
-        ..full
-    };
-    if avail.height == 0 || avail.width == 0 {
-        return;
-    }
     let current = cueferry_i18n::lang();
     let rows: Vec<ListItem> = cueferry_i18n::Lang::picker_order()
         .iter()
@@ -80,8 +73,6 @@ fn draw_language(f: &mut Frame, app: &App) {
             ListItem::new(format!("{mark} {number}  {}", l.native_name()))
         })
         .collect();
-    let n = rows.len() as u16;
-    let width = avail.width.min(40);
     // The title is in the current language, plus the English word so that it can be found from any language.
     let word = ts!("tui-language-title");
     let mut title = if word == "Language" {
@@ -89,9 +80,44 @@ fn draw_language(f: &mut Frame, app: &App) {
     } else {
         format!(" {word} · Language ")
     };
-    if Span::raw(title.clone()).width() + 2 > width as usize {
+    if Span::raw(title.clone()).width() + 2 > CHOICE_WIDTH.min(f.area().width) as usize {
         title = " Language ".into();
     }
+    draw_choice(f, title, rows, app.lang_cursor);
+}
+
+/// The choice of when the sleep timer pauses playback.
+fn draw_sleep(f: &mut Frame, app: &App) {
+    let rows = SleepChoice::ALL
+        .iter()
+        .map(|c| {
+            ListItem::new(match c {
+                SleepChoice::Minutes(n) => t!("tui-sleep-minutes", minutes = n),
+                SleepChoice::TrackEnd => ts!("tui-sleep-track-end").into(),
+                SleepChoice::Off => ts!("tui-sleep-turn-off").into(),
+            })
+        })
+        .collect();
+    let title = format!(" {} ", ts!("tui-hint-sleep"));
+    draw_choice(f, title, rows, app.sleep_cursor);
+}
+
+const CHOICE_WIDTH: u16 = 40;
+
+/// A short list to choose from, in the middle of the screen.
+/// It is drawn over everything above the status line and the hint rows (not over the body only: the body can be a single row
+/// on a short screen). If the list does not fit with a frame, the frame is dropped; if even that does not fit, the list scrolls.
+fn draw_choice(f: &mut Frame, title: String, rows: Vec<ListItem>, cursor: usize) {
+    let full = f.area();
+    let avail = Rect {
+        height: full.height.saturating_sub(2),
+        ..full
+    };
+    if avail.height == 0 || avail.width == 0 {
+        return;
+    }
+    let n = rows.len() as u16;
+    let width = avail.width.min(CHOICE_WIDTH);
     let framed = n + 2 <= avail.height;
     let titled = !framed && n < avail.height;
     let height = if framed {
@@ -126,7 +152,7 @@ fn draw_language(f: &mut Frame, app: &App) {
     } else {
         rect
     };
-    let selected = app.lang_cursor.min(rows.len().saturating_sub(1));
+    let selected = cursor.min(rows.len().saturating_sub(1));
     render_list(f, list_area, rows, selected, "");
 }
 
@@ -460,8 +486,20 @@ fn player_status(app: &App) -> String {
         "paused" => t!("tui-paused-on", device = device),
         _ => t!("tui-output-on", device = device),
     };
+    // The sleep timer comes right after the place, so that a narrow screen still shows it.
+    let sleep = match v.sleep {
+        Some(Sleep::At(until)) => t!("tui-sleep-left", minutes = minutes_left(until, app.now_ms)),
+        Some(Sleep::TrackEnd) => ts!("tui-sleep-left-track").into(),
+        None => String::new(),
+    };
+    let sleep = if sleep.is_empty() {
+        sleep
+    } else {
+        format!("  {sleep}")
+    };
     t!(
         "tui-status-line",
+        sleep = sleep,
         icon = icon,
         place = place,
         active = if v.is_active {

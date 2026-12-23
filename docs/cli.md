@@ -15,6 +15,7 @@ cueferry login | logout | status        # log in (approve in the browser), log o
 cueferry doctor                         # diagnose the settings (Client ID, file modes), cueferryd, login, the playback backend, and the Soloist expiry
 cueferry tui                            # terminal UI
 cueferry play [uri | --name <text> [--kind track|album|artist|playlist]] | pause | next | prev | seek <seconds> | vol <0-100> | shuffle on|off | repeat off|context|track
+cueferry sleep [<minutes> | track | off]  # pause after some minutes (1-1440) or at the end of the track; alone, show the timer
 cueferry search <terms> [--kind track|album|artist|playlist] [--limit 1-10] [--offset N]
 cueferry queue add <uri>                # while this PC is playing, a track goes to Soloist directly (no Web API request)
 cueferry device list | use <name>

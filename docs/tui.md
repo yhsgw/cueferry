@@ -27,12 +27,12 @@ The player at the top has no frame. It shows:
 - the title (bold, in the accent color);
 - the artists and album;
 - the progress bar;
-- when the terminal is at least 18 rows high, where it plays (`Playing on Kitchen`, `Paused on Kitchen`, or `Device: Kitchen` when it is stopped), with the volume, shuffle and repeat.
+- when the terminal is at least 18 rows high, where it plays (`Playing on Kitchen`, `Paused on Kitchen`, or `Device: Kitchen` when it is stopped), with the volume, shuffle and repeat, and the sleep timer while it is on.
 
 | Terminal height | What the player shows |
 |---|---|
 | 18 rows or more | everything above |
-| 12 to 17 rows | without the last line (where it plays, volume, shuffle, repeat) |
+| 12 to 17 rows | without the last line (where it plays, volume, shuffle, repeat, sleep timer) |
 | shorter | the title and the progress bar only |
 
 Set `CUEFERRY_CONTRAST=high` for a high-contrast look (no dim text, a black-on-white progress bar).
@@ -44,7 +44,7 @@ The bottom of the TUI always shows one line of key hints for what you can do her
 - Key names are in reverse video.
 - The content changes by tab and while typing.
 - On a narrow terminal, lower-priority hints are dropped first. On a very narrow one only the keys `q` and `?` are shown.
-- The transport keys (`n`, `p`, `+`, `-`, `>`, `<`, `m`, the arrows, `s`, `r`), `f`/`F`, `c`/`C` and `L` are not in the line; `?` lists them.
+- The transport keys (`n`, `p`, `+`, `-`, `>`, `<`, `m`, the arrows, `s`, `r`), `z`, `f`/`F`, `c`/`C` and `L` are not in the line; `?` lists them.
 
 ### Messages
 
@@ -62,6 +62,7 @@ The line above the key hints shows the result of what you did. It goes away afte
 | `←` / `→` (or `h` / `l`) | seek 10 s |
 | `s` | shuffle |
 | `r` | repeat |
+| `z` | sleep timer: 15, 30, 45, 60 or 90 minutes, the end of the track, or off (see [Sleep timer](playback.md#sleep-timer)) |
 | `j` / `k` | move |
 | `PageUp` / `PageDown` | move 10 rows |
 | `Home` / `End` or `g` / `G` | first / last |

@@ -45,6 +45,17 @@ MPRIS does no periodic fetching.
 > [!NOTE]
 > The target device must have Spotify running (it must appear in the device list).
 
+## Sleep timer
+
+`z` in the TUI, or `cueferry sleep 30` (minutes, 1 to 1440), `cueferry sleep track` (the end of the track) and `cueferry sleep off`. When it is time, whatever is playing is paused, on this PC or on another device.
+
+- `cueferryd` keeps the timer, so it works with the TUI closed. It is lost when `cueferryd` restarts.
+- Setting it again replaces the timer. Pausing by hand does not end it; if nothing is playing when the minutes are over, nothing happens.
+- After a suspend that lasted past the time, playback is paused right after the PC wakes up.
+- The end of the track is about 1 second before its real end (2 seconds on another device), so that the next track is not heard. If you go to another track, it is the end of that one. With one track on repeat on another device, the end can be missed; it is then the next time.
+- While it waits for the end of a track on another device, `cueferryd` reads that device's state every 3 seconds, as it does while the TUI is open.
+- If the pause fails (no network, for example), it is tried again for about 3 minutes.
+
 ## Audio quality (lossless)
 
 - Soloist supports lossless (up to 24-bit/44.1 kHz, Premium), according to its official README.
