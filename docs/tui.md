@@ -37,6 +37,23 @@ The player at the top has no frame. It shows:
 
 Set `CUEFERRY_CONTRAST=high` for a high-contrast look (no dim text, a black-on-white progress bar).
 
+### The mini view
+
+`M` shows only the player, in at most four rows, for a corner of the screen; `M` again goes back. `cueferry tui --mini` starts with it. A terminal of 5 rows or fewer shows it by itself.
+
+| Rows | What it shows |
+|---|---|
+| 4 or more | the title and artist, the progress, the device with the volume and the sleep timer, and key hints |
+| 3 | without the key hints |
+| 2 | the title and the progress |
+| 1 | the title and the time |
+
+- The keys for playback, volume, seeking, shuffle, repeat, the favorite of the playing track (`f`), the sleep timer (`z`), `O` and `q` work. `q` quits, even with a list open in the full view.
+- The keys that act on a row (`Enter`, `a`, `x` and so on) do nothing, because no row is shown.
+- `/`, `?`, `c`, `L`, `Tab` and the tab numbers go back to the full view and work there. In a terminal of 5 rows or fewer they only say that it has to be taller.
+- Messages, and the choice of `z` (`↑` / `↓`, `Enter`), take the last row for as long as they are there.
+- There is no cover, and the choice of the view is not saved.
+
 ### Key hints
 
 The bottom of the TUI always shows one line of key hints for what you can do here.
@@ -44,7 +61,7 @@ The bottom of the TUI always shows one line of key hints for what you can do her
 - Key names are in reverse video.
 - The content changes by tab and while typing.
 - On a narrow terminal, lower-priority hints are dropped first. On a very narrow one only the keys `q` and `?` are shown.
-- The transport keys (`n`, `p`, `+`, `-`, `>`, `<`, `m`, the arrows, `s`, `r`), `z`, `f`/`F`, `c`/`C` and `L` are not in the line; `?` lists them.
+- The transport keys (`n`, `p`, `+`, `-`, `>`, `<`, `m`, the arrows, `s`, `r`), `z`, `f`/`F`, `c`/`C`, `M` and `L` are not in the line; `?` lists them.
 
 ### Messages
 
@@ -62,6 +79,7 @@ The line above the key hints shows the result of what you did. It goes away afte
 | `←` / `→` (or `h` / `l`) | seek 10 s |
 | `s` | shuffle |
 | `r` | repeat |
+| `M` | the [mini view](#the-mini-view), and back |
 | `z` | sleep timer: 15, 30, 45, 60 or 90 minutes, the end of the track, or off (see [Sleep timer](playback.md#sleep-timer)) |
 | `j` / `k` | move |
 | `PageUp` / `PageDown` | move 10 rows |

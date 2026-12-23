@@ -246,6 +246,7 @@ pub fn actions(app: &App) -> Vec<Action> {
             None,
             same(90, "j/k", ts!("tui-hint-move")),
         ),
+        act("M", ts!("tui-hint-mini"), Some(c('M')), None),
         act("L", ts!("tui-hint-language"), Some(c('L')), None),
         // The link back to Spotify that goes with the cover: in the hints only while a cover is on screen.
         act(
@@ -260,7 +261,7 @@ pub fn actions(app: &App) -> Vec<Action> {
     v
 }
 
-/// The key hints, most important first. One row: the transport keys (`n`, `p`, `+`, `-`, `<`, `>`, `m`, `←`, `→`, `s`, `r`), `z`, `f`, `c` and `L`
+/// The key hints, most important first. One row: the transport keys (`n`, `p`, `+`, `-`, `<`, `>`, `m`, `←`, `→`, `s`, `r`), `z`, `f`, `c`, `M` and `L`
 /// are in the launcher (`?`) only, so that the row is the context: what to search, what Enter does here, how to go back.
 pub fn hint_row(app: &App) -> Vec<(&'static str, &'static str)> {
     let mut hints: Vec<Hint> = actions(app).into_iter().filter_map(|a| a.hint).collect();
@@ -329,6 +330,24 @@ pub fn mode_hints(app: &App) -> Vec<(&'static str, &'static str)> {
         // The same table feeds the launcher, so the two cannot disagree.
         Mode::Normal => hint_row(app),
     }
+}
+
+/// The key hints of the mini view, most important first. In a very short terminal there is no full view to go to.
+pub fn mini_hints(app: &App) -> Vec<(&'static str, &'static str)> {
+    let mut hints = vec![
+        ("space", ts!("tui-hint-play-pause")),
+        ("n", ts!("tui-hint-next")),
+        ("p", ts!("tui-hint-prev")),
+    ];
+    if !app.is_too_short() {
+        hints.push(("M", ts!("tui-hint-full")));
+    }
+    hints.extend([
+        ("q", ts!("tui-hint-quit")),
+        ("+/-", ts!("tui-hint-volume")),
+        ("z", ts!("tui-hint-sleep")),
+    ]);
+    hints
 }
 
 #[cfg(test)]
@@ -415,6 +434,7 @@ mod tests {
     fn the_bar_leaves_out_what_the_launcher_has_and_still_offers_it_there() {
         let left_out = [
             "n", "p", "+", "-", ">", "<", "m", "←", "→", "s", "r", "f", "F", "c", "C", "L", "z",
+            "M",
         ];
         for tab in Tab::ALL {
             let a = app_on(tab);

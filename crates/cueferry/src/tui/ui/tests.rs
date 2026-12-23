@@ -1583,3 +1583,120 @@ fn the_choice_of_the_sleep_timer_is_drawn() {
         render(&a, w, h);
     }
 }
+
+// ---- The mini view ----
+
+fn mini(w: u16, h: u16) -> (App, Vec<String>) {
+    let mut a = app();
+    a.term_size = (w, h);
+    a.mini = true;
+    let rows = lines(&a, w, h);
+    (a, rows)
+}
+
+fn lines(a: &App, w: u16, h: u16) -> Vec<String> {
+    render(a, w, h).split('\n').map(str::to_string).collect()
+}
+
+#[test]
+fn the_mini_view_shows_as_much_as_fits() {
+    let (_, r) = mini(70, 10);
+    assert!(
+        r[0].starts_with("▶ rise — Origa, B") && r[0].ends_with("Spotify"),
+        "{r:?}"
+    );
+    assert!(r[1].contains("1:00 / 3:20"), "{r:?}");
+    assert!(r[2].contains("cueferry-soloist  Volume 40%"), "{r:?}");
+    assert!(
+        r[3].contains("space Play/Pause") && r[3].contains("M Full view"),
+        "{r:?}"
+    );
+    assert!(r[4..].iter().all(|l| l.trim().is_empty()), "{r:?}");
+    let (_, r) = mini(70, 3);
+    assert!(
+        r[1].contains("1:00") && r[2].contains("Volume 40%"),
+        "{r:?}"
+    );
+    let (_, r) = mini(70, 2);
+    assert!(
+        r[0].ends_with("Spotify") && r[1].contains("1:00 / 3:20"),
+        "{r:?}"
+    );
+    let (_, r) = mini(70, 1);
+    assert!(
+        r[0].starts_with("▶ rise") && r[0].ends_with("1:00 / 3:20"),
+        "{r:?}"
+    );
+    assert!(r[0].contains("Spotify"), "{r:?}");
+    // Narrow: the title is cut, the time stays.
+    let (_, r) = mini(20, 1);
+    assert_eq!(r[0], "▶ rise…  1:00 / 3:20");
+}
+
+#[test]
+fn a_very_short_terminal_shows_the_mini_view_by_itself() {
+    let mut a = app();
+    for h in 1..=5 {
+        a.term_size = (60, h);
+        let r = lines(&a, 60, h);
+        assert!(r[0].starts_with("▶ rise"), "{h}: {r:?}");
+        assert!(!r.concat().contains("Library"), "{h}: {r:?}");
+        // There is no full view to go to.
+        assert!(!r.concat().contains("Full view"), "{h}: {r:?}");
+    }
+    a.term_size = (60, 6);
+    assert!(lines(&a, 60, 6).concat().contains("Library"));
+}
+
+#[test]
+fn the_mini_view_says_messages_and_the_sleep_timer_on_its_last_row() {
+    for (h, last) in [(1, 0), (2, 1), (3, 2), (4, 3), (9, 3)] {
+        let (mut a, _) = mini(60, h);
+        a.message = Some(crate::tui::message::Message::error("broken".into()));
+        assert!(lines(&a, 60, h)[last].contains("✗ broken"), "{h}");
+        a.message = None;
+        a.handle_key(KeyEvent::from(KeyCode::Char('z')));
+        a.handle_key(KeyEvent::from(KeyCode::Down));
+        let r = lines(&a, 60, h);
+        assert!(
+            r[last].contains("Sleep timer") && r[last].contains("30 min"),
+            "{r:?}"
+        );
+    }
+    let (mut a, _) = mini(60, 4);
+    a.view.sleep = Some(Sleep::At(a.now_ms + 24 * 60_000));
+    assert!(lines(&a, 60, 4)[2].contains("Sleep: 24 min"));
+    a.link = Link::Disconnected;
+    let r = lines(&a, 60, 4);
+    assert!(
+        !r[3].contains("Play/Pause") && !r[3].trim().is_empty(),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn the_mini_view_draws_at_any_size() {
+    for h in 0..8 {
+        for w in 0..30 {
+            let (mut a, _) = mini(w, h);
+            a.blocker = Some(Blocker::NotLoggedIn);
+            render(&a, w, h);
+            a.view.track = None;
+            a.blocker = None;
+            render(&a, w, h);
+        }
+    }
+}
+
+#[test]
+fn the_mini_view_tells_what_blocks_playback() {
+    let (mut a, _) = mini(70, 4);
+    a.blocker = Some(Blocker::NotLoggedIn);
+    let (what, next) = guide_text(Blocker::NotLoggedIn);
+    let r = lines(&a, 70, 4);
+    assert!(
+        r[0].contains(&what[..10]) && r[1].contains(&next[..10]),
+        "{r:?}"
+    );
+    assert!(!r[0].contains("Spotify "), "{r:?}");
+}

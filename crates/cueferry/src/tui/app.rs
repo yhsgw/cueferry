@@ -12,6 +12,7 @@ use serde_json::Value;
 mod edit;
 mod find;
 mod key_handlers;
+mod mini;
 mod paging;
 
 pub use edit::{Edit, Removal};
@@ -515,6 +516,8 @@ pub struct App {
     pub cover_enabled: bool,
     /// The size of the terminal (columns, rows), kept up to date by the draw loop.
     pub term_size: (u16, u16),
+    /// The mini view was chosen (`M`, `--mini`). A very short terminal shows it in any case (`is_mini`).
+    pub mini: bool,
     /// The cover that was fetched last, and the URL it was last asked for (a failure is not asked again for the same track).
     cover: Option<Cover>,
     cover_asked: Option<String>,
@@ -588,6 +591,7 @@ impl App {
             high_contrast: false,
             cover_enabled: false,
             term_size: (0, 0),
+            mini: false,
             cover: None,
             cover_asked: None,
             diagnosing: false,
@@ -1164,7 +1168,7 @@ impl App {
 
     /// The terminal is big enough to give the cover room.
     fn cover_room(&self) -> bool {
-        self.term_size.0 >= MIN_WIDTH && self.term_size.1 >= MIN_HEIGHT
+        !self.is_mini() && self.term_size.0 >= MIN_WIDTH && self.term_size.1 >= MIN_HEIGHT
     }
 
     /// Ask for the cover of the playing track, once per track, when it can be shown. It is asked again for the same

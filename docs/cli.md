@@ -13,7 +13,7 @@
 ```
 cueferry login | logout | status        # log in (approve in the browser), log out and delete the stored tokens, show the login state
 cueferry doctor                         # diagnose the settings (Client ID, file modes), cueferryd, login, the playback backend, and the Soloist expiry
-cueferry tui                            # terminal UI
+cueferry tui [--mini]                   # terminal UI (--mini: only the player, in at most four rows)
 cueferry play [uri | --name <text> [--kind track|album|artist|playlist]] | pause | next | prev | seek <seconds> | vol <0-100> | shuffle on|off | repeat off|context|track
 cueferry sleep [<minutes> | track | off]  # pause after some minutes (1-1440) or at the end of the track; alone, show the timer
 cueferry search <terms> [--kind track|album|artist|playlist] [--limit 1-10] [--offset N]

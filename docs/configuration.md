@@ -47,6 +47,7 @@ play_pause = space
 | `shuffle` | s |
 | `repeat` | r |
 | `sleep` | z |
+| `mini` | M |
 | `volume_up` | + |
 | `volume_down` | - |
 | `volume_up_big` | > |
