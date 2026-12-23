@@ -32,6 +32,7 @@ pub const ACTIONS: &[(&str, char)] = &[
     ("repeat", 'r'),
     ("sleep", 'z'),
     ("mini", 'M'),
+    ("queue_pane", 'W'),
     ("volume_up", '+'),
     ("volume_down", '-'),
     ("volume_up_big", '>'),

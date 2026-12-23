@@ -1700,3 +1700,152 @@ fn the_mini_view_tells_what_blocks_playback() {
     );
     assert!(!r[0].contains("Spotify "), "{r:?}");
 }
+
+// ---- The queue beside the list ----
+
+/// The Home tab with one album, on a terminal of this size.
+fn wide(w: u16, h: u16) -> App {
+    let mut a = app();
+    a.term_size = (w, h);
+    a.tab = Tab::Home;
+    a.home = vec![Item {
+        name: "Album A".into(),
+        uri: "spotify:album:1".into(),
+        detail: Some("Artist".into()),
+        album: None,
+        artist: None,
+        position: None,
+        duration_ms: None,
+    }];
+    a
+}
+
+fn press(a: &mut App, c: char) {
+    assert_eq!(a.handle_key(KeyEvent::from(KeyCode::Char(c))), None, "{c}");
+}
+
+/// Where the queue starts (the column of the line before it), if it is beside the list.
+fn queue_at(a: &App) -> Option<usize> {
+    let (w, h) = a.term_size;
+    let r = lines(a, w, h);
+    let title = r.iter().find(|l| l.contains("│ 3 Queue"))?;
+    let row = r.iter().find(|l| l.contains("│ next one — C"));
+    assert!(row.is_some(), "the title comes with the rows: {r:?}");
+    title.chars().position(|c| c == '│')
+}
+
+#[test]
+fn a_wide_terminal_shows_the_queue_beside_the_list() {
+    // The list keeps 90 columns, so that it has the album, and a space parts it from the line. The queue takes the
+    // rest, up to 60.
+    for (w, want) in [
+        (80, None),
+        (130, None),
+        (131, Some(91)),
+        (150, Some(101)),
+        (240, Some(181)),
+    ] {
+        assert_eq!(queue_at(&wide(w, 24)), want, "{w}");
+    }
+}
+
+#[test]
+fn the_queue_is_beside_every_tab_but_its_own() {
+    for tab in Tab::ALL {
+        let mut a = wide(140, 24);
+        a.tab = tab;
+        assert_eq!(queue_at(&a).is_some(), tab != Tab::Queue, "{tab:?}");
+    }
+}
+
+#[test]
+fn w_shows_and_hides_the_queue_beside_the_list() {
+    let mut a = wide(140, 24);
+    press(&mut a, 'W');
+    assert_eq!(queue_at(&a), None);
+    press(&mut a, 'W');
+    assert!(queue_at(&a).is_some());
+    // From 100 columns on, there is room when it is asked for.
+    let mut a = wide(100, 24);
+    assert_eq!(queue_at(&a), None);
+    press(&mut a, 'W');
+    assert_eq!(queue_at(&a), Some(61));
+    // The choice stays while the terminal is too narrow for it.
+    a.term_size = (99, 24);
+    assert_eq!(queue_at(&a), None);
+    a.term_size = (100, 24);
+    assert!(queue_at(&a).is_some());
+}
+
+#[test]
+fn w_says_when_the_terminal_is_too_narrow() {
+    let mut a = wide(99, 24);
+    press(&mut a, 'W');
+    let said = a.message.take().expect("a message");
+    assert!(said.contains("100"), "{}", &*said);
+    a.term_size = (120, 24);
+    assert_eq!(queue_at(&a), None, "nothing was chosen");
+}
+
+#[test]
+fn w_does_nothing_where_the_queue_is_not_beside_a_list() {
+    // On the Queue tab, and in the mini view.
+    let mut a = wide(140, 24);
+    a.tab = Tab::Queue;
+    press(&mut a, 'W');
+    a.tab = Tab::Home;
+    a.mini = true;
+    assert_eq!(queue_at(&a), None);
+    press(&mut a, 'W');
+    a.mini = false;
+    assert!(queue_at(&a).is_some());
+}
+
+#[test]
+fn the_queue_beside_the_list_says_why_it_is_empty() {
+    let mut a = wide(140, 24);
+    a.view.queue.clear();
+    let own = |a: &mut App| {
+        a.tab = Tab::Queue;
+        let r = lines(a, 140, 24);
+        a.tab = Tab::Home;
+        // Its first words: the text can be wrapped beside the list.
+        r[5].trim().chars().take(20).collect::<String>()
+    };
+    for control in ["", "remote"] {
+        a.view.control = control.into();
+        let text = own(&mut a);
+        assert!(!text.is_empty());
+        let r = lines(&a, 140, 24).join("\n");
+        assert!(r.contains(&format!("│ {text}")), "{text}: {r}");
+    }
+}
+
+#[test]
+fn a_long_row_beside_the_list_is_cut_and_only_what_fits_is_shown() {
+    let mut a = wide(131, 12);
+    let mut t = a.view.queue[0].clone();
+    t.name = "長い曲名".repeat(10);
+    a.view.queue = vec![t; 50];
+    let r = lines(&a, 131, 12);
+    let cut = r.iter().filter(|l| l.contains("│ 長い") && l.contains('…'));
+    // 12 rows less the player, the tabs, the queue's title and the two rows at the bottom.
+    assert_eq!(
+        cut.count(),
+        12 - usize::from(player_height(12)) - 4,
+        "{r:?}"
+    );
+}
+
+#[test]
+fn the_queue_beside_the_list_draws_at_any_size() {
+    for w in (1..=300).step_by(7) {
+        for h in [6, 7, 12, 40] {
+            let mut a = wide(w, h);
+            press(&mut a, 'W');
+            render(&a, w, h);
+            press(&mut a, 'W');
+            render(&a, w, h);
+        }
+    }
+}

@@ -600,6 +600,10 @@ impl App {
                 self.mini = true;
                 None
             }
+            KeyCode::Char('W') => {
+                self.toggle_queue_pane();
+                None
+            }
             KeyCode::Char('z') => {
                 self.sleep_cursor = 0;
                 self.mode = Mode::Sleep;

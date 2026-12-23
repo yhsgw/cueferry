@@ -2,6 +2,7 @@
 
 mod columns;
 mod mini;
+mod queue_pane;
 
 use super::actions::mode_hints;
 use super::app::{App, Browse, Item, Kind, Link, Mode, More, SearchState, SleepChoice, Tab};
@@ -585,6 +586,7 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_body(f: &mut Frame, app: &App, area: Rect) {
+    let area = queue_pane::draw(f, app, area);
     // A list opened from this tab covers the tab's own content.
     if let Some(view) = app.list_view() {
         draw_list_view(f, app, view, area);
@@ -648,13 +650,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                 .iter()
                 .map(|t| ListItem::new(columns.line(&queue_cells(t))))
                 .collect();
-            // While another device is playing, the queue is not fetched (it is not empty).
-            let empty = if app.view.control == "remote" {
-                ts!("tui-queue-unavailable-remote")
-            } else {
-                ts!("tui-queue-empty")
-            };
-            render_list(f, area, items, app.selected, empty);
+            render_list(f, area, items, app.selected, queue_empty(app));
         }
         Tab::Home => {
             let items = item_rows(app, area.width, &app.home, 0..app.home.len());
@@ -785,6 +781,16 @@ fn item_cells<'a>(app: &App, it: &'a Item) -> Cells<'a> {
         by: it.detail.clone(),
         album: it.album.as_ref().map(|(name, _)| name.as_str()),
         ms: it.duration_ms,
+    }
+}
+
+/// Why there are no rows in the queue.
+fn queue_empty(app: &App) -> &'static str {
+    // While another device is playing, the queue is not fetched (it is not empty).
+    if app.view.control == "remote" {
+        ts!("tui-queue-unavailable-remote")
+    } else {
+        ts!("tui-queue-empty")
     }
 }
 

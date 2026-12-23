@@ -54,6 +54,14 @@ Set `CUEFERRY_CONTRAST=high` for a high-contrast look (no dim text, a black-on-w
 - Messages, and the choice of `z` (`↑` / `↓`, `Enter`), take the last row for as long as they are there.
 - There is no cover, and the choice of the view is not saved.
 
+### The queue beside the list
+
+On a terminal of 131 columns or more, the upcoming tracks are shown at the right of every tab except Queue, so you see what `a` added without leaving the list. The list keeps at least 90 columns, enough for its album column.
+
+- `W` hides it, and shows it again. Between 100 and 130 columns it is shown only when you press `W`, and the list then leaves out its album column.
+- It shows as many tracks as fit. To choose one, go to the [Queue tab](#queue) (`3`): the cursor and `Enter` always belong to the list.
+- The choice is kept until you quit.
+
 ### Key hints
 
 The bottom of the TUI always shows one line of key hints for what you can do here.
@@ -61,7 +69,7 @@ The bottom of the TUI always shows one line of key hints for what you can do her
 - Key names are in reverse video.
 - The content changes by tab and while typing.
 - On a narrow terminal, lower-priority hints are dropped first. On a very narrow one only the keys `q` and `?` are shown.
-- The transport keys (`n`, `p`, `+`, `-`, `>`, `<`, `m`, the arrows, `s`, `r`), `z`, `f`/`F`, `c`/`C`, `M` and `L` are not in the line; `?` lists them.
+- The transport keys (`n`, `p`, `+`, `-`, `>`, `<`, `m`, the arrows, `s`, `r`), `z`, `f`/`F`, `c`/`C`, `M`, `W` and `L` are not in the line; `?` lists them.
 
 ### Messages
 
@@ -80,6 +88,7 @@ The line above the key hints shows the result of what you did. It goes away afte
 | `s` | shuffle |
 | `r` | repeat |
 | `M` | the [mini view](#the-mini-view), and back |
+| `W` | the [queue beside the list](#the-queue-beside-the-list), on or off |
 | `z` | sleep timer: 15, 30, 45, 60 or 90 minutes, the end of the track, or off (see [Sleep timer](playback.md#sleep-timer)) |
 | `j` / `k` | move |
 | `PageUp` / `PageDown` | move 10 rows |
