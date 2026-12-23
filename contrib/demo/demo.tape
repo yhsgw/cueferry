@@ -1,9 +1,11 @@
 # Records docs/img/demo.gif against the demo daemon (made-up data). Run it with scripts/record-demo.sh.
 Output docs/img/demo.gif
 
+# More than 100 columns: enough for the queue beside the list.
 Set Shell bash
-Set FontSize 16
-Set Width 900
+Set FontSize 15
+Set LetterSpacing 0
+Set Width 1000
 Set Height 460
 Set Padding 12
 Set Framerate 10
@@ -15,26 +17,33 @@ Enter
 Sleep 2s
 Show
 
-# Home, then the queue.
+# Home, then Liked Songs with the queue beside the list.
 Sleep 1.5s
-Type "3"
-Sleep 2s
+Type "4"
+Sleep 800ms
+Type "S"
+Sleep 1500ms
+Type "W"
+Sleep 1500ms
 
-# Search, then add a track to the queue.
-Type "2"
-Sleep 600ms
+# Add a track to the queue, then play on from another one.
+Type@250ms "jjj"
+Sleep 500ms
+Type "a"
+Sleep 2s
+Type@250ms "jj"
+Sleep 500ms
+Enter
+Sleep 2500ms
+
+# Search.
 Type "/"
+Sleep 400ms
 Type "demo tune"
 Sleep 1500ms
 Enter
-Sleep 1500ms
-Type "a"
 Sleep 2s
 
-# Turn shuffle on (this refreshes the queue), then look at the queue and the devices.
-Type "s"
-Sleep 800ms
-Type "3"
+# The mini view.
+Type "M"
 Sleep 3s
-Type "5"
-Sleep 2500ms

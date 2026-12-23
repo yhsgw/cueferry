@@ -2,7 +2,7 @@
 
 **On this page:** what the terminal UI shows and every key it answers to, tab by tab. Start it with `cueferry tui`.
 
-![cueferry TUI demo: the Home, Queue, Search, and Devices tabs](img/demo.gif)
+![cueferry TUI demo: the Home tab, Liked Songs with the queue beside the list, a search, and the mini view](img/demo.gif)
 
 - [The screen](#the-screen)
 - [Keys](#keys)

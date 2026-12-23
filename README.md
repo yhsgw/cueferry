@@ -10,9 +10,9 @@ Linux and Apple Silicon Macs · Spotify Premium · one user
 
 ## What it looks like
 
-Search, add to the queue, and switch tabs: a short recording with made-up data.
+Play from a list with the queue beside it, search, and switch to the mini view: a short recording with made-up data.
 
-![cueferry TUI demo: search for a track, add it to the queue, and switch between the tabs](docs/img/demo.gif)
+![cueferry TUI demo: add a track to the queue shown beside a list, play from another one, search, and switch to the mini view](docs/img/demo.gif)
 
 ## Features
 
