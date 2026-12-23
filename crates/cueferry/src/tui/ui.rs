@@ -10,7 +10,7 @@ use super::cover::{COVER_COLS, COVER_ROWS};
 use super::message::Message;
 use crate::diagnosis::Blocker;
 use crate::view::{Sleep, Track, minutes_left};
-use columns::{Cells, Columns};
+use columns::{Cells, Columns, LIST_MAX};
 use cueferry_proto::paths::Os;
 
 /// Spotify's name, shown next to its metadata and cover art (a terminal cannot show the logo).
@@ -586,7 +586,8 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_body(f: &mut Frame, app: &App, area: Rect) {
-    let area = queue_pane::draw(f, app, area);
+    let mut area = queue_pane::draw(f, app, area);
+    area.width = area.width.min(LIST_MAX);
     // A list opened from this tab covers the tab's own content.
     if let Some(view) = app.list_view() {
         draw_list_view(f, app, view, area);
@@ -777,7 +778,8 @@ fn item_cells<'a>(app: &App, it: &'a Item) -> Cells<'a> {
         (true, false) => "⏸ ",
     };
     Cells {
-        name: format!("{sign}{}", it.name),
+        sign,
+        name: it.name.clone(),
         by: it.detail.clone(),
         album: it.album.as_ref().map(|(name, _)| name.as_str()),
         ms: it.duration_ms,
@@ -797,6 +799,7 @@ fn queue_empty(app: &App) -> &'static str {
 /// What a row of the queue shows. The queue of this PC does not say the album, and a length of 0 is not known.
 fn queue_cells(t: &Track) -> Cells<'_> {
     Cells {
+        sign: "",
         name: t.title(),
         by: (!t.artists.is_empty()).then(|| t.artists.join(", ")),
         album: t.album.as_deref(),
@@ -855,7 +858,7 @@ fn render_list(f: &mut Frame, area: Rect, items: Vec<ListItem>, selected: usize,
     st.select(Some(selected));
     let list = List::new(items)
         .highlight_symbol("> ")
-        .highlight_style(Style::default().add_modifier(Modifier::BOLD));
+        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
     f.render_stateful_widget(list, area, &mut st);
 }
 

@@ -59,6 +59,7 @@ Set `CUEFERRY_CONTRAST=high` for a high-contrast look (no dim text, a black-on-w
 On a terminal of 131 columns or more, the upcoming tracks are shown at the right of every tab except Queue, so you see what `a` added without leaving the list. The list keeps at least 90 columns, enough for its album column.
 
 - `W` hides it, and shows it again. Between 100 and 130 columns it is shown only when you press `W`, and the list then leaves out its album column.
+- On a very wide terminal it stays next to the list, and the rest of the screen is empty.
 - It shows as many tracks as fit. To choose one, go to the [Queue tab](#queue) (`3`): the cursor and `Enter` always belong to the list.
 - The choice is kept until you quit.
 
@@ -174,7 +175,7 @@ Inside an opened playlist, `Enter` plays from the selected track on, and `i` pla
 A playlist, an album, an artist's albums, saved albums, your top artists, and so on open **inside the tab you opened them from** (Home, Library, or Search), over that tab's own content.
 
 - The title is shown above the rows.
-- The artist, the album and the length of the tracks line up in columns, here, in the search results, on Home and in the queue. A list narrower than 90 columns leaves out the album, and one narrower than 60 shows `title — artist`. A column that no row has anything for is left out (the tracks of an album do not repeat its name).
+- The artist, the album and the length of the tracks line up in columns, here, in the search results, on Home and in the queue. Each column is as wide as its longest text, up to a limit (a longer one ends with `…`), and a list takes at most 120 columns, so a row is easy to read across on a wide screen. The row under the cursor is in reverse video. A list narrower than 90 columns leaves out the album, and one narrower than 60 shows `title — artist`. A column that no row has anything for is left out (the tracks of an album do not repeat its name).
 - `Esc` (or `q`) closes the list, one step at a time if you opened lists inside lists, putting the cursor back.
 - Each tab keeps its lists when you leave it and come back. Pressing the key of the tab you are on (`4` on Library) closes them.
 - `Enter` on a track plays it and goes on with the rest of the list; `i` plays only that track. `Enter` on an album, artist, or playlist plays it.
