@@ -1,10 +1,12 @@
 //! TUI drawing. It only reads the state (`App`) and does not change it.
 
 mod columns;
+mod mini;
 
 use super::actions::mode_hints;
 use super::app::{App, Browse, Item, Kind, Link, Mode, More, SearchState, SleepChoice, Tab};
 use super::cover::{COVER_COLS, COVER_ROWS};
+use super::message::Message;
 use crate::diagnosis::Blocker;
 use crate::view::{Sleep, Track, minutes_left};
 use columns::{Cells, Columns};
@@ -25,6 +27,11 @@ fn mmss(ms: u64) -> String {
 }
 
 pub fn draw(f: &mut Frame, app: &App) {
+    // What was being typed or chosen when the terminal became short keeps the full view until it is done.
+    if app.is_mini() && matches!(app.mode, Mode::Normal | Mode::Sleep) {
+        mini::draw(f, app);
+        return;
+    }
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -90,16 +97,18 @@ fn draw_language(f: &mut Frame, app: &App) {
 fn draw_sleep(f: &mut Frame, app: &App) {
     let rows = SleepChoice::ALL
         .iter()
-        .map(|c| {
-            ListItem::new(match c {
-                SleepChoice::Minutes(n) => t!("tui-sleep-minutes", minutes = n),
-                SleepChoice::TrackEnd => ts!("tui-sleep-track-end").into(),
-                SleepChoice::Off => ts!("tui-sleep-turn-off").into(),
-            })
-        })
+        .map(|c| ListItem::new(sleep_choice_text(*c)))
         .collect();
     let title = format!(" {} ", ts!("tui-hint-sleep"));
     draw_choice(f, title, rows, app.sleep_cursor);
+}
+
+fn sleep_choice_text(c: SleepChoice) -> String {
+    match c {
+        SleepChoice::Minutes(n) => t!("tui-sleep-minutes", minutes = n),
+        SleepChoice::TrackEnd => ts!("tui-sleep-track-end").into(),
+        SleepChoice::Off => ts!("tui-sleep-turn-off").into(),
+    }
 }
 
 const CHOICE_WIDTH: u16 = 40;
@@ -367,9 +376,6 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
         .constraints(vec![Constraint::Length(1); area.height as usize])
         .split(area);
     let v = &app.view;
-    let contrast = app.high_contrast;
-    // One accent. The high-contrast look uses white and no dim text.
-    let accent = if contrast { Color::White } else { Color::Cyan };
     // Something blocks playback: say what and the next step, instead of a stale track.
     let guide = app.blocker.map(guide_text);
     let (title, sub) = match &v.track {
@@ -382,27 +388,12 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
                 }
                 s.push_str(a);
             }
-            let heart = match app.liked_of_playing() {
-                Some(true) => "♥ ",
-                Some(false) => "♡ ",
-                None => "",
-            };
-            (format!("{heart}{}", t.name), s)
+            (format!("{}{}", heart(app), t.name), s)
         }
         None => (ts!("tui-not-playing").to_string(), String::new()),
     };
-    let title_style = if guide.is_some() {
-        Style::default()
-            .fg(Color::Yellow)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(accent).add_modifier(Modifier::BOLD)
-    };
-    let sub_style = if contrast || guide.is_some() {
-        Style::default()
-    } else {
-        Style::default().add_modifier(Modifier::DIM)
-    };
+    let title_style = title_style(app, guide.is_some());
+    let sub_style = sub_style(app, guide.is_some());
     // Spotify's content is attributed with or without a cover; the setup guide and "not playing" are cueferry's own text.
     let attributed = guide.is_none() && v.track.is_some();
     let title_area = if attributed && lines[0].width > ATTRIBUTION.len() as u16 + 2 {
@@ -423,58 +414,121 @@ fn draw_now_playing(f: &mut Frame, app: &App, area: Rect) {
     };
     f.render_widget(Paragraph::new(Span::styled(title, title_style)), title_area);
 
-    let pos = app.position_now();
-    let dur = v.track.as_ref().map_or(0, |t| t.duration_ms);
-    let ratio = if dur == 0 {
-        0.0
-    } else {
-        (pos as f64 / dur as f64).clamp(0.0, 1.0)
-    };
-    let gauge = |f: &mut Frame, rect: Rect| {
-        let style = if contrast {
-            Style::default().fg(Color::Black).bg(Color::White)
-        } else {
-            Style::default().fg(accent)
-        };
-        f.render_widget(
-            Gauge::default()
-                .ratio(ratio)
-                .label(format!("{} / {}", mmss(pos), mmss(dur)))
-                .gauge_style(style),
-            rect,
-        );
-    };
     if lines.len() < 2 {
         return;
     }
     // With two lines the guide keeps both of them; otherwise the second line is the progress.
     if lines.len() == 2 && guide.is_none() {
-        gauge(f, lines[1]);
+        draw_gauge(f, app, lines[1]);
         return;
     }
     f.render_widget(Paragraph::new(Span::styled(sub, sub_style)), lines[1]);
     if lines.len() > 2 {
-        gauge(f, lines[2]);
+        draw_gauge(f, app, lines[2]);
     }
     if lines.len() > 3 {
         f.render_widget(Paragraph::new(player_status(app)), lines[3]);
     }
 }
 
-/// Where it plays and the playback options: `▶ Playing on Kitchen  Volume 40%  Shuffle: on  Repeat: off`.
-fn player_status(app: &App) -> String {
-    let v = &app.view;
-    let icon = match v.status.as_str() {
+/// One accent. The high-contrast look uses white and no dim text.
+fn accent(app: &App) -> Color {
+    if app.high_contrast {
+        Color::White
+    } else {
+        Color::Cyan
+    }
+}
+
+/// `guide`: the line is of the setup guide, not of a track.
+fn title_style(app: &App, guide: bool) -> Style {
+    let color = if guide { Color::Yellow } else { accent(app) };
+    Style::default().fg(color).add_modifier(Modifier::BOLD)
+}
+
+fn sub_style(app: &App, guide: bool) -> Style {
+    if app.high_contrast || guide {
+        Style::default()
+    } else {
+        Style::default().add_modifier(Modifier::DIM)
+    }
+}
+
+/// Whether the playing track is a favorite (nothing while it is not known).
+fn heart(app: &App) -> &'static str {
+    match app.liked_of_playing() {
+        Some(true) => "♥ ",
+        Some(false) => "♡ ",
+        None => "",
+    }
+}
+
+fn draw_gauge(f: &mut Frame, app: &App, rect: Rect) {
+    let pos = app.position_now();
+    let dur = app.view.track.as_ref().map_or(0, |t| t.duration_ms);
+    let ratio = if dur == 0 {
+        0.0
+    } else {
+        (pos as f64 / dur as f64).clamp(0.0, 1.0)
+    };
+    let style = if app.high_contrast {
+        Style::default().fg(Color::Black).bg(Color::White)
+    } else {
+        Style::default().fg(accent(app))
+    };
+    f.render_widget(
+        Gauge::default()
+            .ratio(ratio)
+            .label(format!("{} / {}", mmss(pos), mmss(dur)))
+            .gauge_style(style),
+        rect,
+    );
+}
+
+fn status_icon(app: &App) -> &'static str {
+    match app.view.status.as_str() {
         "playing" => "▶",
         "paused" => "⏸",
         "buffering" => "…",
         _ => "■",
-    };
-    let repeat = match v.repeat.as_str() {
+    }
+}
+
+fn repeat_text(app: &App) -> &'static str {
+    match app.view.repeat.as_str() {
         "context" => ts!("tui-repeat-context"),
         "track" => ts!("tui-repeat-track"),
         _ => ts!("tui-repeat-off"),
-    };
+    }
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { ts!("cmd-on") } else { ts!("cmd-off") }
+}
+
+fn inactive_mark(app: &App) -> &'static str {
+    if app.view.is_active {
+        ""
+    } else {
+        ts!("tui-device-inactive")
+    }
+}
+
+/// The sleep timer with two spaces before it, or nothing when it is off.
+fn sleep_left(app: &App) -> String {
+    match app.view.sleep {
+        Some(Sleep::At(until)) => format!(
+            "  {}",
+            t!("tui-sleep-left", minutes = minutes_left(until, app.now_ms))
+        ),
+        Some(Sleep::TrackEnd) => format!("  {}", ts!("tui-sleep-left-track")),
+        None => String::new(),
+    }
+}
+
+/// Where it plays and the playback options: `▶ Playing on Kitchen  Volume 40%  Shuffle: on  Repeat: off`.
+fn player_status(app: &App) -> String {
+    let v = &app.view;
     let device = if v.device_name.is_empty() {
         "-"
     } else {
@@ -487,33 +541,15 @@ fn player_status(app: &App) -> String {
         _ => t!("tui-output-on", device = device),
     };
     // The sleep timer comes right after the place, so that a narrow screen still shows it.
-    let sleep = match v.sleep {
-        Some(Sleep::At(until)) => t!("tui-sleep-left", minutes = minutes_left(until, app.now_ms)),
-        Some(Sleep::TrackEnd) => ts!("tui-sleep-left-track").into(),
-        None => String::new(),
-    };
-    let sleep = if sleep.is_empty() {
-        sleep
-    } else {
-        format!("  {sleep}")
-    };
     t!(
         "tui-status-line",
-        sleep = sleep,
-        icon = icon,
+        sleep = sleep_left(app),
+        icon = status_icon(app),
         place = place,
-        active = if v.is_active {
-            ""
-        } else {
-            ts!("tui-device-inactive")
-        },
+        active = inactive_mark(app),
         volume = v.volume,
-        shuffle = if v.shuffle {
-            ts!("cmd-on")
-        } else {
-            ts!("cmd-off")
-        },
-        repeat = repeat
+        shuffle = on_off(v.shuffle),
+        repeat = repeat_text(app)
     )
 }
 
@@ -852,10 +888,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         spans.push(Span::raw("  "));
     }
     if app.link == Link::Disconnected {
-        spans.push(Span::styled(
-            ts!("tui-banner-disconnected"),
-            Style::default().fg(Color::Red),
-        ));
+        spans.push(disconnected_span());
     } else if !app.view.backend_connected {
         spans.push(Span::styled(
             ts!("tui-banner-no-backend"),
@@ -863,16 +896,24 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         ));
     }
     // The key hints are always shown at the bottom (`draw_help`). Here, only the message.
-    match &app.message {
-        // The sign says it without the color.
-        Some(m) if m.is_error() => spans.push(Span::styled(
-            format!("✗ {}", &**m),
-            Style::default().fg(Color::Red),
-        )),
-        Some(m) => spans.push(Span::raw(m.to_string())),
-        None => {}
-    }
+    spans.extend(app.message.as_ref().map(message_span));
     f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn disconnected_span() -> Span<'static> {
+    Span::styled(
+        ts!("tui-banner-disconnected"),
+        Style::default().fg(Color::Red),
+    )
+}
+
+fn message_span(m: &Message) -> Span<'static> {
+    if m.is_error() {
+        // The sign says it without the color.
+        Span::styled(format!("✗ {}", &**m), Style::default().fg(Color::Red))
+    } else {
+        Span::raw(m.to_string())
+    }
 }
 
 #[cfg(test)]

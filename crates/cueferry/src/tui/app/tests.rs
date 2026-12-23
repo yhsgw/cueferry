@@ -3922,3 +3922,114 @@ fn z_chooses_the_sleep_timer_and_esc_leaves_it() {
     let chosen = a.handle_key(code(KeyCode::Enter));
     assert_eq!(chosen, Some(Cmd::Sleep(SleepChoice::Off)));
 }
+
+// ---- The mini view ----
+
+/// An app on a terminal of this height, with a playing track and a row under the cursor.
+fn on_height(rows: u16) -> App {
+    let mut a = App::new();
+    a.term_size = (60, rows);
+    a.set_state(&json!({
+        "connected": true, "is_active": true, "device_name": "Room", "status": "playing",
+        "track": {"uri": "spotify:track:1", "name": "n", "artists": ["A"], "duration_ms": 200_000},
+        "position_ms": 0, "position_ts_ms": 0, "speed": 1.0, "volume": 40
+    }));
+    a.home = albums();
+    a.tab = Tab::Home;
+    a
+}
+
+#[test]
+fn the_mini_view_is_on_when_chosen_or_when_the_terminal_is_very_short() {
+    for (rows, want) in [(1, true), (5, true), (6, false), (24, false)] {
+        assert_eq!(on_height(rows).is_mini(), want, "{rows}");
+    }
+    let mut a = on_height(24);
+    assert_eq!(a.handle_key(key('M')), None);
+    assert!(a.is_mini());
+    assert_eq!(a.handle_key(key('M')), None);
+    assert!(!a.is_mini());
+}
+
+#[test]
+fn the_mini_view_plays_but_never_acts_on_a_row_that_is_not_shown() {
+    let mut a = on_height(24);
+    assert!(
+        a.handle_key(code(KeyCode::Enter)).is_some(),
+        "a row is there"
+    );
+    a.handle_key(key('M'));
+    assert_eq!(a.handle_key(key(' ')), Some(Cmd::Pause));
+    assert_eq!(a.handle_key(key('n')), Some(Cmd::Next));
+    assert_eq!(a.handle_key(key('p')), Some(Cmd::Prev));
+    for c in ['+', '-', '>', '<', 'm', 'h', 'l', 's', 'r'] {
+        assert!(a.handle_key(key(c)).is_some(), "{c}");
+    }
+    let favorite = Some(Cmd::ToggleFavorite("spotify:track:1".into()));
+    assert_eq!(a.handle_key(key('f')), favorite);
+    let before = a.selected;
+    for c in "PioabFCJKxNv.jkgGSARHt[]".chars() {
+        assert_eq!(a.handle_key(key(c)), None, "{c}");
+        assert_eq!((a.mode, a.selected), (Mode::Normal, before), "{c}");
+    }
+    for k in [KeyCode::Enter, KeyCode::Down, KeyCode::End, KeyCode::Esc] {
+        assert_eq!(a.handle_key(code(k)), None, "{k:?}");
+        assert_eq!((a.mode, a.selected), (Mode::Normal, before), "{k:?}");
+    }
+    assert!(a.is_mini());
+    a.handle_key(key('z'));
+    assert_eq!(a.mode, Mode::Sleep);
+    a.handle_key(code(KeyCode::Esc));
+    assert_eq!(a.handle_key(key('q')), Some(Cmd::Quit));
+}
+
+#[test]
+fn q_quits_the_mini_view_even_with_a_list_open() {
+    let mut a = on_height(24);
+    let Some(Cmd::OpenBrowse { token, .. }) = a.handle_key(key('o')) else {
+        panic!("an album is opened");
+    };
+    a.on_browse_items(token, Browse::Album, "x", Ok(items()), None);
+    assert!(a.list_open());
+    a.handle_key(key('M'));
+    assert_eq!(a.handle_key(key('q')), Some(Cmd::Quit));
+    a.handle_key(key('M'));
+    assert!(a.list_open(), "the list is still there");
+}
+
+#[test]
+fn a_key_that_needs_the_full_view_goes_back_to_it() {
+    for (k, mode, tab) in [
+        ('/', Mode::Input, Tab::Search),
+        ('?', Mode::Menu, Tab::Home),
+        ('3', Mode::Normal, Tab::Queue),
+        ('c', Mode::Pick, Tab::Home),
+        ('L', Mode::Language, Tab::Home),
+    ] {
+        let mut a = on_height(24);
+        a.handle_key(key('M'));
+        a.handle_key(key(k));
+        assert!(!a.is_mini(), "{k}");
+        assert_eq!((a.mode, a.tab), (mode, tab), "{k}");
+        // On a very short terminal there is no room for it.
+        let mut a = on_height(4);
+        for k in [k, 'M'] {
+            assert_eq!(a.handle_key(key(k)), None, "{k}");
+            assert_eq!((a.mode, a.tab), (Mode::Normal, Tab::Home), "{k}");
+            let said = a.message.take().unwrap();
+            assert!(said.contains("taller"), "{k}: {}", &*said);
+        }
+    }
+}
+
+#[test]
+fn the_mini_view_has_no_cover() {
+    let mut a = on_height(24);
+    a.cover_enabled = true;
+    a.link = Link::Connected;
+    a.view.track.as_mut().unwrap().cover_url = Some("https://i.scdn.co/image/ab".into());
+    a.mini = true;
+    assert_eq!(a.on_cover_tick(), None);
+    a.mini = false;
+    assert_eq!(a.on_cover_tick(), Some(Cmd::LoadCover));
+}

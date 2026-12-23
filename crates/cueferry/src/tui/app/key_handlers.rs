@@ -199,10 +199,11 @@ impl App {
             }
             _ => false,
         };
-        let in_a_list = matches!(
-            self.mode,
-            Mode::Normal | Mode::Input | Mode::Pick | Mode::Filter
-        );
+        let in_a_list = !self.is_mini()
+            && matches!(
+                self.mode,
+                Mode::Normal | Mode::Input | Mode::Pick | Mode::Filter
+            );
         if down && cmd.is_none() && in_a_list {
             return self.ask_for_more();
         }
@@ -292,6 +293,9 @@ impl App {
                 return None;
             }
             key.code = KeyCode::Char(self.keymap.translate(c)?);
+        }
+        if self.is_mini() {
+            return self.run_mini_key(key);
         }
         self.run_normal_key(key)
     }
@@ -590,6 +594,10 @@ impl App {
             KeyCode::Char('N') if self.tab == Tab::Library && !self.list_open() => {
                 self.new_name.clear();
                 self.mode = Mode::NewPlaylist;
+                None
+            }
+            KeyCode::Char('M') => {
+                self.mini = true;
                 None
             }
             KeyCode::Char('z') => {

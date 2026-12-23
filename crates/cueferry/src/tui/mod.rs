@@ -808,7 +808,7 @@ fn load_keymap() -> Result<Option<keys::KeyMap>, String> {
 const SAVE_AT_END: Duration = Duration::from_secs(5);
 
 /// Run the TUI. The return value is the exit code.
-pub async fn run(socket: &Path) -> i32 {
+pub async fn run(socket: &Path, mini: bool) -> i32 {
     let mut terminal = ratatui::init();
     let _guard = TerminalGuard;
     // A paste arrives as one event, not as typed keys (a failure only means a terminal without it).
@@ -820,6 +820,7 @@ pub async fn run(socket: &Path) -> i32 {
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut app = App::new();
+    app.mini = mini;
     // Read once: the same rule as the startup detection (set and not blank).
     app.lang_env_set = std::env::var("CUEFERRY_LANG").is_ok_and(|v| !v.trim().is_empty());
     app.high_contrast = high_contrast(std::env::var("CUEFERRY_CONTRAST").ok().as_deref());

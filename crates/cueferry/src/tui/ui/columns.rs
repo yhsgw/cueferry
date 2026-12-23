@@ -93,7 +93,7 @@ impl Columns {
 }
 
 /// The text in exactly `width` cells: filled with spaces, or cut with `…`. A full-width character takes two cells.
-fn fit(text: &str, width: usize) -> String {
+pub(super) fn fit(text: &str, width: usize) -> String {
     let full = Span::raw(text).width();
     if full <= width {
         return format!("{text}{}", " ".repeat(width - full));

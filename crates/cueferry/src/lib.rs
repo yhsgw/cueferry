@@ -45,7 +45,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    Tui,
+    Tui {
+        #[arg(long)]
+        mini: bool,
+    },
     Doctor,
     Now,
     Watch {
@@ -368,8 +371,8 @@ pub async fn run_with_env(
             return 0;
         }
     };
-    if matches!(cli.cmd, Cmd::Tui) {
-        return tui::run(socket).await;
+    if let Cmd::Tui { mini } = cli.cmd {
+        return tui::run(socket, mini).await;
     }
     if let Cmd::Completions { shell } = cli.cmd {
         let mut cmd = localized_command();
@@ -392,7 +395,7 @@ pub async fn run_with_env(
     }
     let mut client = Client::new(socket.to_path_buf());
     let result = match cli.cmd {
-        Cmd::Tui | Cmd::Completions { .. } | Cmd::Now | Cmd::Watch { .. } => {
+        Cmd::Tui { .. } | Cmd::Completions { .. } | Cmd::Now | Cmd::Watch { .. } => {
             unreachable!("handled above")
         }
         Cmd::Queue {
