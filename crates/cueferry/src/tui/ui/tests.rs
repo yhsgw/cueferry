@@ -1422,9 +1422,78 @@ fn a_wide_list_lines_up_the_artist_the_album_and_the_length() {
     let s = render(&a, 100, 20);
     assert_eq!(column_of(&s, "Artist-a"), column_of(&s, "Artist-b"), "{s}");
     assert_eq!(column_of(&s, "Album-a"), column_of(&s, "Album-b"), "{s}");
-    // The lengths end at the right edge.
+    // The lengths end at the same column.
     let end = |text: &str| column_of(&s, text) + text.len();
-    assert_eq!((end("1:01"), end("12:34")), (100, 100), "{s}");
+    assert_eq!(end("1:01"), end("12:34"), "{s}");
+}
+
+#[test]
+fn the_columns_stay_close_together_however_wide_the_screen_is() {
+    let mut a = app();
+    let long = "long ".repeat(40);
+    a.results = vec![
+        song("one", "Artist-a", "Album-a", 61_000),
+        song("a longer name", "Artist-b", "Album-b", 62_000),
+    ];
+    let at = |a: &App, w| {
+        let s = render(a, w, 20);
+        ["Artist-a", "Album-a", "1:01"].map(|t| column_of(&s, t))
+    };
+    // As wide as the longest text: the cursor (2), the name with room for the playing sign (13 + 2), and gaps of 2.
+    assert_eq!(at(&a, 100), [19, 29, 39]);
+    assert_eq!(at(&a, 300), [19, 29, 39]);
+    // One long text does not push the others to the far side.
+    a.results.push(song(&long, &long, &long, 63_000));
+    let s = render(&a, 300, 20);
+    assert_eq!(column_of(&s, "Artist-a"), 48, "{s}");
+    assert_eq!(column_of(&s, "Album-a"), 80, "{s}");
+    assert_eq!(column_of(&s, "1:03"), 113, "{s}");
+    // Without the album column too.
+    let s = render(&a, 89, 20);
+    assert_eq!(column_of(&s, "Artist-a"), 48, "{s}");
+}
+
+#[test]
+fn a_short_column_leaves_its_room_to_the_others() {
+    let mut a = app();
+    let artist = "an artist with quite a name"; // 27: more than its share of 90 columns
+    a.results = vec![song("one", artist, "Album-a", 61_000)];
+    assert!(render(&a, 90, 20).contains(artist));
+}
+
+#[test]
+fn the_columns_do_not_move_when_a_track_starts_to_play() {
+    let mut a = app();
+    a.results = vec![song("one", "Artist-a", "Album-a", 61_000)];
+    let before = column_of(&render(&a, 100, 20), "Artist-a");
+    a.results[0].uri = "spotify:track:1".into();
+    let s = render(&a, 100, 20);
+    assert!(s.contains("▶ one"), "{s}");
+    assert_eq!(before, column_of(&s, "Artist-a"), "{s}");
+}
+
+#[test]
+fn the_whole_row_under_the_cursor_stands_out() {
+    let mut a = app();
+    a.results = vec![
+        song("one", "Artist-a", "Album-a", 61_000),
+        song("two", "Artist-b", "Album-b", 62_000),
+    ];
+    a.selected = 1;
+    // The row, and not the empty rest of a very wide screen.
+    for (w, want) in [(100, 100), (300, 120)] {
+        let s = render(&a, w, 20);
+        let y = |text: &str| s.lines().position(|l| l.contains(text)).unwrap() as u16;
+        let mut term = Terminal::new(TestBackend::new(w, 20)).unwrap();
+        term.draw(|f| draw(f, &a)).unwrap();
+        let buf = term.backend().buffer();
+        let marked = |y| {
+            (0..w)
+                .filter(|x| buf[(*x, y)].modifier.contains(Modifier::REVERSED))
+                .count()
+        };
+        assert_eq!((marked(y("Artist-a")), marked(y("Artist-b"))), (0, want));
+    }
 }
 
 #[test]
@@ -1467,7 +1536,8 @@ fn a_column_that_no_row_fills_is_left_out() {
     row.detail = None;
     a.results = vec![row];
     let alone = render(&a, 100, 20);
-    assert!(column_of(&with_artist, "Artist-a") > 50, "{with_artist}");
+    // The name is cut only when there is another column to keep near.
+    assert_eq!(column_of(&with_artist, "Artist-a"), 48, "{with_artist}");
     assert!(alone.contains(&"x".repeat(60)), "{alone}");
 }
 
@@ -1499,7 +1569,10 @@ fn the_queue_has_the_same_columns() {
     a.view.queue[0].album = Some("Album-q".into());
     let s = render(&a, 100, 20);
     assert!(s.contains("next one ") && s.contains("Album-q"), "{s}");
-    assert_eq!(column_of(&s, "1:01"), 96, "{s}");
+    assert_eq!(
+        column_of(&s, "Album-q") + "Album-q".len() + 3,
+        column_of(&s, "1:01")
+    );
     // A length of zero means that it is not known.
     a.view.queue[0].duration_ms = 0;
     assert!(!render(&a, 100, 20).contains("0:00"));
@@ -1737,13 +1810,13 @@ fn queue_at(a: &App) -> Option<usize> {
 #[test]
 fn a_wide_terminal_shows_the_queue_beside_the_list() {
     // The list keeps 90 columns, so that it has the album, and a space parts it from the line. The queue takes the
-    // rest, up to 60.
+    // rest, up to 60. The list never takes more than 120, so the queue stays near it.
     for (w, want) in [
         (80, None),
         (130, None),
         (131, Some(91)),
         (150, Some(101)),
-        (240, Some(181)),
+        (240, Some(121)),
     ] {
         assert_eq!(queue_at(&wide(w, 24)), want, "{w}");
     }

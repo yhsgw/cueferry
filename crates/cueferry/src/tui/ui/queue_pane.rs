@@ -1,6 +1,6 @@
 //! The queue beside the list on a wide terminal. It is only shown: its rows are chosen on the Queue tab.
 
-use super::columns::fit;
+use super::columns::{LIST_MAX, fit};
 use super::queue_empty;
 use crate::tui::app::{App, Tab};
 use ratatui::Frame;
@@ -23,10 +23,12 @@ pub(super) fn draw(f: &mut Frame, app: &App, area: Rect) -> Rect {
     let width = (area.width / 3)
         .min(area.width.saturating_sub(LIST))
         .clamp(MIN, MAX);
-    let [list, _, pane] = Layout::horizontal([
-        Constraint::Min(0),
+    // Next to the widest list, not at the far side of a very wide screen.
+    let [list, _, pane, _] = Layout::horizontal([
+        Constraint::Length((area.width - width).min(LIST_MAX)),
         Constraint::Length(1),
         Constraint::Length(width - 1),
+        Constraint::Min(0),
     ])
     .areas(area);
     let block = Block::default()

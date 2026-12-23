@@ -11,9 +11,18 @@ const WITH_ALBUM: usize = 90;
 /// What `render_list` puts before the rows (`> `).
 const CURSOR: usize = 2;
 const GAP: &str = "  ";
+/// The widest a list gets. On a wider screen the rest stays empty: a row is hard to follow across it.
+pub(super) const LIST_MAX: u16 = 120;
+/// The most a column takes when another one follows, so that one long text does not push them away from every other row.
+const NAME_MAX: usize = 44;
+const OTHER_MAX: usize = 30;
+/// The room for the playing sign, kept in every list so that the columns stay when a track starts.
+const SIGN: usize = 2;
 
 /// What one row has to show.
 pub(super) struct Cells<'a> {
+    /// The playing sign (`▶ `), or nothing.
+    pub sign: &'static str,
     pub name: String,
     /// The artist of a track or an album, or the owner of a playlist.
     pub by: Option<String>,
@@ -33,8 +42,9 @@ pub(super) struct Columns {
 }
 
 impl Columns {
-    /// The columns for a list drawn `width` wide. `rows` is the whole list, not only the rows a filter leaves, so that
-    /// the columns stay where they are while the filter changes. A column that no row fills is left out.
+    /// The columns for a list drawn `width` wide: each as wide as its longest text, up to a limit, so that a row is
+    /// read across without a wide gap. `rows` is the whole list, not only the rows a filter leaves, so that the columns stay where they are while
+    /// the filter changes. A column that no row fills is left out.
     pub fn new<'a>(width: u16, rows: impl Iterator<Item = Cells<'a>>) -> Self {
         let width = usize::from(width);
         if width < WITH_COLUMNS {
@@ -43,25 +53,36 @@ impl Columns {
                 ..Self::default()
             };
         }
-        let (mut by, mut album, mut time) = (false, false, None);
+        let cells = |s: &str| Span::raw(s).width();
+        let (mut name, mut by, mut album, mut time) = (0, None, None, None);
         for r in rows {
-            by |= r.by.is_some();
-            album |= r.album.is_some();
+            name = name.max(SIGN + cells(&r.name));
+            by = by.max(r.by.as_deref().map(cells));
+            album = album.max(r.album.map(cells));
             // Five cells (`12:34`), or more when a row needs them.
             time = time.max(r.ms.map(|ms| mmss(ms).len().max(5)));
         }
-        album &= width >= WITH_ALBUM;
-        let gaps = [by, album, time.is_some()].iter().filter(|c| **c).count() * GAP.len();
-        let room = width - CURSOR - gaps - time.unwrap_or(0);
-        let share = |percent: usize| room * percent / 100;
-        let (by, album) = match (by, album) {
-            (true, true) => (Some(share(30)), Some(share(30))),
-            (true, false) => (Some(share(40)), None),
-            (false, true) => (None, Some(share(40))),
-            (false, false) => (None, None),
-        };
+        album = album.filter(|_| width >= WITH_ALBUM);
+        for column in [&mut by, &mut album].into_iter().flatten() {
+            *column = OTHER_MAX.min(*column);
+        }
+        if by.is_some() || album.is_some() {
+            name = name.min(NAME_MAX);
+        }
+        let gaps = [by, album, time].iter().flatten().count() * GAP.len();
+        let mut over = (name + by.unwrap_or(0) + album.unwrap_or(0) + gaps + time.unwrap_or(0))
+            .saturating_sub(width - CURSOR);
+        // Too much for the width: the widest column gives way first.
+        while over > 0 {
+            let widest = [Some(&mut name), by.as_mut(), album.as_mut()];
+            let Some(w) = widest.into_iter().flatten().rev().max_by_key(|w| **w) else {
+                break;
+            };
+            *w = w.saturating_sub(1);
+            over -= 1;
+        }
         Self {
-            name: room - by.unwrap_or(0) - album.unwrap_or(0),
+            name,
             by,
             album,
             time,
@@ -73,11 +94,11 @@ impl Columns {
     pub fn line(&self, row: &Cells) -> String {
         if self.plain {
             return match &row.by {
-                Some(by) => format!("{} — {by}", row.name),
-                None => row.name.clone(),
+                Some(by) => format!("{}{} — {by}", row.sign, row.name),
+                None => format!("{}{}", row.sign, row.name),
             };
         }
-        let mut s = fit(&row.name, self.name);
+        let mut s = fit(&format!("{}{}", row.sign, row.name), self.name);
         for (width, text) in [(self.by, row.by.as_deref()), (self.album, row.album)] {
             if let Some(width) = width {
                 s.push_str(GAP);
