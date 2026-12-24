@@ -390,6 +390,7 @@ daemon-log-sleep-failed = The sleep timer could not pause playback: { $e }
 daemon-device-not-found = No device with that name
 daemon-device-restricted = That device cannot be controlled (restricted)
 daemon-device-ambiguous = Multiple devices have the same name. Rename one or disconnect one
+daemon-device-switch-failed = Cannot switch: play another playlist or album, then retry (HTTP 500)
 daemon-device-no-id = Cannot get the device ID
 daemon-playlist-unavailable = This playlist's contents cannot be retrieved. By Spotify's design, only playlists you own or collaborate on can be read. You can still play it: cueferry play spotify:playlist:{ $id }
 daemon-arg-from-required = from is required

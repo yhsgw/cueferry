@@ -390,6 +390,7 @@ daemon-log-sleep-failed = La minuterie n'a pas pu mettre en pause : { $e }
 daemon-device-not-found = Aucun appareil portant ce nom
 daemon-device-restricted = Cet appareil ne peut pas être contrôlé (restreint)
 daemon-device-ambiguous = Plusieurs appareils portent le même nom. Renommez-en un ou déconnectez-en un
+daemon-device-switch-failed = Échec : lancez une autre playlist ou un autre album, puis réessayez (HTTP 500)
 daemon-device-no-id = Impossible d'obtenir l'ID de l'appareil
 daemon-playlist-unavailable = Impossible de récupérer le contenu de cette playlist. Spotify permet uniquement de consulter le contenu des playlists qui vous appartiennent ou auxquelles vous collaborez. Vous pouvez quand même lancer la lecture : cueferry play spotify:playlist:{ $id }
 daemon-arg-from-required = from est obligatoire

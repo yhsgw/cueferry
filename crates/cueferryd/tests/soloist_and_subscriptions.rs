@@ -319,6 +319,37 @@ async fn device_use_transfers_playback_by_name() {
     assert_eq!(code_of(e), ErrorCode::BadRequest);
 }
 
+/// Spotify answers 500 when a device cannot take over what is playing. Only then is there something to try.
+#[tokio::test]
+async fn a_500_when_switching_devices_says_what_to_try() {
+    for (status, hint) in [(500, true), (503, false)] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me/player/devices"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"devices": [
+                {"id": "ID-ROOM", "name": "Room", "type": "Speaker",
+                 "is_active": false, "is_restricted": false, "volume_percent": 40}
+            ]})))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path("/me/player"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let empty = tempfile::tempdir().unwrap();
+        let d = start(&server, empty.path().to_path_buf()).await;
+        let e = Client::new(d.path.clone())
+            .mutate("device.use", json!({"name": "Room"}))
+            .await
+            .unwrap_err();
+        let text = e.to_string();
+        assert!(text.contains(&format!("HTTP {status}")), "{text}");
+        assert_eq!(text.contains("another playlist or album"), hint, "{text}");
+        assert_eq!(code_of(e), ErrorCode::Unavailable);
+    }
+}
+
 /// Switch to "Room" with `GET /me/player` answering `player` (`None` = 204, `Err` = 500)
 /// and return the `play` flag that was sent in the transfer.
 async fn transfer_play_flag(player: Result<Option<Value>, ()>) -> Value {

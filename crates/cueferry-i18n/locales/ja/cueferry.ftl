@@ -389,6 +389,7 @@ daemon-log-sleep-failed = スリープタイマーで再生を止められませ
 daemon-device-not-found = その名前のデバイスがありません
 daemon-device-restricted = そのデバイスは制御できません(制限あり)
 daemon-device-ambiguous = 同じ名前のデバイスが複数あります。名前を変えるか、片方を切断してください
+daemon-device-switch-failed = 切り替え失敗。別のプレイリストかアルバムを再生後に再試行してください(HTTP 500)
 daemon-device-no-id = デバイスの ID を取得できません
 daemon-playlist-unavailable = このプレイリストの中身は取得できません。Spotify の仕様で、自分が所有または共同編集するものだけ取得できます。再生はできます: cueferry play spotify:playlist:{ $id }
 daemon-arg-from-required = from が必要です
