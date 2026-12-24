@@ -1094,6 +1094,11 @@ impl App {
         }
     }
 
+    /// Whether the key hints offer `key`, which acts on a row: if the selected row can do it, or while there is no row yet.
+    pub fn hint_applies(&self, key: &str) -> bool {
+        self.shown_items().is_some_and(<[Item]>::is_empty) || self.menu_applies(key)
+    }
+
     /// The rows that match the filter (a case-insensitive part of the description or the key).
     pub fn menu_visible(&self) -> Vec<MenuEntry> {
         let f = self.menu.filter.to_lowercase();

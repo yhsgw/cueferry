@@ -28,6 +28,8 @@ pub(super) struct Cells<'a> {
     pub by: Option<String>,
     pub album: Option<&'a str>,
     pub ms: Option<u64>,
+    /// What the row is, for one that opens (`Album ›`). A track has a length instead.
+    pub kind: Option<String>,
 }
 
 /// The width of each column. `None`: the column is not shown.
@@ -37,8 +39,8 @@ pub(super) struct Columns {
     by: Option<usize>,
     album: Option<usize>,
     time: Option<usize>,
-    /// Too narrow for columns.
-    plain: bool,
+    /// Too narrow for columns: the cells there are for a row.
+    plain: Option<usize>,
 }
 
 impl Columns {
@@ -49,16 +51,17 @@ impl Columns {
         let width = usize::from(width);
         if width < WITH_COLUMNS {
             return Self {
-                plain: true,
+                plain: Some(width.saturating_sub(CURSOR)),
                 ..Self::default()
             };
         }
         let cells = |s: &str| Span::raw(s).width();
-        let (mut name, mut by, mut album, mut time) = (0, None, None, None);
+        let (mut name, mut by, mut album, mut time, mut kind) = (0, None, None, None, None);
         for r in rows {
             name = name.max(SIGN + cells(&r.name));
             by = by.max(r.by.as_deref().map(cells));
             album = album.max(r.album.map(cells));
+            kind = kind.max(r.kind.as_deref().map(cells));
             // Five cells (`12:34`), or more when a row needs them.
             time = time.max(r.ms.map(|ms| mmss(ms).len().max(5)));
         }
@@ -69,8 +72,11 @@ impl Columns {
         if by.is_some() || album.is_some() {
             name = name.min(NAME_MAX);
         }
-        let gaps = [by, album, time].iter().flatten().count() * GAP.len();
-        let mut over = (name + by.unwrap_or(0) + album.unwrap_or(0) + gaps + time.unwrap_or(0))
+        let gaps = [by, album, time, kind].iter().flatten().count() * GAP.len();
+        let mut over = [Some(name), by, album, time, kind, Some(gaps)]
+            .iter()
+            .flatten()
+            .sum::<usize>()
             .saturating_sub(width - CURSOR);
         // Too much for the width: the widest column gives way first.
         while over > 0 {
@@ -86,17 +92,25 @@ impl Columns {
             by,
             album,
             time,
-            plain: false,
+            plain: None,
         }
     }
 
     /// The text of a row.
     pub fn line(&self, row: &Cells) -> String {
-        if self.plain {
-            return match &row.by {
+        if let Some(room) = self.plain {
+            let text = match &row.by {
                 Some(by) => format!("{}{} — {by}", row.sign, row.name),
                 None => format!("{}{}", row.sign, row.name),
             };
+            let Some(kind) = &row.kind else {
+                return text;
+            };
+            let room = room.saturating_sub(GAP.len() + Span::raw(kind).width());
+            return format!(
+                "{}{GAP}{kind}",
+                fit(&text, room.min(Span::raw(&text).width()))
+            );
         }
         let mut s = fit(&format!("{}{}", row.sign, row.name), self.name);
         for (width, text) in [(self.by, row.by.as_deref()), (self.album, row.album)] {
@@ -108,6 +122,10 @@ impl Columns {
         if let Some(width) = self.time {
             let time = row.ms.map(mmss).unwrap_or_default();
             s.push_str(&format!("{GAP}{time:>width$}"));
+        }
+        if let Some(kind) = &row.kind {
+            s.push_str(GAP);
+            s.push_str(kind);
         }
         s
     }
