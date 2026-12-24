@@ -154,9 +154,20 @@ fn playlists_of(v: &Value) -> Vec<Playlist> {
         .unwrap_or_default()
 }
 
-/// The rows of one page: Spotify's limits.
+/// The rows of one page: Spotify's limits. The next page starts after them, so they must be what is really answered.
 const PAGE: u32 = 50;
 const SEARCH_PAGE: u32 = 10;
+const ARTIST_ALBUMS_PAGE: u32 = 10;
+
+/// How many rows a request for `source` asks for.
+fn page_size(source: &Source) -> u32 {
+    match source {
+        Source::Search { .. } => SEARCH_PAGE,
+        Source::Browse(Browse::Artist, _) => ARTIST_ALBUMS_PAGE,
+        _ => PAGE,
+    }
+}
+
 /// A search can be read up to this row.
 const SEARCH_ROWS_MAX: u32 = 1000;
 
@@ -174,14 +185,14 @@ fn next_page(source: &Source, from: &Next, v: &Value) -> Option<More> {
         Source::Browse(Browse::FollowedArtists, _) => Next::After(v["after"].as_str()?.to_string()),
         // The answer has no total, so an empty page is the end.
         Source::Search { .. } => {
-            let next = at + SEARCH_PAGE;
+            let next = at + page_size(source);
             if v["items"].as_array().is_none_or(Vec::is_empty) || next >= SEARCH_ROWS_MAX {
                 return None;
             }
             Next::Offset(next)
         }
         _ => {
-            let next = at + PAGE;
+            let next = at + page_size(source);
             if total.is_none_or(|t| next >= t) {
                 return None;
             }
@@ -193,13 +204,14 @@ fn next_page(source: &Source, from: &Next, v: &Value) -> Option<More> {
 
 /// The request for one page of a list.
 fn page_request(source: &Source, from: &Next) -> (&'static str, Value) {
+    let limit = page_size(source);
     let (method, mut params) = match source {
         Source::Search { query, kind } => (
             "search",
-            json!({"q": query, "kind": kind.as_str(), "limit": SEARCH_PAGE}),
+            json!({"q": query, "kind": kind.as_str(), "limit": limit}),
         ),
-        Source::Playlists => ("playlist.list", json!({"limit": PAGE})),
-        Source::Playlist(id) => ("playlist.items", json!({"id": id, "limit": PAGE})),
+        Source::Playlists => ("playlist.list", json!({"limit": limit})),
+        Source::Playlist(id) => ("playlist.items", json!({"id": id, "limit": limit})),
         Source::Browse(kind, id) => (
             match kind {
                 Browse::Album => "album.tracks",
@@ -210,7 +222,7 @@ fn page_request(source: &Source, from: &Next) -> (&'static str, Value) {
                 Browse::Recent => "history.recent",
                 Browse::TopArtists => "top.artists",
             },
-            json!({"id": id, "limit": PAGE}),
+            json!({"id": id, "limit": limit}),
         ),
     };
     match from {
@@ -1232,6 +1244,24 @@ mod page_tests {
             Some(Next::Offset(50))
         );
         assert_eq!(next(list, Next::Offset(100), reply), None);
+    }
+
+    #[test]
+    fn the_albums_of_an_artist_come_ten_at_a_time() {
+        // Spotify refuses more, and asking for more than comes would skip the rest.
+        let source = Source::Browse(Browse::Artist, "A".into());
+        let (method, params) = page_request(&source, &Next::Offset(10));
+        assert_eq!(method, "artist.albums");
+        assert_eq!(
+            (&params["limit"], &params["offset"]),
+            (&json!(10), &json!(10))
+        );
+        let reply = json!({"items": [{}], "total": 25});
+        assert_eq!(
+            next(source.clone(), Next::Offset(0), reply.clone()),
+            Some(Next::Offset(10))
+        );
+        assert_eq!(next(source, Next::Offset(20), reply), None);
     }
 
     #[test]

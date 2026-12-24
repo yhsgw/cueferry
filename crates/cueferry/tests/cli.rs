@@ -1317,6 +1317,19 @@ async fn artist_albums_lists_albums_by_id_or_uri() {
         assert!(o.stdout.contains("1. Alb"), "{}", o.stdout);
         assert!(o.stdout.contains("spotify:album:A1"));
     }
+    // Spotify refuses more than 10 at a time, so that is the default and the most.
+    let limits: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == "/artists/ART1/albums")
+        .flat_map(|r| r.url.query_pairs().into_owned())
+        .filter_map(|(k, v)| (k == "limit").then_some(v))
+        .collect();
+    assert_eq!(limits, ["10", "10"]);
+    let args = ["artist", "albums", "ART1", "--limit", "11"];
+    assert_eq!(cueferry(&env.socket, &args).await.code, 1);
     let j = cueferry(&env.socket, &["--json", "artist", "albums", "ART1"]).await;
     let v: Value = serde_json::from_str(j.stdout.trim()).unwrap();
     assert_eq!(v["total"], 1);

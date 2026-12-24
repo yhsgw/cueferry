@@ -129,7 +129,7 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             .api()?
             .artist_albums(
                 &id_param(p, "artist")?,
-                u32_param(p, "limit", 20)?,
+                u32_param(p, "limit", 10)?,
                 u32_param(p, "offset", 0)?,
             )
             .await

@@ -18,6 +18,7 @@ const ME: &str = "demouser";
 /// The largest page of a list, and of a search. Spotify refuses more.
 const MAX_PAGE: usize = 50;
 const MAX_SEARCH: usize = 10;
+const MAX_ARTIST_ALBUMS: usize = 10;
 /// How much of what comes next the queue shows.
 const QUEUE_ROWS: usize = 20;
 
@@ -771,12 +772,11 @@ impl World {
             ("POST", ["me", "playlists"]) => self.create_playlist(req),
             (_, ["playlists", id, "items"]) => self.playlist_request(method, id, req),
             ("GET", ["artists", id, "albums"]) => match number(id, "", ARTISTS) {
-                Some(n) => q.list(
-                    (1..=ALBUMS)
-                        .filter(|&a| album_artist(a) == n)
-                        .map(album)
-                        .collect(),
-                ),
+                Some(n) => {
+                    let rows = (1..=ALBUMS).filter(|&a| album_artist(a) == n).map(album);
+                    q.page(rows.collect(), MAX_ARTIST_ALBUMS)
+                        .map_or_else(bad_limit, ok)
+                }
                 None => error(404, "Artist not found"),
             },
             ("GET", ["albums", id, "tracks"]) => match number(id, "", ALBUMS) {

@@ -135,7 +135,7 @@ enum Cmd {
 enum ArtistCmd {
     Albums {
         artist: String,
-        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
+        #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..=10))]
         limit: u32,
         #[arg(long, default_value_t = 0)]
         offset: u32,
