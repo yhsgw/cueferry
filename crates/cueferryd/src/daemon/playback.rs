@@ -281,9 +281,17 @@ impl<S: TokenStore + Send + Sync + 'static> DaemonHandler<S> {
             Ok(Some(st)) => st["is_playing"].as_bool().unwrap_or(false),
             _ => false,
         };
+        // A 500 here often means that the device cannot take over what is playing, and it stays until something else
+        // is played. "Server error" alone does not tell the user that.
         api.transfer_playback(id, was_playing)
             .await
-            .map_err(map_api_error)?;
+            .map_err(|e| match e {
+                ApiError::Server(500) => (
+                    ErrorCode::Unavailable,
+                    ts!("daemon-device-switch-failed").into(),
+                ),
+                e => map_api_error(e),
+            })?;
         // The playback target changed. Fetch the screen state again right away.
         if let Some(r) = &self.remote {
             r.handle.refresh();

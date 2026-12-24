@@ -390,6 +390,7 @@ daemon-log-sleep-failed = Der Sleeptimer konnte die Wiedergabe nicht anhalten: {
 daemon-device-not-found = Kein Gerät mit diesem Namen
 daemon-device-restricted = Dieses Gerät lässt sich nicht steuern (eingeschränkt)
 daemon-device-ambiguous = Mehrere Geräte haben denselben Namen. Benenne eines um oder trenne eines
+daemon-device-switch-failed = Wechsel fehlgeschlagen: erst andere Playlist oder Album abspielen (HTTP 500)
 daemon-device-no-id = Die Geräte-ID lässt sich nicht abrufen
 daemon-playlist-unavailable = Der Inhalt dieser Playlist lässt sich nicht abrufen. Spotify erlaubt den Zugriff auf den Inhalt nur bei Playlists, die dir gehören oder an denen du mitwirkst. Abspielen kannst du sie trotzdem: cueferry play spotify:playlist:{ $id }
 daemon-arg-from-required = from ist erforderlich

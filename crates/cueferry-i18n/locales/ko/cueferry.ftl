@@ -390,6 +390,7 @@ daemon-log-sleep-failed = 수면 타이머가 재생을 일시 정지하지 못�
 daemon-device-not-found = 해당 이름의 기기가 없습니다
 daemon-device-restricted = 해당 기기는 제어할 수 없습니다(제한됨)
 daemon-device-ambiguous = 같은 이름의 기기가 여러 개 있습니다. 하나의 이름을 바꾸거나 연결을 끊으세요
+daemon-device-switch-failed = 전환 실패: 다른 플레이리스트나 앨범을 재생한 뒤 다시 시도하세요(HTTP 500)
 daemon-device-no-id = 기기 ID를 가져올 수 없습니다
 daemon-playlist-unavailable = 이 플레이리스트의 내용을 가져올 수 없습니다. Spotify의 설계상 본인이 소유했거나 공동 작업 중인 플레이리스트만 읽을 수 있습니다. 재생은 할 수 있습니다: cueferry play spotify:playlist:{ $id }
 daemon-arg-from-required = from이 필요합니다

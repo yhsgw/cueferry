@@ -390,6 +390,7 @@ daemon-log-sleep-failed = El temporizador no pudo pausar la reproducción: { $e 
 daemon-device-not-found = No hay ningún dispositivo con ese nombre
 daemon-device-restricted = Ese dispositivo no se puede controlar (restringido)
 daemon-device-ambiguous = Varios dispositivos tienen el mismo nombre. Cambia el nombre de uno o desconecta uno
+daemon-device-switch-failed = No se pudo cambiar: reproduce otra playlist o álbum y reinténtalo (HTTP 500)
 daemon-device-no-id = No se puede obtener el ID del dispositivo
 daemon-playlist-unavailable = No se puede obtener el contenido de esta lista. Por diseño de Spotify, solo se pueden leer las listas que son tuyas o en las que colaboras. Aun así puedes reproducirla: cueferry play spotify:playlist:{ $id }
 daemon-arg-from-required = from es obligatorio
