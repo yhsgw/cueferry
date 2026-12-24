@@ -3,6 +3,7 @@ name: Audit
 # The repository is public, so minutes are free: audit on every push and pull request, and weekly (a new advisory for an
 # unchanged dependency tree is still noticed). `cargo install cargo-audit` takes about six minutes, so this is not a required
 # check. No third-party actions.
+# cargo-audit is pinned to an exact version. Dependabot does not update it: raise it by hand now and then.
 on:
   push:
     branches: [main]
@@ -22,6 +23,6 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - run: cargo install cargo-audit --locked
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cargo install cargo-audit --version =0.23.0 --locked
       - run: cargo audit
