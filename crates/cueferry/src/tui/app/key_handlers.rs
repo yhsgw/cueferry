@@ -47,42 +47,26 @@ impl App {
     /// The language picker. Its keys are fixed and never reach the normal-mode handler: a digit is a row here (not a tab),
     /// and `q` cancels (it does not quit or close the list below).
     pub(super) fn handle_language_key(&mut self, key: KeyEvent) -> Option<Cmd> {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let langs = cueferry_i18n::Lang::picker_order();
-        let last = langs.len().saturating_sub(1);
-        match key.code {
-            KeyCode::Esc | KeyCode::Char('q') if !ctrl => {
+        let rows = cueferry_i18n::Lang::picker_order().len();
+        match list_key(key, &mut self.lang_cursor, rows)? {
+            Picked::Close => {
                 self.mode = Mode::Normal;
                 None
             }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.lang_cursor = (self.lang_cursor + 1).min(last);
-                None
-            }
-            KeyCode::Char('n') if ctrl => {
-                self.lang_cursor = (self.lang_cursor + 1).min(last);
-                None
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.lang_cursor = self.lang_cursor.saturating_sub(1);
-                None
-            }
-            KeyCode::Char('p') if ctrl => {
-                self.lang_cursor = self.lang_cursor.saturating_sub(1);
-                None
-            }
-            KeyCode::Enter => self.choose_language(self.lang_cursor),
-            // 1-9 choose that row at once (the rows after the ninth are reached by moving).
-            KeyCode::Char(c @ '1'..='9') if !ctrl => {
-                let row = c as usize - '1' as usize;
-                if row <= last {
-                    self.choose_language(row)
-                } else {
-                    None
-                }
-            }
-            _ => None,
+            Picked::Row(row) => self.choose_language(row),
         }
+    }
+
+    /// The color list. Moving shows the color; closing it goes back to the one in use.
+    pub(super) fn handle_color_key(&mut self, key: KeyEvent) -> Option<Cmd> {
+        let schemes = self.schemes();
+        let picked = list_key(key, &mut self.color_cursor, schemes.len())?;
+        self.mode = Mode::Normal;
+        let Picked::Row(row) = picked else {
+            return None;
+        };
+        self.scheme = *schemes.get(row)?;
+        Some(Cmd::SaveColor(self.scheme))
     }
 
     /// Close the picker and, unless it is the language already in use, ask for the switch.
@@ -178,6 +162,7 @@ impl App {
             Mode::Pick => self.handle_pick_key(key),
             Mode::Menu => self.handle_menu_key(key),
             Mode::Language => self.handle_language_key(key),
+            Mode::Color => self.handle_color_key(key),
             Mode::Filter => self.handle_filter_key(key),
             Mode::Confirm => self.handle_confirm_key(key),
             Mode::Sleep => self.handle_sleep_key(key),
@@ -600,6 +585,12 @@ impl App {
                 self.mini = true;
                 None
             }
+            KeyCode::Char('T') => {
+                let schemes = self.schemes();
+                self.color_cursor = schemes.iter().position(|s| *s == self.scheme).unwrap_or(0);
+                self.mode = Mode::Color;
+                None
+            }
             KeyCode::Char('W') => {
                 self.toggle_queue_pane();
                 None
@@ -622,4 +613,31 @@ impl App {
             _ => None,
         }
     }
+}
+
+/// What a key did in a numbered list.
+enum Picked {
+    Close,
+    Row(usize),
+}
+
+/// A key in a numbered list of `rows` rows. `None`: it moved the cursor, or it does nothing here.
+fn list_key(key: KeyEvent, cursor: &mut usize, rows: usize) -> Option<Picked> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let last = rows.saturating_sub(1);
+    match key.code {
+        KeyCode::Esc | KeyCode::Char('q') if !ctrl => return Some(Picked::Close),
+        KeyCode::Down | KeyCode::Char('j') => *cursor = (*cursor + 1).min(last),
+        KeyCode::Char('n') if ctrl => *cursor = (*cursor + 1).min(last),
+        KeyCode::Up | KeyCode::Char('k') => *cursor = cursor.saturating_sub(1),
+        KeyCode::Char('p') if ctrl => *cursor = cursor.saturating_sub(1),
+        KeyCode::Enter => return Some(Picked::Row(*cursor)),
+        // 1-9 choose that row at once (the rows after the ninth are reached by moving).
+        KeyCode::Char(c @ '1'..='9') if !ctrl => {
+            let row = c as usize - '1' as usize;
+            return (row <= last).then_some(Picked::Row(row));
+        }
+        _ => {}
+    }
+    None
 }

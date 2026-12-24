@@ -6,6 +6,7 @@ mod queue_pane;
 
 use super::actions::mode_hints;
 use super::app::{App, Browse, Item, Kind, Link, Mode, More, SearchState, SleepChoice, Tab};
+use super::color::Scheme;
 use super::cover::{COVER_COLS, COVER_ROWS};
 use super::message::Message;
 use crate::diagnosis::Blocker;
@@ -60,6 +61,9 @@ pub fn draw(f: &mut Frame, app: &App) {
     if app.mode == Mode::Language {
         draw_language(f, app);
     }
+    if app.mode == Mode::Color {
+        draw_colors(f, app);
+    }
     if app.mode == Mode::Sleep {
         draw_sleep(f, app);
     }
@@ -91,7 +95,22 @@ fn draw_language(f: &mut Frame, app: &App) {
     if Span::raw(title.clone()).width() + 2 > CHOICE_WIDTH.min(f.area().width) as usize {
         title = " Language ".into();
     }
-    draw_choice(f, title, rows, app.lang_cursor);
+    draw_choice(f, app, title, rows, app.lang_cursor);
+}
+
+/// The colors, `*` on the one in use. The screen behind the list has the one under the cursor.
+fn draw_colors(f: &mut Frame, app: &App) {
+    let rows = app
+        .schemes()
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let mark = if s == app.scheme { '*' } else { ' ' };
+            ListItem::new(format!("{mark} {}  {}", i + 1, s.label()))
+        })
+        .collect();
+    let title = format!(" {} ", ts!("tui-hint-color"));
+    draw_choice(f, app, title, rows, app.color_cursor);
 }
 
 /// The choice of when the sleep timer pauses playback.
@@ -101,7 +120,7 @@ fn draw_sleep(f: &mut Frame, app: &App) {
         .map(|c| ListItem::new(sleep_choice_text(*c)))
         .collect();
     let title = format!(" {} ", ts!("tui-hint-sleep"));
-    draw_choice(f, title, rows, app.sleep_cursor);
+    draw_choice(f, app, title, rows, app.sleep_cursor);
 }
 
 fn sleep_choice_text(c: SleepChoice) -> String {
@@ -117,7 +136,7 @@ const CHOICE_WIDTH: u16 = 40;
 /// A short list to choose from, in the middle of the screen.
 /// It is drawn over everything above the status line and the hint rows (not over the body only: the body can be a single row
 /// on a short screen). If the list does not fit with a frame, the frame is dropped; if even that does not fit, the list scrolls.
-fn draw_choice(f: &mut Frame, title: String, rows: Vec<ListItem>, cursor: usize) {
+fn draw_choice(f: &mut Frame, app: &App, title: String, rows: Vec<ListItem>, cursor: usize) {
     let full = f.area();
     let avail = Rect {
         height: full.height.saturating_sub(2),
@@ -163,7 +182,7 @@ fn draw_choice(f: &mut Frame, title: String, rows: Vec<ListItem>, cursor: usize)
         rect
     };
     let selected = cursor.min(rows.len().saturating_sub(1));
-    render_list(f, list_area, rows, selected, "");
+    render_list(f, app, list_area, rows, selected, "");
 }
 
 /// The launcher. Drawn over the body; on a short screen it takes the whole body.
@@ -195,7 +214,7 @@ fn draw_menu(f: &mut Frame, app: &App, area: Rect) {
     let inner = block.inner(rect);
     f.render_widget(block, rect);
     let selected = app.menu.selected.min(rows.len().saturating_sub(1));
-    render_list(f, inner, rows, selected, ts!("tui-menu-empty"));
+    render_list(f, app, inner, rows, selected, ts!("tui-menu-empty"));
 }
 
 /// The choice of playlist to add to. Drawn over the body.
@@ -221,7 +240,7 @@ fn draw_picker(f: &mut Frame, app: &App, area: Rect) {
     let inner = block.inner(rect);
     f.render_widget(block, rect);
     let selected = pick.selected.min(names.len().saturating_sub(1));
-    render_list(f, inner, names, selected, ts!("tui-picker-empty"));
+    render_list(f, app, inner, names, selected, ts!("tui-picker-empty"));
 }
 
 /// The question whether to remove a track from the playlist. Drawn over the body.
@@ -437,7 +456,17 @@ fn accent(app: &App) -> Color {
     if app.high_contrast {
         Color::White
     } else {
-        Color::Cyan
+        app.shown_scheme().accent()
+    }
+}
+
+/// The selected row and the open tab: plain reverse video, or the chosen color.
+fn selected_style(app: &App) -> Style {
+    let style = Style::default().add_modifier(Modifier::REVERSED);
+    if app.high_contrast || app.shown_scheme() == Scheme::Standard {
+        style
+    } else {
+        style.fg(accent(app))
     }
 }
 
@@ -575,7 +604,7 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
         .into_iter()
         .map(|i| {
             let style = if i == active {
-                Style::default().add_modifier(Modifier::REVERSED)
+                selected_style(app)
             } else {
                 Style::default()
             };
@@ -616,7 +645,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                 }
                 SearchState::Failed => ts!("tui-search-retry").to_string(),
             };
-            render_list(f, area, items, app.selected, &empty);
+            render_list(f, app, area, items, app.selected, &empty);
         }
         Tab::Devices => {
             let items: Vec<ListItem> = app
@@ -641,7 +670,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                     ListItem::new(format!("{mark} {} ({}){vol}{locked}", d.name, d.kind))
                 })
                 .collect();
-            render_list(f, area, items, app.selected, ts!("tui-devices-none"));
+            render_list(f, app, area, items, app.selected, ts!("tui-devices-none"));
         }
         Tab::Queue => {
             let columns = Columns::new(area.width, app.view.queue.iter().map(queue_cells));
@@ -651,7 +680,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                 .iter()
                 .map(|t| ListItem::new(columns.line(&queue_cells(t))))
                 .collect();
-            render_list(f, area, items, app.selected, queue_empty(app));
+            render_list(f, app, area, items, app.selected, queue_empty(app));
         }
         Tab::Home => {
             let items = item_rows(app, area.width, &app.home, 0..app.home.len());
@@ -662,7 +691,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             } else {
                 ts!("tui-home-empty")
             };
-            render_list(f, area, items, app.selected, empty);
+            render_list(f, app, area, items, app.selected, empty);
         }
         Tab::Library => {
             let rows = app.visible_rows();
@@ -703,6 +732,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
             }
             render_list(
                 f,
+                app,
                 area,
                 items,
                 cursor_in(app, &rows),
@@ -733,7 +763,7 @@ fn draw_list_view(f: &mut Frame, app: &App, view: &crate::tui::app::ListView, ar
     let mut items = item_rows(app, area.width, &view.items, rows.iter().copied());
     push_loading(app, &mut items);
     let empty = no_match(app).unwrap_or(ts!("tui-no-results"));
-    render_list(f, parts[1], items, cursor_in(app, &rows), empty);
+    render_list(f, app, parts[1], items, cursor_in(app, &rows), empty);
 }
 
 /// Where the cursor is among the rows that are drawn.
@@ -880,7 +910,14 @@ fn draw_kinds(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-fn render_list(f: &mut Frame, area: Rect, items: Vec<ListItem>, selected: usize, empty: &str) {
+fn render_list(
+    f: &mut Frame,
+    app: &App,
+    area: Rect,
+    items: Vec<ListItem>,
+    selected: usize,
+    empty: &str,
+) {
     if items.is_empty() {
         f.render_widget(Paragraph::new(empty.to_string()), area);
         return;
@@ -889,7 +926,7 @@ fn render_list(f: &mut Frame, area: Rect, items: Vec<ListItem>, selected: usize,
     st.select(Some(selected));
     let list = List::new(items)
         .highlight_symbol("> ")
-        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+        .highlight_style(selected_style(app));
     f.render_stateful_widget(list, area, &mut st);
 }
 
@@ -898,6 +935,15 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     if app.mode == Mode::Language && app.lang_env_set {
         f.render_widget(
             Paragraph::new(ts!("tui-language-env-note")).style(Style::default().fg(Color::Yellow)),
+            area,
+        );
+        return;
+    }
+    // The same: the color does not show in the high-contrast look.
+    if app.mode == Mode::Color && app.high_contrast {
+        f.render_widget(
+            Paragraph::new(ts!("tui-color-contrast-note"))
+                .style(Style::default().fg(Color::Yellow)),
             area,
         );
         return;
@@ -913,7 +959,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
                 shown = app.visible_rows().len(),
                 read = app.list_len()
             ),
-            Style::default().fg(Color::Cyan),
+            Style::default().fg(accent(app)),
         ));
         spans.push(Span::raw("  "));
     }
@@ -923,7 +969,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
                 "tui-new-playlist-status",
                 text = format!("{}▏", app.new_name)
             ),
-            Style::default().fg(Color::Cyan),
+            Style::default().fg(accent(app)),
         ));
         spans.push(Span::raw("  "));
     }

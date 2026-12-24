@@ -35,7 +35,7 @@ The player at the top has no frame. It shows:
 | 12 to 17 rows | without the last line (where it plays, volume, shuffle, repeat, sleep timer) |
 | shorter | the title and the progress bar only |
 
-Set `CUEFERRY_CONTRAST=high` for a high-contrast look (no dim text, a black-on-white progress bar).
+`T` changes the color (see [Color](configuration.md#color)). Set `CUEFERRY_CONTRAST=high` for a high-contrast look (no dim text, a black-on-white progress bar).
 
 ### The mini view
 
@@ -50,7 +50,7 @@ Set `CUEFERRY_CONTRAST=high` for a high-contrast look (no dim text, a black-on-w
 
 - The keys for playback, volume, seeking, shuffle, repeat, the favorite of the playing track (`f`), the sleep timer (`z`), `O` and `q` work. `q` quits, even with a list open in the full view.
 - The keys that act on a row (`Enter`, `a`, `x` and so on) do nothing, because no row is shown.
-- `/`, `?`, `c`, `L`, `Tab` and the tab numbers go back to the full view and work there. In a terminal of 5 rows or fewer they only say that it has to be taller.
+- `/`, `?`, `c`, `L`, `T`, `Tab` and the tab numbers go back to the full view and work there. In a terminal of 5 rows or fewer they only say that it has to be taller.
 - Messages, and the choice of `z` (`↑` / `↓`, `Enter`), take the last row for as long as they are there.
 - There is no cover, and the choice of the view is not saved.
 
@@ -70,7 +70,7 @@ The bottom of the TUI always shows one line of key hints for what you can do her
 - Key names are in reverse video.
 - The content changes by tab and while typing.
 - On a narrow terminal, lower-priority hints are dropped first. On a very narrow one only the keys `q` and `?` are shown.
-- The transport keys (`n`, `p`, `+`, `-`, `>`, `<`, `m`, the arrows, `s`, `r`), `z`, `f`/`F`, `c`/`C`, `M`, `W` and `L` are not in the line; `?` lists them.
+- The transport keys (`n`, `p`, `+`, `-`, `>`, `<`, `m`, the arrows, `s`, `r`), `z`, `f`/`F`, `c`/`C`, `M`, `W`, `L` and `T` are not in the line; `?` lists them.
 
 ### Messages
 
@@ -98,6 +98,7 @@ The line above the key hints shows the result of what you did. It goes away afte
 | `/` | search (the previous term is kept for editing; `Ctrl-U` clears it) |
 | `?` | menu of the keys that work now |
 | `L` | language list |
+| `T` | [color](configuration.md#color) |
 | `O` | open the playing track on Spotify |
 | `q` | back (inside an opened list) or quit |
 | `Ctrl-C` | quit from anywhere |

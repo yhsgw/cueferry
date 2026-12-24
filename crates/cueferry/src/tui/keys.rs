@@ -43,6 +43,7 @@ pub const ACTIONS: &[(&str, char)] = &[
     ("kind_next", ']'),
     ("kind_prev", '['),
     ("language", 'L'),
+    ("color", 'T'),
 ];
 
 /// Keys that are fixed in the TUI (tab numbers, movement, and so on). They cannot be bound to an action.
