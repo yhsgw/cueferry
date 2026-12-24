@@ -1,5 +1,6 @@
 //! TUI state and key handling. Independent of the terminal (unit-testable).
 
+use super::color::Scheme;
 use super::cover::{Cover, MIN_HEIGHT, MIN_WIDTH};
 use super::message::Message;
 use crate::diagnosis::Blocker;
@@ -156,6 +157,7 @@ pub enum Mode {
     Menu,
     /// Choosing the display language (`L`).
     Language,
+    Color,
     /// Typing the text that filters the list on screen (`v`).
     Filter,
     /// Asking whether to remove a track from the opened playlist (`x`).
@@ -265,6 +267,8 @@ impl Browse {
 pub enum Cmd {
     Quit,
     /// Switch the display language to this one (and save the setting).
+    /// Save the color (it is in use already).
+    SaveColor(Scheme),
     SetLang(cueferry_i18n::Lang),
     Play(Option<String>),
     /// Play these tracks in order (the first now, the rest after it).
@@ -511,6 +515,10 @@ pub struct App {
     liked_asked: Option<String>,
     /// What blocks playback, if something does (the setup guide). Set by `on_diagnosis`, dropped when things work again.
     pub blocker: Option<Blocker>,
+    /// The color in use, and the one of the settings file if it is not in the list.
+    pub scheme: Scheme,
+    pub custom_scheme: Option<Scheme>,
+    pub color_cursor: usize,
     /// The high-contrast look (`CUEFERRY_CONTRAST=high`): no dim text, black on white for the progress bar.
     pub high_contrast: bool,
     /// This terminal shows Kitty graphics (decided once at start).
@@ -576,6 +584,9 @@ impl App {
             home: Vec::new(),
             menu: Menu::default(),
             lang_cursor: 0,
+            scheme: Scheme::Standard,
+            custom_scheme: None,
+            color_cursor: 0,
             lang_env_set: false,
             home_loaded_ms: None,
             home_failed: false,
@@ -615,6 +626,20 @@ impl App {
             .position(|l| *l == current)
             .unwrap_or(0);
         self.mode = Mode::Language;
+    }
+
+    /// The colors to choose from.
+    pub fn schemes(&self) -> Vec<Scheme> {
+        Scheme::ALL.into_iter().chain(self.custom_scheme).collect()
+    }
+
+    /// The color to draw with: in the list, the one under the cursor.
+    pub fn shown_scheme(&self) -> Scheme {
+        match self.mode {
+            Mode::Color => self.schemes().get(self.color_cursor).copied(),
+            _ => None,
+        }
+        .unwrap_or(self.scheme)
     }
 
     pub fn set_state(&mut self, v: &Value) {
@@ -1214,7 +1239,7 @@ impl App {
         if !self.cover_enabled
             || self.link != Link::Connected
             || self.blocker.is_some()
-            || matches!(self.mode, Mode::Language | Mode::Sleep)
+            || matches!(self.mode, Mode::Language | Mode::Color | Mode::Sleep)
             || !self.cover_room()
         {
             return None;

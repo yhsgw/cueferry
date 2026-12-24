@@ -33,7 +33,7 @@ impl App {
                 None
             }
             // These show something that needs the full view.
-            KeyCode::Tab | KeyCode::Char('/' | '?' | 'c' | 'L' | '1'..='5') => {
+            KeyCode::Tab | KeyCode::Char('/' | '?' | 'c' | 'L' | 'T' | '1'..='5') => {
                 if self.leave_mini() {
                     self.run_normal_key(key)
                 } else {

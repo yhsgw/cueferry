@@ -116,6 +116,11 @@ pub fn read_saved_from(path: &Path) -> Option<Lang> {
 
 /// Write the language to the settings file (creating the directory if needed).
 pub fn save_to(path: &Path, lang: Lang) -> std::io::Result<()> {
+    write_setting(path, lang.code())
+}
+
+/// Write a settings file of one line that only the user can read (creating the directory if needed).
+pub fn write_setting(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     if let Some(dir) = path.parent() {
@@ -132,7 +137,7 @@ pub fn save_to(path: &Path, lang: Lang) -> std::io::Result<()> {
         .open(path)?;
     // `mode` applies only when the file is created; tighten one that already exists.
     f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    writeln!(f, "{}", lang.code())
+    writeln!(f, "{text}")
 }
 
 /// Save to the settings file (the location is `config_path`).

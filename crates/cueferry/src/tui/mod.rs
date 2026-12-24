@@ -4,6 +4,7 @@
 
 pub mod actions;
 pub mod app;
+pub mod color;
 pub mod cover;
 pub mod keys;
 pub mod message;
@@ -454,6 +455,18 @@ fn switch_language_with(
     }
 }
 
+/// The message after choosing a color. If saving it fails, it holds until the TUI ends.
+fn save_color_with(
+    scheme: color::Scheme,
+    save: impl Fn(color::Scheme) -> std::io::Result<()>,
+) -> Message {
+    let name = scheme.label();
+    match save(scheme) {
+        Ok(()) => t!("tui-color-saved", name = name).into(),
+        Err(e) => Message::error(t!("tui-color-save-failed", name = name, e = e)),
+    }
+}
+
 /// Turn a screen action into execution. `true` if it is a request to quit.
 fn dispatch(
     app: &mut App,
@@ -470,6 +483,7 @@ fn dispatch(
             // The later display and requests to `cueferryd` (the response wording) use the new language.
             cueferry_i18n::set_process_lang(next);
         }
+        Cmd::SaveColor(scheme) => app.message = Some(save_color_with(scheme, color::save)),
         Cmd::Search { id, query, kind } => {
             let source = Source::Search {
                 query: query.clone(),
@@ -662,6 +676,7 @@ async fn command_worker(socket: PathBuf, mut rx: mpsc::Receiver<Cmd>, tx: mpsc::
         let (method, params, ok_text): (&str, Value, &str) = match cmd {
             Cmd::Quit
             | Cmd::SetLang(_)
+            | Cmd::SaveColor(_)
             | Cmd::CheckLiked(_)
             | Cmd::ToggleFavorite(_)
             | Cmd::Search { .. }
@@ -839,6 +854,15 @@ pub async fn run(socket: &Path, mini: bool) -> i32 {
     app.cover_enabled = cover::supports_kitty(&|k| std::env::var(k).ok());
     let mut painter = cover::Painter::default();
     app.start_on_home();
+    match color::load() {
+        Ok(s) => {
+            app.scheme = s;
+            app.custom_scheme = (!color::Scheme::ALL.contains(&s)).then_some(s);
+        }
+        Err(value) => {
+            app.message = Some(Message::error(t!("tui-color-invalid", value = value)));
+        }
+    }
     match load_keymap() {
         Ok(Some(m)) => app.keymap = m,
         Ok(None) => {}
@@ -1126,6 +1150,18 @@ mod tests {
         assert_eq!(m, "Language: English (saved)");
         let m = switch_language_with(Lang::JA, |_| Ok(()), false);
         assert_eq!(m, "言語: 日本語(保存しました)");
+    }
+
+    #[test]
+    fn a_color_that_cannot_be_saved_is_told() {
+        let green = color::Scheme::Green;
+        assert_eq!(&*save_color_with(green, |_| Ok(())), "Color: Green (saved)");
+        let m = save_color_with(green, |_| Err(std::io::Error::other("denied")));
+        assert!(
+            m.is_error() && m.contains("Green") && m.contains("denied"),
+            "{}",
+            &*m
+        );
     }
 
     #[test]

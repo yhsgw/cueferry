@@ -247,6 +247,7 @@ pub fn actions(app: &App) -> Vec<Action> {
         ),
         act("M", ts!("tui-hint-mini"), Some(c('M')), None),
         act("L", ts!("tui-hint-language"), Some(c('L')), None),
+        act("T", ts!("tui-hint-color"), Some(c('T')), None),
         // The link back to Spotify that goes with the cover: in the hints only while a cover is on screen.
         act(
             "O",
@@ -260,7 +261,7 @@ pub fn actions(app: &App) -> Vec<Action> {
     v
 }
 
-/// The key hints, most important first. One row: the transport keys (`n`, `p`, `+`, `-`, `<`, `>`, `m`, `←`, `→`, `s`, `r`), `z`, `f`, `c`, `M`, `W` and `L`
+/// The key hints, most important first. One row: the transport keys (`n`, `p`, `+`, `-`, `<`, `>`, `m`, `←`, `→`, `s`, `r`), `z`, `f`, `c`, `M`, `W`, `L` and `T`
 /// are in the launcher (`?`) only, so that the row is the context: what to search, what Enter does here, how to go back.
 pub fn hint_row(app: &App) -> Vec<(&'static str, &'static str)> {
     // What the selected row cannot do is left out: an album is not queued, and only what opens has `o`.
@@ -304,7 +305,7 @@ pub fn mode_hints(app: &App) -> Vec<(&'static str, &'static str)> {
             select,
             ("j/k", ts!("tui-hint-select")),
         ],
-        Mode::Language => vec![
+        Mode::Language | Mode::Color => vec![
             quit,
             cancel,
             ("Enter", ts!("tui-hint-confirm")),
@@ -439,7 +440,7 @@ mod tests {
     fn the_bar_leaves_out_what_the_launcher_has_and_still_offers_it_there() {
         let left_out = [
             "n", "p", "+", "-", ">", "<", "m", "←", "→", "s", "r", "f", "F", "c", "C", "L", "z",
-            "M",
+            "M", "T",
         ];
         for tab in Tab::ALL {
             let a = app_on(tab);
@@ -526,6 +527,7 @@ mod tests {
             (Mode::Menu, vec!["Enter", "Esc", "↑↓", "Ctrl-n/p", "Ctrl-C"]),
             (Mode::Pick, vec!["Enter", "Esc", "↑↓", "j/k", "Ctrl-C"]),
             (Mode::Language, vec!["Enter", "Esc", "↑↓", "1~9", "Ctrl-C"]),
+            (Mode::Color, vec!["Enter", "Esc", "↑↓", "1~9", "Ctrl-C"]),
             (Mode::Filter, vec!["Enter", "Esc", "↑↓", "Ctrl-U", "Ctrl-C"]),
             (Mode::Confirm, vec!["y", "Esc", "Ctrl-C"]),
             (Mode::Sleep, vec!["Enter", "Esc", "↑↓", "j/k", "Ctrl-C"]),

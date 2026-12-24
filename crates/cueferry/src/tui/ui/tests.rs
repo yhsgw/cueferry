@@ -2021,3 +2021,115 @@ fn the_hints_are_for_the_selected_row() {
     assert_eq!((of(&a, "a"), of(&a, "P")), (None, None));
     assert!(of(&a, "Enter").is_some());
 }
+
+// ---- The color ----
+
+/// The foreground of the first cell of `text` on screen, and whether it is reversed.
+fn look_of(a: &App, text: &str) -> (Color, bool) {
+    let (w, h) = (100, 24);
+    let screen = render(a, w, h);
+    let y = screen.lines().position(|l| l.contains(text)).unwrap();
+    let line = screen.lines().nth(y).unwrap();
+    let x = Span::raw(line[..line.find(text).unwrap()].to_string()).width();
+    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+    term.draw(|f| draw(f, a)).unwrap();
+    let cell = &term.backend().buffer()[(x as u16, y as u16)];
+    (cell.fg, cell.modifier.contains(Modifier::REVERSED))
+}
+
+/// The playing title, the open tab and the selected row.
+fn looks(a: &App) -> [(Color, bool); 3] {
+    ["rise", "1 Home", "Album A"].map(|t| look_of(a, t))
+}
+
+const STANDARD: [(Color, bool); 3] = [
+    (Color::Cyan, false),
+    (Color::Reset, true),
+    (Color::Reset, true),
+];
+
+#[test]
+fn the_colors_stay_as_they_are_until_one_is_chosen() {
+    assert_eq!(looks(&wide(100, 24)), STANDARD);
+}
+
+#[test]
+fn the_color_list_shows_a_color_while_the_cursor_is_on_it() {
+    let mut a = wide(100, 24);
+    press(&mut a, 'T');
+    let s = render(&a, 100, 24);
+    for name in [
+        "Standard",
+        "Cyan",
+        "Green",
+        "Blue",
+        "Purple",
+        "Orange",
+        "Monochrome",
+    ] {
+        assert!(s.contains(name), "{name}: {s}");
+    }
+    assert!(s.contains("* 1  Standard"), "{s}");
+    assert_eq!(look_of(&a, "rise"), (Color::Cyan, false));
+    press(&mut a, 'j');
+    press(&mut a, 'j');
+    assert_eq!(look_of(&a, "rise"), (Color::Green, false));
+    assert_eq!(look_of(&a, "1 Home"), (Color::Green, true));
+    // The cursor of the list has it too.
+    assert_eq!(look_of(&a, "3  Green"), (Color::Green, true));
+    // `Esc` goes back to what was there.
+    assert_eq!(a.handle_key(KeyEvent::from(KeyCode::Esc)), None);
+    assert_eq!(looks(&a), STANDARD);
+}
+
+#[test]
+fn a_chosen_color_is_on_the_title_the_tab_and_the_row() {
+    let mut a = wide(100, 24);
+    press(&mut a, 'T');
+    assert!(a.handle_key(KeyEvent::from(KeyCode::Char('5'))).is_some());
+    let purple = Color::Magenta;
+    assert_eq!(looks(&a), [(purple, false), (purple, true), (purple, true)]);
+    // And back to the standard.
+    press(&mut a, 'T');
+    assert!(render(&a, 100, 24).contains("* 5  Purple"));
+    assert!(a.handle_key(KeyEvent::from(KeyCode::Char('1'))).is_some());
+    assert_eq!(looks(&a), STANDARD);
+}
+
+#[test]
+fn high_contrast_wins_over_the_color_and_the_list_says_so() {
+    let mut a = wide(100, 24);
+    a.high_contrast = true;
+    let before = looks(&a);
+    press(&mut a, 'T');
+    assert!(render(&a, 100, 24).contains("CUEFERRY_CONTRAST"));
+    a.handle_key(KeyEvent::from(KeyCode::Char('3')));
+    assert_eq!(looks(&a), before);
+}
+
+#[test]
+fn what_is_typed_has_the_chosen_color() {
+    let mut a = wide(100, 24);
+    press(&mut a, 'T');
+    a.handle_key(KeyEvent::from(KeyCode::Char('3')));
+    a.tab = Tab::Library;
+    press(&mut a, 'v');
+    press(&mut a, 'x');
+    assert_eq!(look_of(&a, "Filter: x"), (Color::Green, false));
+}
+
+#[test]
+fn a_color_of_ones_own_is_in_the_list_too() {
+    use crate::tui::color::Scheme;
+    let mut a = wide(100, 24);
+    let own = Scheme::Custom(0x88, 0xc0, 0xd0);
+    (a.scheme, a.custom_scheme) = (own, Some(own));
+    assert_eq!(looks(&a)[0], (Color::Rgb(0x88, 0xc0, 0xd0), false));
+    press(&mut a, 'T');
+    assert!(render(&a, 100, 24).contains("* 8  #88c0d0"));
+    // Another one can be tried without losing it.
+    let choose = |a: &mut App, c| a.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    assert_eq!(choose(&mut a, '3'), Some(Cmd::SaveColor(Scheme::Green)));
+    press(&mut a, 'T');
+    assert_eq!(choose(&mut a, '8'), Some(Cmd::SaveColor(own)));
+}

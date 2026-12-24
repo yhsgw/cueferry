@@ -1,8 +1,9 @@
 # Configuration
 
-**On this page:** how to rebind the TUI keys and how the display language is chosen. Environment variables used at startup are listed in [DESIGN.md](../DESIGN.md) (section 4, "Environment variables").
+**On this page:** how to rebind the TUI keys, how to choose the color, and how the display language is chosen. Environment variables used at startup are listed in [DESIGN.md](../DESIGN.md) (section 4, "Environment variables").
 
 - [Changing the TUI keys](#changing-the-tui-keys)
+- [Color](#color)
 - [Display language](#display-language)
 
 ## Changing the TUI keys
@@ -59,6 +60,7 @@ play_pause = space
 | `kind_next` | ] |
 | `kind_prev` | [ |
 | `language` | L |
+| `color` | T |
 
 ### Keys that cannot be bound
 
@@ -70,6 +72,23 @@ These are fixed:
 
 > [!NOTE]
 > A mistake (an unknown action, a key used twice) is shown in the TUI, and the default keys are used.
+
+## Color
+
+`T` in the TUI opens a list of colors. The screen changes as you move, `Enter` keeps the color and saves it, and `Esc` goes back.
+
+- **Standard** is the look without a setting: cyan, with the selected row and tab in plain reverse video.
+- Any other color is on the title, the progress bar, what you type, and the selected row and tab.
+- The named colors are those of your terminal, so they follow its theme (orange is fixed). **Monochrome** is its text color.
+- A warning stays yellow and an error red.
+
+The choice is one word in `~/.config/cueferry/color` (`$XDG_CONFIG_HOME/cueferry/color`): `standard`, `cyan`, `green`, `blue`, `purple`, `orange` or `mono`. For a color that is not in the list, write it as `#rrggbb`; it is then in the list too, until you choose another one and restart:
+
+```
+#88c0d0
+```
+
+If the file cannot be used, the TUI says so and uses the standard colors. `CUEFERRY_CONTRAST=high` takes precedence over the color.
 
 ## Display language
 
