@@ -24,6 +24,8 @@ mod player;
 pub const API_BASE: &str = "https://api.spotify.com/v1";
 /// Maximum results per search request (Spotify's rule, checked 2026-11-30).
 pub const MAX_SEARCH_LIMIT: u32 = 10;
+/// Maximum albums of an artist per request (above it, a 400; checked 2026-12-24).
+pub const MAX_ARTIST_ALBUMS: u32 = 10;
 /// Upper bound of `offset + limit` for a search.
 pub const MAX_SEARCH_WINDOW: u32 = 1000;
 
@@ -438,7 +440,7 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
             .collect())
     }
 
-    /// The albums and singles of an artist (`GET /artists/{id}/albums`).
+    /// The albums and singles of an artist (`GET /artists/{id}/albums`), at most `MAX_ARTIST_ALBUMS` at a time.
     pub async fn artist_albums(
         &self,
         artist_id: &str,
@@ -456,7 +458,8 @@ impl<S: TokenStore + Send + Sync + 'static> ApiClient<S> {
         offset: u32,
     ) -> Result<Value, ApiError> {
         check_id(artist_id)?;
-        let (l, o) = (limit.clamp(1, MAX_PAGE).to_string(), offset.to_string());
+        let l = limit.clamp(1, MAX_ARTIST_ALBUMS).to_string();
+        let o = offset.to_string();
         let url = self.url(
             &format!("artists/{artist_id}/albums"),
             &[

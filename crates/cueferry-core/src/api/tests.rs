@@ -559,7 +559,8 @@ async fn artist_albums_use_album_and_single_groups_and_parse_artists() {
         .mount(&server)
         .await;
     let page = client(&server, true)
-        .artist_albums("ART1", 10, 5)
+        // More than Spotify's maximum of 10 would be a 400.
+        .artist_albums("ART1", 50, 5)
         .await
         .unwrap();
     assert_eq!(page.total, 42);

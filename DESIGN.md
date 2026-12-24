@@ -116,6 +116,7 @@ As of 2026-11-30, from Spotify's changelogs (February, March, July 2026), the mi
 
 - Development Mode, called the Personal tier since 2026-12-08: the app owner needs Premium; up to 5 users (allowlist); the quota is shared per developer account. Exceeding it returns 429 with `reason: QUOTA_EXCEEDED`. cueferry never retries a 429 automatically; it returns `Retry-After` or the quota reason to the caller.
 - Search: `limit` is at most 10 (11 returns 400), per kind; `offset + limit` is at most 1000.
+- An artist's albums (`GET /artists/{id}/albums`): `limit` is at most 10 too (11 returns 400, checked 2026-12-24). The other lists take 50.
 - Playlists: `/tracks` is now `/items`. Contents can be read only for playlists you own or collaborate on; others return 403. `/users/{id}/playlists` is removed (use `/me/playlists`). Deleting a playlist is `DELETE /me/library` with its URI.
 - Library: save, remove, and check use `/me/library` by URI (at most 40 per call).
 - Endpoints that fetch several IDs at once were removed; fetch one at a time. Some fields (`popularity`, `available_markets`, `product` in `GET /me`, and others) were removed, so the client treats every field as possibly missing, and tests include responses with missing fields.
