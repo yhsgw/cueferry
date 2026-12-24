@@ -97,6 +97,12 @@ pub fn actions(app: &App) -> Vec<Action> {
             same(prio, "Enter", label),
         )
     };
+    // A track opens the album it is on.
+    let open = if app.track_selected() {
+        ts!("tui-hint-open-album")
+    } else {
+        ts!("tui-hint-open")
+    };
     if app.list_open() {
         v.extend([
             enter(
@@ -126,12 +132,7 @@ pub fn actions(app: &App) -> Vec<Action> {
                 Some(c('v')),
                 same(54, "v", ts!("tui-hint-filter")),
             ),
-            act(
-                "o",
-                ts!("tui-hint-open"),
-                Some(c('o')),
-                same(52, "o", ts!("tui-hint-open")),
-            ),
+            act("o", open, Some(c('o')), same(52, "o", open)),
         ]);
         if app.can_edit() {
             v.extend([
@@ -166,12 +167,7 @@ pub fn actions(app: &App) -> Vec<Action> {
                     Some(c('P')),
                     same(54, "P", ts!("tui-hint-play-from-here")),
                 ),
-                act(
-                    "o",
-                    ts!("tui-hint-open"),
-                    Some(c('o')),
-                    same(53, "o", ts!("tui-hint-open")),
-                ),
+                act("o", open, Some(c('o')), same(53, "o", open)),
                 act("b", ts!("tui-hint-artist"), Some(c('b')), None),
                 act(
                     "]",
@@ -267,7 +263,13 @@ pub fn actions(app: &App) -> Vec<Action> {
 /// The key hints, most important first. One row: the transport keys (`n`, `p`, `+`, `-`, `<`, `>`, `m`, `←`, `→`, `s`, `r`), `z`, `f`, `c`, `M`, `W` and `L`
 /// are in the launcher (`?`) only, so that the row is the context: what to search, what Enter does here, how to go back.
 pub fn hint_row(app: &App) -> Vec<(&'static str, &'static str)> {
-    let mut hints: Vec<Hint> = actions(app).into_iter().filter_map(|a| a.hint).collect();
+    // What the selected row cannot do is left out: an album is not queued, and only what opens has `o`.
+    let of_row = ["a", "i", "o", "P", "x"];
+    let mut hints: Vec<Hint> = actions(app)
+        .into_iter()
+        .filter(|a| !of_row.contains(&a.key) || app.hint_applies(a.key))
+        .filter_map(|a| a.hint)
+        .collect();
     hints.sort_by_key(|h| h.prio);
     hints.into_iter().map(|h| (h.keys, h.label)).collect()
 }

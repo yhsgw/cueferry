@@ -677,6 +677,7 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                                 format!("  {key}"),
                                 Style::default().add_modifier(Modifier::DIM),
                             ),
+                            Span::raw(format!("  {OPENS}")),
                         ]));
                     };
                     let mut s = match p.total_items {
@@ -686,6 +687,9 @@ fn draw_body(f: &mut Frame, app: &App, area: Rect) {
                     // The contents cannot be fetched (someone else's). Enter plays without opening it.
                     if p.readable == Some(false) {
                         s.push_str(ts!("tui-tag-play-only"));
+                    } else {
+                        s.push_str("  ");
+                        s.push_str(OPENS);
                     }
                     ListItem::new(s)
                 })
@@ -783,7 +787,33 @@ fn item_cells<'a>(app: &App, it: &'a Item) -> Cells<'a> {
         by: it.detail.clone(),
         album: it.album.as_ref().map(|(name, _)| name.as_str()),
         ms: it.duration_ms,
+        kind: row_kind(app, &it.uri),
     }
+}
+
+/// Ends a row that opens.
+const OPENS: &str = "›";
+
+/// What a row that is not a track is, with the sign that it opens.
+fn row_kind(app: &App, uri: &str) -> Option<String> {
+    let mut parts = uri.strip_prefix("spotify:")?.splitn(2, ':');
+    let word = match parts.next()? {
+        "album" => ts!("tui-row-album"),
+        "artist" => ts!("tui-row-artist"),
+        "playlist" => ts!("tui-row-playlist"),
+        _ => return None,
+    };
+    let id = parts.next()?;
+    // Known only for the playlists of the Library. One of someone else's found by a search tells it when it is opened.
+    let closed = app
+        .playlists
+        .iter()
+        .any(|p| p.id == id && p.readable == Some(false));
+    Some(if closed && word == ts!("tui-row-playlist") {
+        format!("{word}{}", ts!("tui-tag-play-only"))
+    } else {
+        format!("{word} {OPENS}")
+    })
 }
 
 /// Why there are no rows in the queue.
@@ -804,6 +834,7 @@ fn queue_cells(t: &Track) -> Cells<'_> {
         by: (!t.artists.is_empty()).then(|| t.artists.join(", ")),
         album: t.album.as_deref(),
         ms: Some(t.duration_ms).filter(|&ms| ms > 0),
+        kind: None,
     }
 }
 

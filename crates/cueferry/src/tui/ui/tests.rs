@@ -284,7 +284,17 @@ fn the_key_help_depends_on_the_tab() {
     );
     // On the Search tab, `P` plays from the cursor; it is the Library's plain `P Play` that differs.
     assert!(search.contains("P Play from here"), "{search}");
+    // The Library's own rows only open; a playlist can be played too.
     a.tab = Tab::Library;
+    let own = last_rows(&render(&a, 140, 20), 1);
+    assert!(!own.contains("P Play"), "{own}");
+    a.playlists = vec![crate::tui::app::Playlist {
+        id: "p".into(),
+        name: "p".into(),
+        total_items: None,
+        readable: Some(true),
+    }];
+    a.selected = crate::tui::app::Browse::LIBRARY.len();
     let lib = last_rows(&render(&a, 140, 20), 1);
     assert!(
         lib.contains("P Play")
@@ -1921,4 +1931,93 @@ fn the_queue_beside_the_list_draws_at_any_size() {
             render(&a, w, h);
         }
     }
+}
+
+// ---- What a row is, and whether it opens ----
+
+fn of_kind(kind: &str, name: &str) -> Item {
+    let mut i = song(name, "Artist-a", "", 0);
+    i.uri = format!("spotify:{kind}:{name}");
+    (i.album, i.duration_ms) = (None, None);
+    i
+}
+
+#[test]
+fn a_row_that_opens_says_what_it_is() {
+    let mut a = app();
+    a.results = vec![
+        song("s-one", "Artist-a", "Album-a", 61_000),
+        of_kind("album", "a-one"),
+        of_kind("artist", "r-one"),
+        of_kind("playlist", "p-one"),
+    ];
+    for w in [40, 59, 60, 100, 200] {
+        let s = render(&a, w, 20);
+        let row = |name: &str| s.lines().find(|l| l.contains(name)).unwrap().to_string();
+        assert!(row("a-one").contains("Album ›"), "{w}: {s}");
+        assert!(row("r-one").contains("Artist ›"), "{w}: {s}");
+        assert!(row("p-one").contains("Playlist ›"), "{w}: {s}");
+        assert!(!row("s-one").contains('›'), "{w}: {s}");
+    }
+    // A long name does not push it off the row.
+    a.results = vec![of_kind("album", &"long ".repeat(30))];
+    for w in [40, 59, 60, 100] {
+        assert!(render(&a, w, 20).contains("Album ›"), "{w}");
+    }
+}
+
+#[test]
+fn home_says_that_its_rows_are_albums() {
+    let s = render(&wide(100, 20), 100, 20);
+    let row = s.lines().find(|l| l.contains("Album A")).unwrap();
+    assert!(row.contains("Album ›"), "{s}");
+}
+
+#[test]
+fn the_library_marks_the_rows_that_open() {
+    use crate::tui::app::Playlist;
+    let mut a = app();
+    a.handle_key(KeyEvent::from(KeyCode::Char('4')));
+    let list = |name: &str, readable| Playlist {
+        id: name.into(),
+        name: name.into(),
+        total_items: Some(3),
+        readable: Some(readable),
+    };
+    a.on_playlists(vec![list("mine", true), list("theirs", false)], None);
+    let s = render(&a, 100, 20);
+    let row = |name: &str| s.lines().find(|l| l.contains(name)).unwrap();
+    assert!(
+        row("Liked Songs").contains('›') && row("mine").contains('›'),
+        "{s}"
+    );
+    assert!(!row("theirs").contains('›'), "{s}");
+    // The same playlist in the search results does not promise more.
+    a.tab = Tab::Search;
+    a.results = vec![of_kind("playlist", "mine"), of_kind("playlist", "theirs")];
+    let s = render(&a, 100, 20);
+    let row = |name: &str| s.lines().find(|l| l.contains(name)).unwrap();
+    assert!(row("mine").contains("Playlist ›"), "{s}");
+    assert!(
+        row("theirs").contains("[play only]") && !row("theirs").contains('›'),
+        "{s}"
+    );
+}
+
+#[test]
+fn the_hints_are_for_the_selected_row() {
+    let mut a = app();
+    a.tab = Tab::Search;
+    a.results = vec![
+        song("sone", "Artist-a", "Album-a", 61_000),
+        of_kind("album", "aone"),
+    ];
+    let hints = |a: &App| crate::tui::actions::hint_row(a);
+    let of = |a: &App, k: &str| hints(a).into_iter().find(|h| h.0 == k).map(|h| h.1);
+    assert_eq!(of(&a, "o"), Some("Open album"));
+    assert!(of(&a, "a").is_some() && of(&a, "P").is_some());
+    a.selected = 1;
+    assert_eq!(of(&a, "o"), Some("Open"));
+    assert_eq!((of(&a, "a"), of(&a, "P")), (None, None));
+    assert!(of(&a, "Enter").is_some());
 }
