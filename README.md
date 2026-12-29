@@ -71,7 +71,7 @@ Play from a list with the queue beside it, search, and switch to the mini view: 
 | [docs/cli.md](docs/cli.md) | Every command, `--json`, `--format`, and exit codes |
 | [docs/tui.md](docs/tui.md) | The TUI: keys, tabs, search, lists, favorites, cover |
 | [docs/playback.md](docs/playback.md) | Choosing where to play, audio quality, media keys |
-| [docs/service.md](docs/service.md) | Running as a systemd user service or a macOS LaunchAgent |
+| [docs/service.md](docs/service.md) | Running as a systemd user service or a macOS LaunchAgent, and updating |
 | [docs/configuration.md](docs/configuration.md) | Rebinding keys and the display language |
 | [docs/terms-and-secrets.md](docs/terms-and-secrets.md) | Spotify's terms, what is stored, and handling secrets |
 | [docs/macos-testing.md](docs/macos-testing.md) | Notes for people testing on a Mac |
